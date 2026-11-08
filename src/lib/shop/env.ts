@@ -1,0 +1,53 @@
+/**
+ * Shop environment (pure). Razorpay and cron settings are OPTIONAL at startup: the catalogue, auth and
+ * admin keep working without them; only payment/cron endpoints answer 503 "not configured". Errors
+ * name the variable and a fixed reason - never the value.
+ */
+import { z } from 'zod/v4';
+import { MAX_SHIPPING_PAISE } from './constants';
+
+const noPlaceholder = (v: string) => !/[<>]/.test(v);
+const PLACEHOLDER = 'still contains a <placeholder> - replace it with the real value';
+
+export const razorpayEnvSchema = z.object({
+  RAZORPAY_KEY_ID: z.string().trim().regex(/^rzp_(test|live)_[A-Za-z0-9]{6,}$/, 'must look like rzp_test_... or rzp_live_...'),
+  RAZORPAY_KEY_SECRET: z.string().trim().min(16, 'must be at least 16 characters').refine(noPlaceholder, PLACEHOLDER),
+  RAZORPAY_WEBHOOK_SECRET: z.string().trim().min(16, 'must be at least 16 characters').refine(noPlaceholder, PLACEHOLDER),
+});
+export type RazorpayConfig = { keyId: string; keySecret: string; webhookSecret: string; mode: 'test' | 'live' };
+export type EnvProblem = { name: string; reason: string };
+
+export function parseRazorpayEnv(source: Record<string, string | undefined>): { ok: true; config: RazorpayConfig } | { ok: false; problems: EnvProblem[] } {
+  const r = razorpayEnvSchema.safeParse(source);
+  if (r.success) {
+    return { ok: true, config: { keyId: r.data.RAZORPAY_KEY_ID, keySecret: r.data.RAZORPAY_KEY_SECRET, webhookSecret: r.data.RAZORPAY_WEBHOOK_SECRET, mode: r.data.RAZORPAY_KEY_ID.startsWith('rzp_live_') ? 'live' : 'test' } };
+  }
+  const seen = new Set<string>(); // one problem per variable (a placeholder can fail several rules at once)
+  const problems: EnvProblem[] = [];
+  for (const i of r.error.issues) {
+    const name = String(i.path[0] ?? 'environment');
+    if (seen.has(name)) continue;
+    seen.add(name);
+    problems.push({ name, reason: i.code === 'invalid_type' && source[name] === undefined ? 'is required' : i.message });
+  }
+  return { ok: false, problems };
+}
+
+/** Shipping is a flat fee in integer paise (default 0). Anything that is not a whole number in range is a configuration error. */
+export function parseShippingFee(source: Record<string, string | undefined>): { ok: true; paise: number } | { ok: false; problems: EnvProblem[] } {
+  const raw = (source.SHIPPING_FEE_PAISE ?? '').trim();
+  if (raw === '') return { ok: true, paise: 0 };
+  if (!/^\d{1,7}$/.test(raw) || Number(raw) > MAX_SHIPPING_PAISE) {
+    return { ok: false, problems: [{ name: 'SHIPPING_FEE_PAISE', reason: `must be a whole number of paise between 0 and ${MAX_SHIPPING_PAISE}` }] };
+  }
+  return { ok: true, paise: Number(raw) };
+}
+
+/** Bearer secret for the expiry endpoint. No default, minimum length, never a placeholder. */
+export function parseCronSecret(source: Record<string, string | undefined>): { ok: true; secret: string } | { ok: false; problems: EnvProblem[] } {
+  const raw = (source.CRON_SECRET ?? '').trim();
+  if (!raw) return { ok: false, problems: [{ name: 'CRON_SECRET', reason: 'is required' }] };
+  if (raw.length < 32) return { ok: false, problems: [{ name: 'CRON_SECRET', reason: 'must be at least 32 characters' }] };
+  if (!noPlaceholder(raw)) return { ok: false, problems: [{ name: 'CRON_SECRET', reason: PLACEHOLDER }] };
+  return { ok: true, secret: raw };
+}

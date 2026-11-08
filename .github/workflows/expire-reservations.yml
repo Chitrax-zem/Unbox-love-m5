@@ -1,0 +1,36 @@
+# Scheduled job: releases stock held by abandoned, unpaid orders (30-minute reservations).
+# One of the supported ways to run the expiry job - see docs/ORDERS.md ("Production scheduling").
+#
+# Setup (GitHub repository > Settings > Secrets and variables > Actions):
+#   secret   CRON_SECRET  the same value as the CRON_SECRET environment variable of the deployed site
+#   variable APP_ORIGIN   e.g. https://your-domain  (no trailing slash)
+#
+# GitHub's scheduler can run late (minutes) and pauses on repositories with no activity for 60 days, so treat it as a
+# convenient default, not a guarantee: the checkout also frees lapsed holds opportunistically, and docs/ORDERS.md lists
+# stronger options (a dedicated scheduler or `npm run worker:expire` under a process manager).
+name: expire-reservations
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch: {}
+permissions: {}
+concurrency:
+  group: expire-reservations
+  cancel-in-progress: false
+jobs:
+  expire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Call the expiry endpoint
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          APP_ORIGIN: ${{ vars.APP_ORIGIN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CRON_SECRET:-}" ] || [ -z "${APP_ORIGIN:-}" ]; then echo "CRON_SECRET secret and APP_ORIGIN variable must be set"; exit 1; fi
+          code=$(curl --silent --show-error --output response.json --write-out '%{http_code}' \
+            --max-time 60 --retry 3 --retry-delay 5 --retry-all-errors \
+            -X POST -H "Authorization: Bearer ${CRON_SECRET}" "${APP_ORIGIN}/api/cron/expire-reservations")
+          echo "HTTP ${code}"; cat response.json; echo
+          [ "${code}" = "200" ]

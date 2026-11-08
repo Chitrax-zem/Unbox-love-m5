@@ -1,0 +1,80 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { MAX_STOCK } from '../../src/lib/catalogue/constants';
+import * as h from '../../src/lib/admin/handlers';
+import { adminWorld, productBody } from './helpers/admin-fixtures';
+
+type Body = { error?: { problems?: { field: string; reason: string }[] }; product?: Record<string, unknown> };
+const body = (r: h.ApiResult) => r.body as Body;
+type W = Awaited<ReturnType<typeof adminWorld>>;
+async function made(w: W, over: Record<string, unknown> = {}) {
+  const r = await h.handleCreateProduct(w.provider, w.request('/api/admin/products', { body: productBody(over) }));
+  return (r.body as { product: { id: string } }).product.id;
+}
+const setStock = (w: W, id: string, data: unknown, o: { who?: 'owner' | 'customer' | 'anon' } = {}) =>
+  h.handleSetStock(w.provider, w.request('/api/admin/inventory/' + id, { method: 'PATCH', body: data, ...o }), id);
+
+describe('inventory stock updates', () => {
+  it('sets an absolute stock and reports the stock status', async () => {
+    const w = await adminWorld();
+    const id = await made(w, { stock: 10 });
+    assert.equal(body(await setStock(w, id, { stock: 2 })).product!.stockStatus, 'low_stock');
+    assert.equal(body(await setStock(w, id, { stock: 0 })).product!.stockStatus, 'out_of_stock');
+    const r = await setStock(w, id, { stock: 25 });
+    assert.equal(r.status, 200);
+    assert.equal(body(r).product!.stock, 25);
+    assert.equal(body(r).product!.stockStatus, 'in_stock');
+    assert.equal(w.mem.products.get(id)!.stock, 25);
+  });
+
+  it('accepts the boundaries 0 and the maximum', async () => {
+    const w = await adminWorld();
+    const id = await made(w);
+    assert.equal((await setStock(w, id, { stock: 0 })).status, 200);
+    assert.equal((await setStock(w, id, { stock: MAX_STOCK })).status, 200);
+  });
+
+  it('rejects negative, decimal, non-numeric, non-finite and above-maximum stock without changing anything', async () => {
+    const w = await adminWorld();
+    const id = await made(w, { stock: 6 });
+    for (const bad of [-1, 1.5, '5', null, true, [], {}, MAX_STOCK + 1, 1e9]) {
+      const r = await setStock(w, id, { stock: bad });
+      assert.equal(r.status, 400, JSON.stringify(bad));
+      assert.equal(body(r).error?.problems?.[0]?.field, 'stock');
+    }
+    const inf = await h.handleSetStock(w.provider, w.request('/api/admin/inventory/' + id, { method: 'PATCH', rawBody: '{"stock":1e999}' }), id);
+    assert.equal(inf.status, 400);
+    assert.equal(w.mem.products.get(id)!.stock, 6);
+  });
+
+  it('rejects missing stock and any other field (stock updates cannot change price, status, ...)', async () => {
+    const w = await adminWorld();
+    const id = await made(w);
+    for (const bad of [{}, { stock: 3, pricePaise: 1 }, { stock: 3, status: 'published' }, { stock: 3, _id: 'x' }, { price: 3 }, [], 5]) {
+      assert.equal((await setStock(w, id, bad)).status, 400, JSON.stringify(bad));
+    }
+  });
+
+  it('changes only the stock and leaves the other fields alone', async () => {
+    const w = await adminWorld();
+    const id = await made(w, { stock: 4, comparePricePaise: 59900 });
+    const before = { ...w.mem.products.get(id)! };
+    await setStock(w, id, { stock: 9 });
+    const after = w.mem.products.get(id)!;
+    assert.deepEqual({ ...after, stock: 0, updatedAt: before.updatedAt }, { ...before, stock: 0 });
+  });
+
+  it('404 for a missing product, 400 for a malformed id', async () => {
+    const w = await adminWorld();
+    assert.equal((await setStock(w, 'c'.repeat(24), { stock: 1 })).status, 404);
+    assert.equal((await setStock(w, 'nope', { stock: 1 })).status, 400);
+  });
+
+  it('unauthorised updates are rejected and change nothing', async () => {
+    const w = await adminWorld();
+    const id = await made(w, { stock: 6 });
+    assert.equal((await setStock(w, id, { stock: 99 }, { who: 'anon' })).status, 401);
+    assert.equal((await setStock(w, id, { stock: 99 }, { who: 'customer' })).status, 403);
+    assert.equal(w.mem.products.get(id)!.stock, 6);
+  });
+});

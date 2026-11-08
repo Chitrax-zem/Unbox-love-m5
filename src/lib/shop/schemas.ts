@@ -1,0 +1,95 @@
+/** Zod input schemas for the shop. All strict: unknown keys (a client-sent price, total, status...) are rejected, never ignored. */
+import { z } from 'zod/v4';
+import { isObjectIdString, problemsFrom, type Problem } from '../catalogue/schemas';
+import { ADMIN_ORDERS_PAGE_SIZE, IDEMPOTENCY_KEY_RE, INDIAN_STATES, MAX_LINE_QTY, MAX_ORDERS_PAGE_SIZE, ORDER_STATUSES, ORDERS_PAGE_SIZE, PAYMENT_STATUSES, type OrderStatus, type PaymentStatus } from './constants';
+
+type Parsed<T> = { ok: true; value: T } | { ok: false; problems: Problem[] };
+const run = <T>(schema: z.ZodType<T>, data: unknown): Parsed<T> => {
+  const r = schema.safeParse(data);
+  return r.success ? { ok: true, value: r.data } : { ok: false, problems: problemsFrom(r.error) };
+};
+
+const objectId = z.string('must be text').regex(/^[0-9a-fA-F]{24}$/, 'must be a valid id').transform((s) => s.toLowerCase());
+const text = (label: string, min: number, max: number) =>
+  z.string(`${label} must be text`).trim().min(min, `must be at least ${min} characters`).max(max, `must be at most ${max} characters`)
+    .refine((v) => !/[\u0000-\u001f<>]/.test(v), 'contains characters that are not allowed');
+
+/** Indian mobile: accepts "98765 43210", "+91 98765-43210", "09876543210"; stores 10 digits. */
+export function normalisePhone(raw: string): string {
+  let d = raw.replace(/[\s-]/g, '');
+  if (d.startsWith('+')) d = d.slice(1);
+  if (d.length === 12 && d.startsWith('91')) d = d.slice(2);
+  else if (d.length === 11 && d.startsWith('0')) d = d.slice(1);
+  return d;
+}
+const phone = z.string('must be text').transform(normalisePhone).refine((v) => /^[6-9]\d{9}$/.test(v), 'must be a valid 10-digit Indian mobile number');
+
+export const addressSchema = z.object({
+  line1: text('line1', 5, 120),
+  line2: text('line2', 0, 120).optional().default(''),
+  city: text('city', 2, 60),
+  state: z.enum(INDIAN_STATES, 'must be a valid Indian state or union territory'),
+  pincode: z.string('must be text').trim().regex(/^[1-9]\d{5}$/, 'must be a valid 6-digit PIN code'),
+}).strict();
+
+export const checkoutSchema = z.object({
+  idempotencyKey: z.string('must be text').regex(IDEMPOTENCY_KEY_RE, 'must be 16-64 letters, numbers, "-" or "_"'),
+  name: text('name', 2, 80),
+  phone,
+  address: addressSchema,
+}).strict();
+export type CheckoutInput = z.infer<typeof checkoutSchema>;
+export const parseCheckoutInput = (d: unknown) => run(checkoutSchema, d);
+
+const quantity = z.number('must be a number').int('must be a whole number').min(1, 'must be at least 1').max(MAX_LINE_QTY, `must be at most ${MAX_LINE_QTY}`);
+export const parseAddToCart = (d: unknown) => run(z.object({ productId: objectId, quantity }).strict(), d);
+export const parseSetQuantity = (d: unknown) => run(z.object({ quantity }).strict(), d);
+
+const razorpayId = (prefix: string) => z.string('must be text').regex(new RegExp(`^${prefix}_[A-Za-z0-9]{6,40}$`), 'is not valid');
+export const parseVerifyPayment = (d: unknown) => run(z.object({
+  orderId: objectId,
+  razorpayOrderId: razorpayId('order'),
+  razorpayPaymentId: razorpayId('pay'),
+  razorpaySignature: z.string('must be text').regex(/^[0-9a-fA-F]{64}$/, 'is not valid'),
+}).strict(), d);
+
+export const parseStatusUpdate = (d: unknown) => run(z.object({
+  status: z.enum(ORDER_STATUSES, 'is not a valid status'),
+  note: text('note', 0, 200).optional().default(''),
+}).strict(), d);
+
+const intParam = (v: string | null, def: number, min: number, max: number): number | null => {
+  if (v === null) return def;
+  if (!/^\d{1,6}$/.test(v)) return null;
+  const n = Number(v);
+  return n >= min && n <= max ? n : null;
+};
+export type OrderListParams = { page: number; limit: number; status?: OrderStatus; paymentStatus?: PaymentStatus; refundRequired?: boolean; search?: string };
+
+export function parseOrderListQuery(params: URLSearchParams, admin: boolean): Parsed<OrderListParams> {
+  const problems: Problem[] = [];
+  const page = intParam(params.get('page'), 1, 1, 1000);
+  const limit = intParam(params.get('limit'), admin ? ADMIN_ORDERS_PAGE_SIZE : ORDERS_PAGE_SIZE, 1, MAX_ORDERS_PAGE_SIZE);
+  if (page === null) problems.push({ field: 'page', reason: 'must be a whole number from 1 to 1000' });
+  if (limit === null) problems.push({ field: 'limit', reason: `must be a whole number from 1 to ${MAX_ORDERS_PAGE_SIZE}` });
+  const out: OrderListParams = { page: page ?? 1, limit: limit ?? ORDERS_PAGE_SIZE };
+  if (admin) {
+    const status = params.get('status');
+    if (status !== null && status !== '') (ORDER_STATUSES as readonly string[]).includes(status) ? (out.status = status as OrderStatus) : problems.push({ field: 'status', reason: 'is not a valid status' });
+    const pay = params.get('paymentStatus');
+    if (pay !== null && pay !== '') (PAYMENT_STATUSES as readonly string[]).includes(pay) ? (out.paymentStatus = pay as PaymentStatus) : problems.push({ field: 'paymentStatus', reason: 'is not a valid payment status' });
+    const refund = params.get('refundRequired');
+    if (refund === 'true') out.refundRequired = true;
+    else if (refund !== null && refund !== '' && refund !== 'false') problems.push({ field: 'refundRequired', reason: 'must be true or false' });
+    const q = (params.get('q') ?? '').trim();
+    if (q.length > 40) problems.push({ field: 'q', reason: 'must be at most 40 characters' });
+    else if (q) out.search = q.toUpperCase();
+  }
+  return problems.length ? { ok: false, problems } : { ok: true, value: out };
+}
+
+export const normaliseOrderId = (id: string): string | null => (isObjectIdString(id) ? id.toLowerCase() : null);
+
+export const parseIssueResolution = (d: unknown) => run(z.object({
+  note: text('note', 1, 300),
+}).strict(), d);

@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en-IN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Unbox Love — a little box, a lot of love (preview)</title>
+  <meta name="description" content="Unbox Love: gift hampers, jewellery and cute gifts with Pan India delivery. Live product catalogue; cart and checkout are preview-only.">
+  <meta name="theme-color" content="#FCE7EA">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23FCE7EA'/%3E%3Ctext x='16' y='23' font-size='19' text-anchor='middle'%3E%F0%9F%8E%80%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <!-- Icon sprite -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l5 5"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></symbol>
+    <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.2 4.3 4.3 0 0 1 19.5 10C19.5 15.4 12 20 12 20z"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></symbol>
+    <symbol id="i-truck" viewBox="0 0 24 24"><path d="M2 6h11v10H2zM13 10h4l3 3v3h-7"/><circle cx="7" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/></symbol>
+    <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></symbol>
+    <symbol id="i-gift" viewBox="0 0 24 24"><path d="M3 9h18v4H3zM5 13h14v8H5zM12 9v12M12 9C12 6 9.5 4.5 8 5.5S8 9 12 9zM12 9c0-3 2.5-4.5 4-3.5S16 9 12 9z"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></symbol>
+    <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 20l1.3-4A8 8 0 1 1 8 18.7z"/></symbol>
+    <symbol id="i-insta" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="5"/><circle cx="12" cy="12" r="3.7"/><circle cx="17" cy="7" r=".7" fill="currentColor"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"/></symbol>
+  </svg>
+
+  <a class="skip" href="#app" data-action="skip">Skip to content</a>
+
+  <!-- Brand splash (once per session; skipped for reduced motion or ?nosplash) -->
+  <div id="splash" aria-hidden="true">
+    <div>
+      <div class="box" id="splash-art"></div>
+      <div class="name">Unbox Love</div>
+      <div class="tag">a little box, a lot of love</div>
+    </div>
+  </div>
+
+  <div class="announce" role="region" aria-label="Announcements">
+    <div class="announce-track" id="announce-track"></div>
+  </div>
+  <div class="preview-note" id="preview-note" hidden>
+    <div class="container">
+      <span><strong>Live catalogue.</strong> Products, prices, categories and product photos load from the store database. Cart, customer login, orders and checkout are still preview-only and payments are not enabled.</span>
+      <button type="button" data-action="dismiss-note" aria-label="Dismiss preview notice">×</button>
+    </div>
+  </div>
+
+  <header class="site-header" id="header">
+    <div class="container header-row">
+      <a class="logo" href="#/" aria-label="Unbox Love — home" id="logo-link"></a>
+      <nav class="nav" aria-label="Main">
+        <a href="#/shop" data-nav="shop">Shop</a>
+        <a href="#/shop?cat=gift-hampers" data-nav="hampers">Hampers</a>
+        <a href="#/shop?cat=jewellery" data-nav="jewellery">Jewellery</a>
+        <a href="#/customize" data-nav="customize">Customise</a>
+        <a href="#/about" data-nav="about">Our story</a>
+        <a href="#/contact" data-nav="contact">Contact</a>
+      </nav>
+      <div class="header-actions">
+        <a class="icon-btn hide-xs" href="#/shop?focus=1" aria-label="Search gifts"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg></a>
+        <a class="icon-btn" href="#/account" id="account-link" aria-label="Account"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg></a>
+        <button class="icon-btn" id="cart-btn" type="button" data-action="drawer-open" aria-label="Open your gift box (cart)" aria-haspopup="dialog">
+          <svg class="cart-svg" viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="6" y="14" width="20" height="14" rx="2.5"/>
+            <path d="M16 14v14"/>
+            <g class="cart-lid"><rect x="4" y="9" width="24" height="5" rx="2"/><path d="M16 9c-1-4-5-5-6-3s2 3 6 3zM16 9c1-4 5-5 6-3s-2 3-6 3z"/></g>
+          </svg>
+          <span class="badge-count" id="cart-count" aria-live="polite"></span>
+        </button>
+        <button class="icon-btn burger" id="burger" type="button" data-action="menu-toggle" aria-label="Open menu" aria-expanded="false" aria-controls="mobile-nav"><svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg></button>
+      </div>
+    </div>
+    <nav class="mobile-nav" id="mobile-nav" aria-label="Mobile">
+      <a href="#/shop">Shop all gifts</a>
+      <a href="#/shop?cat=gift-hampers">Gift hampers</a>
+      <a href="#/shop?cat=jewellery">Jewellery</a>
+      <a href="#/customize">Customise a hamper</a>
+      <a href="#/track">Track order</a>
+      <a href="#/about">Our story</a>
+      <a href="#/contact">Contact</a>
+      <a href="#/account" id="account-link-m">Login / Register</a>
+    </nav>
+  </header>
+
+  <main id="app" tabindex="-1" aria-live="polite"></main>
+  <footer class="footer" id="footer"></footer>
+
+  <div id="drawer-root"></div>
+  <div id="modal-root"></div>
+  <div id="toasts" role="status" aria-live="polite"></div>
+
+  <noscript><p style="padding:2rem;text-align:center">Unbox Love's preview needs JavaScript enabled.</p></noscript>
+
+  <script src="js/config.js"></script>
+  <script src="js/data/catalogue.js"></script>
+  <script src="js/art.js"></script>
+  <script src="js/ui.js"></script>
+  <script src="js/store.js"></script>
+  <script src="js/cart.js"></script>
+  <script src="js/forms.js"></script>
+  <script src="js/views-store.js"></script>
+  <script src="js/views-forms.js"></script>
+  <script src="js/views-admin.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

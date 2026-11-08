@@ -1,0 +1,439 @@
+/*
+ * Storefront views: home, shop, product detail, cart, checkout.
+ * Each view returns { title, html, mount?(root, ctx) }.
+ * Migration note: each becomes a Next.js route under src/app/ and the
+ * UL.api.* calls become server-side data fetching.
+ */
+(function () {
+  const UL = window.UL;
+  const e = UL.esc;
+  const V = (UL.views = UL.views || {});
+  const P = (UL.parts = UL.parts || {});
+
+  const STATES = ['Andaman and Nicobar Islands', 'Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar', 'Chandigarh', 'Chhattisgarh', 'Dadra and Nagar Haveli and Daman and Diu', 'Delhi', 'Goa', 'Gujarat', 'Haryana', 'Himachal Pradesh', 'Jammu and Kashmir', 'Jharkhand', 'Karnataka', 'Kerala', 'Ladakh', 'Lakshadweep', 'Madhya Pradesh', 'Maharashtra', 'Manipur', 'Meghalaya', 'Mizoram', 'Nagaland', 'Odisha', 'Puducherry', 'Punjab', 'Rajasthan', 'Sikkim', 'Tamil Nadu', 'Telangana', 'Tripura', 'Uttar Pradesh', 'Uttarakhand', 'West Bengal'];
+  UL.STATES = STATES;
+
+  UL.whatsappUrl = (text) => {
+    const n = (UL.config.contact.whatsappNumber || '').replace(/\D/g, '');
+    return n ? `https://wa.me/${n}?text=${encodeURIComponent(text || '')}` : '';
+  };
+
+  /* ---------- shared parts ---------- */
+  P.productCard = (p, i = 0) => {
+    const cat = UL.catBySlug(p.categorySlug);
+    const sold = p.stock <= 0;
+    const low = !sold && p.stock <= UL.config.lowStockThreshold;
+    const hasVariants = (p.variants || []).length > 0;
+    const wished = UL.wish.has(p._id);
+    return `<article class="card reveal" style="--d:${(i % 4) * 70}ms">
+      <a class="card-media" href="#/product/${e(p.slug)}" aria-label="${e(p.name)}">${UL.artFor(p)}
+        <span class="badges">${p.isNew ? '<span class="badge b-new">New</span>' : ''}${sold ? '<span class="badge b-sold">Sold out</span>' : low ? `<span class="badge b-low">Only ${p.stock} left</span>` : ''}</span>
+      </a>
+      <button class="wish ${wished ? 'on' : ''}" type="button" data-action="wish" data-id="${e(p._id)}" aria-pressed="${wished}" aria-label="${wished ? 'Remove' : 'Save'} ${e(p.name)} ${wished ? 'from' : 'to'} favourites">${UL.icon('heart')}</button>
+      <div class="card-body">
+        <p class="eyebrow">${e(cat.name)}</p>
+        <h3 class="card-title"><a href="#/product/${e(p.slug)}">${e(p.name)}</a></h3>
+        <div class="price-row"><span class="price">${UL.formatINR(p.pricePaise)}</span>${p.comparePricePaise ? `<span class="compare">${UL.formatINR(p.comparePricePaise)}</span>` : ''}</div>
+        <div class="card-actions">
+          ${sold ? '<button class="btn btn-ghost btn-sm" type="button" disabled>Sold out</button>'
+            : hasVariants ? `<a class="btn btn-soft btn-sm" href="#/product/${e(p.slug)}">Choose options</a>`
+            : `<button class="btn btn-primary btn-sm" type="button" data-action="add" data-id="${e(p._id)}">Add to box</button>`}
+        </div>
+        ${p.isSample ? '<p class="sample-tag">SAMPLE PRICE &amp; STOCK</p>' : ''}
+      </div>
+    </article>`;
+  };
+
+  P.skeletonGrid = (n = 8) =>
+    `<div class="grid-products" aria-hidden="true">${Array.from({ length: n }, () => '<div class="skel-card"><div class="skel"></div><div class="skel skel-line"></div><div class="skel skel-line short"></div><div class="skel skel-line" style="margin-bottom:1rem;height:34px"></div></div>').join('')}</div>`;
+
+  P.state = ({ emoji, title, text, actions = '', error = false }) =>
+    `<div class="state ${error ? 'error' : ''}" role="${error ? 'alert' : 'status'}"><span class="big" aria-hidden="true">${emoji}</span><h3>${e(title)}</h3><p class="muted">${e(text)}</p>${actions ? `<div class="state-actions">${actions}</div>` : ''}</div>`;
+
+  P.variantText = (variant) => Object.entries(variant || {}).map(([k, v]) => `${e(k)}: ${e(v)}`).join(' · ');
+
+  P.cartLine = (l) => {
+    const p = l.product;
+    if (!p) return '';
+    const unavailable = l.issue === 'unavailable';
+    const maxed = !unavailable && l.qty >= p.stock;
+    return `<div class="line">
+      <a class="line-img" href="#/product/${e(p.slug)}" tabindex="-1" aria-hidden="true">${UL.artFor(p)}</a>
+      <div>
+        <h3><a href="#/product/${e(p.slug)}">${e(p.name)}</a></h3>
+        <div class="meta">${P.variantText(l.variant) || '&nbsp;'}</div>
+        ${unavailable ? '<div class="line-warn">No longer available — please remove.</div>' : l.issue === 'reduced' ? `<div class="line-warn">Only ${p.stock} in stock — quantity adjusted.</div>` : `<div class="meta">${UL.formatINR(l.unitPaise)} each</div>`}
+      </div>
+      <div class="line-side">
+        ${unavailable ? '' : `<div class="qty" role="group" aria-label="Quantity for ${e(p.name)}">
+          <button type="button" data-action="qty-dec" data-key="${e(l.key)}" aria-label="Decrease quantity">${UL.icon('minus')}</button>
+          <output aria-live="polite">${l.qty}</output>
+          <button type="button" data-action="qty-inc" data-key="${e(l.key)}" aria-label="Increase quantity" ${maxed ? 'disabled title="That is all we have in stock"' : ''}>${UL.icon('plus')}</button>
+        </div>`}
+        <div class="line-total">${unavailable ? '—' : UL.formatINR(l.linePaise)}</div>
+        <button class="link-btn" type="button" data-action="remove" data-key="${e(l.key)}" aria-label="Remove ${e(p.name)}">Remove</button>
+      </div>
+    </div>`;
+  };
+
+  P.totalsBox = (t, { cta = true } = {}) => {
+    const pct = Math.min(100, Math.round((t.subtotalPaise / UL.config.shipping.freeAbovePaise) * 100));
+    return `<div class="summary">
+      <h2>Order summary</h2>
+      <div class="sum-row"><span>Subtotal</span><strong>${UL.formatINR(t.subtotalPaise)}</strong></div>
+      <div class="sum-row"><span>Shipping (${e(UL.config.shipping.coverage)})</span><strong>${t.subtotalPaise === 0 ? '—' : t.shippingPaise === 0 ? 'Free' : UL.formatINR(t.shippingPaise)}</strong></div>
+      ${t.subtotalPaise > 0 && t.freeShipAwayPaise > 0 ? `<div class="free-ship" aria-hidden="true"><i style="width:${pct}%"></i></div><p class="hint">Add ${UL.formatINR(t.freeShipAwayPaise)} more for free shipping <em>(sample rule)</em></p>` : ''}
+      <div class="sum-row total"><span>Total</span><span>${UL.formatINR(t.totalPaise)}</span></div>
+      <p class="hint">Preview only: in the real app the server recalculates every price and the total at checkout.</p>
+      ${cta ? '<a class="btn btn-primary btn-block" href="#/checkout">Continue to checkout</a>' : ''}
+    </div>`;
+  };
+
+  P.drawerBody = () => {
+    const lines = UL.cart.lines();
+    const t = UL.cart.totals();
+    if (!lines.length) {
+      return `<div class="drawer-body">${P.state({ emoji: '🎁', title: 'Your box is empty', text: 'Add something cute and make someone’s day.', actions: '<a class="btn btn-primary btn-sm" href="#/shop" data-action="drawer-close">Start gifting</a>' })}</div>`;
+    }
+    return `<div class="drawer-body">${lines.map(P.cartLine).join('')}</div>
+      <div class="drawer-foot">
+        <div class="sum-row"><span>Subtotal</span><strong>${UL.formatINR(t.subtotalPaise)}</strong></div>
+        <p class="hint" style="margin-top:0">Shipping and total are shown at checkout.</p>
+        <div style="display:grid;gap:.5rem;margin-top:.6rem"><a class="btn btn-primary" href="#/checkout" data-action="drawer-close">Checkout</a><a class="btn btn-ghost btn-sm" href="#/cart" data-action="drawer-close">View full cart</a></div>
+      </div>`;
+  };
+
+  const sectionHead = (eyebrow, title, sub, link) =>
+    `<div class="section-head reveal"><div><p class="eyebrow">${e(eyebrow)}</p><h2>${title}</h2>${sub ? `<p>${sub}</p>` : ''}</div>${link ? `<a class="btn btn-ghost btn-sm" href="${link[0]}">${link[1]}</a>` : ''}</div>`;
+
+  /* ---------- HOME ---------- */
+  V.home = () => {
+    const pub = UL.db.products.filter((p) => p.status === 'published');
+    const featured = pub.filter((p) => p.featured).slice(0, 4);
+    const fresh = pub.filter((p) => p.isNew).slice(0, 4);
+    const cats = UL.db.categories.filter((c) => c.visible).sort((a, b) => a.order - b.order);
+    const tiles = pub.slice(0, 6).map((p) => `<div>${UL.artFor(p)}</div>`).join('');
+    const handle = UL.config.brand.instagramHandle;
+
+    return {
+      title: 'Unbox Love — a little box, a lot of love',
+      html: `
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="hero-floaters-bg" aria-hidden="true"><span style="top:12%;left:46%">✨</span><span style="top:70%;left:44%;animation-delay:-3s">🎀</span><span style="top:84%;left:6%;animation-delay:-5s">💗</span></div>
+        <div class="container hero-grid">
+          <div>
+            <p class="script hero-kicker">${e(UL.config.brand.bioLine)} 🎀</p>
+            <h1 id="hero-title">A little box,<br><em>a lot of love.</em></h1>
+            <p class="lead">Hampers made with ✨love &amp; a little chaos✨. Customised · cute · unforgettable — delivered ${e(UL.config.shipping.coverage)}.</p>
+            <div class="hero-cta">
+              <a class="btn btn-primary" href="#/shop">Shop gifts</a>
+              <a class="btn btn-ghost" href="#/customize">Customise a hamper</a>
+            </div>
+            <ul class="trust"><li>📦 ${e(UL.config.shipping.coverage)} delivery</li><li>🎁 Hampers made with love</li><li>💌 Customised on request</li></ul>
+          </div>
+          <div class="hero-art">
+            <span class="floater f1" aria-hidden="true">💗</span><span class="floater f2" aria-hidden="true">🎀</span><span class="floater f3" aria-hidden="true">✨</span>
+            <span class="floater f4" aria-hidden="true">🍓</span><span class="floater f5" aria-hidden="true">💖</span><span class="floater f6" aria-hidden="true">✨</span>
+            <div class="frame">${UL.art.hamper({ hero: true, bg: '#FFF8F1' })}</div>
+            <span class="ph-tag">temporary artwork — real photos coming</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" aria-labelledby="cats-h">
+        <div class="container">
+          ${sectionHead('Shop by category', '<span id="cats-h">Find the perfect little something</span>')}
+          <div class="grid-cats">${cats.map((c, i) => `<a class="cat-tile reveal" style="--d:${i * 70}ms" href="#/shop?cat=${e(c.slug)}"><div class="cat-art">${UL.artFor({ art: c.art, name: c.name })}</div><span class="cat-name">${e(c.name)}</span></a>`).join('')}</div>
+        </div>
+      </section>
+
+      <section class="section tint" aria-labelledby="feat-h">
+        <div class="container">
+          ${sectionHead('Featured picks', '<span id="feat-h">Cute things, hand-picked</span>', 'Chosen by the Unbox Love team.', ['#/shop', 'See everything'])}
+          ${featured.length ? `<div class="grid-products">${featured.map(P.productCard).join('')}</div>` : P.state({ emoji: '🎀', title: 'No featured items yet', text: 'Mark products as featured in the admin to show them here.' })}
+        </div>
+      </section>
+
+      <section class="section" aria-labelledby="new-h">
+        <div class="container">
+          ${sectionHead('Fresh in the box', '<span id="new-h">New arrivals</span>', '', ['#/shop?sort=newest', 'View new'])}
+          ${fresh.length ? `<div class="grid-products">${fresh.map(P.productCard).join('')}</div>` : P.state({ emoji: '🆕', title: 'Nothing new right now', text: 'Check back soon!' })}
+        </div>
+      </section>
+
+      <section class="section tint" aria-labelledby="occ-h">
+        <div class="container">
+          ${sectionHead('Gift by occasion', '<span id="occ-h">What are we celebrating?</span>')}
+          <div class="grid-occ">${UL.db.occasions.map((o, i) => `<a class="occ-card reveal" style="--d:${i * 70}ms" href="#/shop?occ=${e(o.slug)}"><span class="occ-emoji" aria-hidden="true">${o.emoji}</span><strong>${e(o.name)}</strong><small>${e(o.blurb)}</small></a>`).join('')}</div>
+        </div>
+      </section>
+
+      <section class="section" aria-labelledby="story-h">
+        <div class="container story">
+          <div class="story-art reveal">${UL.art.strawberry({ bg: '#FCE7EA', berry: '#E8506E', dark: '#B8304E', pair: true })}</div>
+          <div class="reveal">
+            <p class="eyebrow">Our story</p>
+            <h2 id="story-h">Gifting should feel like <em>love</em>, not a chore.</h2>
+            <p class="muted">Unbox Love is all about the little moments — the tiny charm, the cute hamper, the note tucked inside. Tell us who it’s for and we’ll help you make it unforgettable.</p>
+            <div class="benefits">
+              <div class="benefit"><span class="ic">${UL.icon('gift')}</span><div><h3>Made with love</h3><p>Hampers made with love &amp; a little chaos.</p></div></div>
+              <div class="benefit"><span class="ic">${UL.icon('sparkle')}</span><div><h3>Customised for them</h3><p>Share the occasion and your ideas — we’ll come back with options.</p></div></div>
+              <div class="benefit"><span class="ic">${UL.icon('truck')}</span><div><h3>${e(UL.config.shipping.coverage)} delivery</h3><p>We ship across India. Delivery times will be confirmed at launch.</p></div></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section tint" aria-labelledby="rev-h">
+        <div class="container">
+          ${sectionHead('Reviews', '<span id="rev-h">Kind words</span>')}
+          <div class="reviews-empty reveal">
+            <span style="font-size:2.2rem" aria-hidden="true">🎀</span>
+            <h3>Real reviews are on their way</h3>
+            <p class="muted" style="margin:0">We only show genuine customer reviews. They’ll appear here once the owner shares them with the customers’ permission — you can peek at the “reviews” highlight on Instagram meanwhile.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" aria-labelledby="ig-h">
+        <div class="container">
+          <div class="insta reveal">
+            <div>
+              <p class="eyebrow">Follow along</p>
+              <h2 id="ig-h">@${e(handle)}</h2>
+              <p>New hampers, behind-the-scenes and gifting ideas live on Instagram. Say hi — DMs are open!</p>
+              <a class="btn" href="${e(UL.config.brand.instagramUrl)}" target="_blank" rel="noopener noreferrer">${UL.icon('insta')} Open Instagram</a>
+            </div>
+            <div><div class="insta-tiles" aria-hidden="true">${tiles}</div><p class="hint" style="color:#fff;text-align:center;margin-top:.8rem">placeholder tiles — not your real posts</p></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" aria-labelledby="faq-h" style="padding-top:0">
+        <div class="container">
+          ${sectionHead('Good to know', '<span id="faq-h">Questions, answered</span>')}
+          <div class="faq reveal">
+            <details><summary>Do you deliver across India?</summary><p>Yes — Unbox Love delivers ${e(UL.config.shipping.coverage)}. Delivery timelines and shipping charges will be confirmed by the owner before launch (the numbers in this preview are samples).</p></details>
+            <details><summary>Can I customise a hamper?</summary><p>Yes! Send an enquiry from the <a href="#/customize">customise page</a> with the occasion, budget and ideas. An enquiry isn’t an order — we’ll reply with options and pricing first, and you only pay once you agree.</p></details>
+            <details><summary>How do I pay?</summary><p>Secure online payment through Razorpay will be switched on at launch. In this preview, checkout is intentionally not connected.</p></details>
+            <details><summary>What if something arrives damaged or wrong?</summary><p>Tell us — damaged, defective, incorrect, misdescribed or delayed orders are always looked at. See the <a href="#/policy/refunds">cancellation, return &amp; refund policy</a> (draft, awaiting owner review).</p></details>
+            <details><summary>How can I order right now?</summary><p>While the website is in preview, message <a href="${e(UL.config.brand.instagramUrl)}" target="_blank" rel="noopener noreferrer">@${e(handle)}</a> on Instagram.</p></details>
+          </div>
+        </div>
+      </section>`,
+    };
+  };
+
+  /* ---------- SHOP ---------- */
+  V.shop = (ctx) => {
+    const st = { q: ctx.query.q || '', cat: ctx.query.cat || '', occ: ctx.query.occ || '', sort: ctx.query.sort || 'featured' };
+    const cats = UL.db.categories.filter((c) => c.visible).sort((a, b) => a.order - b.order);
+    const chip = (key, val, label) => `<button class="chip" type="button" data-filter="${key}" data-val="${e(val)}" aria-pressed="${st[key] === val}">${e(label)}</button>`;
+
+    return {
+      title: 'Shop gifts — Unbox Love',
+      html: `
+      <div class="page-head"><div class="container">
+        <nav class="crumbs" aria-label="Breadcrumb"><a href="#/">Home</a> / <span>Shop</span></nav>
+        <h1 id="shop-title">Shop gifts</h1>
+        <p id="shop-sub">Cute, thoughtful and ready to be unboxed.</p>
+      </div></div>
+      <div class="container">
+        <div class="toolbar">
+          <div class="search"><label class="sr" for="shop-search">Search gifts</label>${UL.icon('search')}<input id="shop-search" type="search" placeholder="Search keychains, hampers, tulips…" value="${e(st.q)}" autocomplete="off"></div>
+          <label class="sr" for="shop-sort">Sort</label>
+          <select class="select" id="shop-sort">
+            ${[['featured', 'Featured first'], ['newest', 'Newest'], ['price-asc', 'Price: low to high'], ['price-desc', 'Price: high to low'], ['name', 'Name A–Z']].map(([v, l]) => `<option value="${v}" ${st.sort === v ? 'selected' : ''}>${l}</option>`).join('')}
+          </select>
+        </div>
+        <div class="chips" role="group" aria-label="Filter by category">${chip('cat', '', 'All')}${cats.map((c) => chip('cat', c.slug, c.name)).join('')}</div>
+        <div class="chips" role="group" aria-label="Filter by occasion">${chip('occ', '', 'Any occasion')}${UL.db.occasions.map((o) => chip('occ', o.slug, `${o.emoji} ${o.name}`)).join('')}</div>
+        <p class="result-meta" id="result-meta" aria-live="polite"></p>
+        <div id="results" style="margin-bottom:4rem"></div>
+      </div>`,
+
+      mount(root, ctx2) {
+        const out = root.querySelector('#results');
+        const meta = root.querySelector('#result-meta');
+        const input = root.querySelector('#shop-search');
+        let reqId = 0;
+
+        const syncUrl = () => {
+          const qs = new URLSearchParams();
+          Object.entries(st).forEach(([k, v]) => { if (v && !(k === 'sort' && v === 'featured')) qs.set(k, v); });
+          history.replaceState(null, '', '#/shop' + (qs.toString() ? '?' + qs : ''));
+          root.querySelectorAll('[data-filter]').forEach((b) => b.setAttribute('aria-pressed', String(st[b.dataset.filter] === b.dataset.val)));
+          const cat = UL.db.categories.find((c) => c.slug === st.cat);
+          const occ = UL.db.occasions.find((o) => o.slug === st.occ);
+          root.querySelector('#shop-title').textContent = cat ? cat.name : occ ? `${occ.name} gifts` : 'Shop gifts';
+          root.querySelector('#shop-sub').textContent = cat ? cat.description : occ ? occ.blurb : 'Cute, thoughtful and ready to be unboxed.';
+        };
+
+        async function load() {
+          const id = ++reqId;
+          out.innerHTML = P.skeletonGrid(8);
+          meta.textContent = 'Finding gifts…';
+          try {
+            const list = await UL.api.listProducts(st);
+            if (id !== reqId) return;
+            if (!list.length) {
+              meta.textContent = '0 gifts found';
+              out.innerHTML = P.state({ emoji: '🔍', title: 'No gifts match that yet', text: st.q ? `We couldn’t find anything for “${st.q}”. Try another word, or clear the filters.` : 'Try a different category or occasion.', actions: '<button class="btn btn-primary btn-sm" type="button" data-filter-clear>Clear filters</button><a class="btn btn-ghost btn-sm" href="#/customize">Ask for something custom</a>' });
+              return;
+            }
+            meta.textContent = `Showing ${list.length} gift${list.length === 1 ? '' : 's'}`;
+            out.innerHTML = `<div class="grid-products">${list.map(P.productCard).join('')}</div>`;
+            UL.initReveal(out);
+          } catch (err) {
+            if (id !== reqId) return;
+            meta.textContent = '';
+            out.innerHTML = P.state({ error: true, emoji: '😿', title: 'Couldn’t load the gifts', text: 'Something went wrong while fetching products. ' + err.message, actions: '<button class="btn btn-primary btn-sm" type="button" data-retry>Try again</button>' });
+          }
+        }
+
+        input.addEventListener('input', UL.debounce(() => { st.q = input.value; syncUrl(); load(); }, 280));
+        root.querySelector('#shop-sort').addEventListener('change', (ev) => { st.sort = ev.target.value; syncUrl(); load(); });
+        root.querySelectorAll('[data-filter]').forEach((b) => b.addEventListener('click', () => { st[b.dataset.filter] = b.dataset.val; syncUrl(); load(); }));
+        out.addEventListener('click', (ev) => {
+          if (ev.target.closest('[data-retry]')) load();
+          if (ev.target.closest('[data-filter-clear]')) { st.q = st.cat = st.occ = ''; st.sort = 'featured'; input.value = ''; root.querySelector('#shop-sort').value = 'featured'; syncUrl(); load(); }
+        });
+        syncUrl();
+        load();
+        if (ctx2.query.focus) input.focus();
+      },
+    };
+  };
+
+  /* ---------- PRODUCT DETAIL ---------- */
+  function pdpHTML(p) {
+    const cat = UL.catBySlug(p.categorySlug);
+    const sold = p.stock <= 0;
+    const low = !sold && p.stock <= UL.config.lowStockThreshold;
+    const wa = UL.whatsappUrl(`Hi Unbox Love! I'm interested in "${p.name}" and would like to customise it.`);
+    const d = p.details || {};
+    const rows = [['Materials', d.materials], ['Dimensions', d.dimensions], ['What’s inside', d.contents], ['Care', d.care]].filter(([, v]) => v);
+    return `
+      <div class="pdp-media">${UL.artFor(p)}</div>
+      <div data-pdp data-id="${e(p._id)}">
+        <p class="eyebrow"><a href="#/shop?cat=${e(cat.slug)}" style="color:inherit">${e(cat.name)}</a></p>
+        <h1>${e(p.name)}</h1>
+        <div class="pdp-price"><span>${UL.formatINR(p.pricePaise)}</span>${p.comparePricePaise ? `<span class="compare">${UL.formatINR(p.comparePricePaise)}</span>` : ''}</div>
+        <p><span class="stock ${sold ? 'out' : low ? 'low' : ''}">${sold ? 'Sold out' : low ? `Only ${p.stock} left` : 'In stock'}</span> ${p.isSample ? '<span class="preview-pill">SAMPLE ITEM</span>' : ''}</p>
+        ${p.isSample ? '<p class="hint" style="margin-top:-.4rem">Price and stock shown are placeholders for this preview — not real inventory.</p>' : ''}
+        <p>${e(p.description)}</p>
+        ${(p.variants || []).map((v, vi) => `<fieldset class="opt-group"><legend>${e(v.label)}</legend>${v.options.map((o, oi) => `<label class="opt"><input type="radio" name="variant-${vi}" value="${e(o)}" data-label="${e(v.label)}" ${oi === 0 ? 'checked' : ''}><span>${e(o)}</span></label>`).join(' ')}</fieldset>`).join('')}
+        <div class="buy-row">
+          ${sold ? '<button class="btn btn-ghost" type="button" disabled>Sold out</button>' : `
+          <div class="qty" role="group" aria-label="Quantity">
+            <button type="button" data-action="pdp-dec" aria-label="Decrease quantity">${UL.icon('minus')}</button>
+            <output id="pdp-qty" aria-live="polite">1</output>
+            <button type="button" data-action="pdp-inc" data-max="${p.stock}" aria-label="Increase quantity">${UL.icon('plus')}</button>
+          </div>
+          <button class="btn btn-primary" type="button" data-action="add" data-id="${e(p._id)}" data-from="pdp" style="flex:1 1 180px">Add to box</button>`}
+        </div>
+        ${p.customizable ? `<div class="buy-row" style="margin-top:-.4rem"><a class="btn btn-soft btn-sm" href="#/customize?product=${e(p.slug)}">💌 Ask for customisation</a>${wa ? `<a class="btn btn-ghost btn-sm" href="${e(wa)}" target="_blank" rel="noopener noreferrer">${UL.icon('chat')} WhatsApp us</a>` : '<button class="btn btn-ghost btn-sm" type="button" disabled title="The owner hasn’t supplied a WhatsApp number yet">WhatsApp — not set up yet</button>'}</div>` : ''}
+        <ul class="info-list">
+          <li>${UL.icon('truck')}<span><strong>${e(UL.config.shipping.coverage)} delivery.</strong> Shipping from ${UL.formatINR(UL.config.shipping.flatPaise)} (sample), free above ${UL.formatINR(UL.config.shipping.freeAbovePaise)}. Dispatch time: <em>to be confirmed by the owner</em>.</span></li>
+          <li>${UL.icon('shield')}<span>Secure checkout with Razorpay <em>(coming at launch — not connected in this preview)</em>.</span></li>
+        </ul>
+        <div class="note-box policy"><strong>Before you buy:</strong> change-of-mind cancellations, returns and refunds aren’t offered after purchase. This doesn’t limit your rights under Indian consumer law — damaged, defective, wrong, misdescribed or late orders are always reviewed. <a href="#/policy/refunds">Read the policy</a> <em>(draft)</em>.</div>
+        ${rows.length ? `<details open><summary>Product details</summary><dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${e(v)}</dd>`).join('')}</dl></details>` : ''}
+      </div>`;
+  }
+
+  V.product = (ctx) => ({
+    title: 'Loading… — Unbox Love',
+    html: `<div class="container"><nav class="crumbs" style="padding-top:1.4rem" aria-label="Breadcrumb"><a href="#/">Home</a> / <a href="#/shop">Shop</a> / <span id="crumb-name">…</span></nav>
+      <div id="pdp-root"><div class="pdp" aria-busy="true"><div class="skel" style="aspect-ratio:1;border-radius:22px"></div><div><div class="skel" style="height:18px;width:30%;margin-bottom:1rem"></div><div class="skel" style="height:44px;margin-bottom:1rem"></div><div class="skel" style="height:28px;width:35%;margin-bottom:1.4rem"></div><div class="skel" style="height:90px;margin-bottom:1.4rem"></div><div class="skel" style="height:50px"></div></div></div></div>
+      <div id="related"></div></div>`,
+    async mount(root) {
+      const box = root.querySelector('#pdp-root');
+      try {
+        const p = await UL.api.getProduct(ctx.params.slug);
+        if (!p) {
+          box.innerHTML = P.state({ emoji: '🫥', title: 'We couldn’t find that gift', text: 'It may have been unpublished or the link might be old.', actions: '<a class="btn btn-primary btn-sm" href="#/shop">Browse all gifts</a>' });
+          root.querySelector('#crumb-name').textContent = 'Not found';
+          document.title = 'Not found — Unbox Love';
+          return;
+        }
+        document.title = `${p.name} — Unbox Love`;
+        root.querySelector('#crumb-name').textContent = p.name;
+        box.innerHTML = `<div class="pdp">${pdpHTML(p)}</div>`;
+        const rel = UL.db.products.filter((x) => x.status === 'published' && x._id !== p._id && (x.categorySlug === p.categorySlug || x.occasions.some((o) => p.occasions.includes(o)))).slice(0, 4);
+        if (rel.length) {
+          root.querySelector('#related').innerHTML = `<section class="section" style="padding-top:1rem"><div class="section-head"><div><p class="eyebrow">You might also love</p><h2>More little surprises</h2></div></div><div class="grid-products">${rel.map(P.productCard).join('')}</div></section>`;
+          UL.initReveal(root);
+        }
+      } catch (err) {
+        box.innerHTML = P.state({ error: true, emoji: '😿', title: 'Couldn’t load this gift', text: err.message, actions: '<button class="btn btn-primary btn-sm" type="button" data-action="reload-route">Try again</button>' });
+      }
+    },
+  });
+
+  /* ---------- CART ---------- */
+  V.cart = () => {
+    const lines = UL.cart.lines();
+    const t = UL.cart.totals();
+    return {
+      title: 'Your box — Unbox Love',
+      html: `<div class="page-head"><div class="container"><h1>Your gift box</h1><p>${lines.length ? 'Review your picks before checkout.' : 'Nothing in here yet.'}</p></div></div>
+      <div class="container">${lines.length ? `<div class="cart-layout">
+        <div><div class="cart-lines">${lines.map(P.cartLine).join('')}</div><p style="margin-top:1rem"><button class="link-btn" type="button" data-action="clear-cart">Empty the box</button></p></div>
+        <aside aria-label="Order summary">${P.totalsBox(t)}</aside></div>`
+        : `<div style="padding:2.5rem 0 4rem">${P.state({ emoji: '🎁', title: 'Your box is empty', text: 'Add something cute and make someone’s day.', actions: '<a class="btn btn-primary" href="#/shop">Start gifting</a><a class="btn btn-ghost" href="#/customize">Customise a hamper</a>' })}</div>`}
+      </div>`,
+    };
+  };
+
+  /* ---------- CHECKOUT (preview — no payment) ---------- */
+  V.checkout = () => {
+    const lines = UL.cart.lines();
+    const user = UL.auth.user();
+    if (!lines.length) {
+      return { title: 'Checkout — Unbox Love', html: `<div class="container" style="padding:3rem 0">${P.state({ emoji: '🎁', title: 'Your box is empty', text: 'Add a gift first, then come back to check out.', actions: '<a class="btn btn-primary" href="#/shop">Shop gifts</a>' })}</div>` };
+    }
+    if (!user) {
+      return { title: 'Checkout — Unbox Love', html: `<div class="container auth-wrap">${P.state({ emoji: '💌', title: 'Log in to check out', text: 'Browsing is open to everyone, but we need an account to place an order and track it for you.', actions: '<a class="btn btn-primary" href="#/login?next=checkout">Log in</a><a class="btn btn-ghost" href="#/register?next=checkout">Create account</a>' })}<p class="mock-banner" style="margin-top:1rem">⚠️ Preview: login is a mock and nothing is sent to a server.</p></div>` };
+    }
+    const t = UL.cart.totals();
+    const unavailable = lines.some((l) => l.issue === 'unavailable');
+    return {
+      title: 'Checkout — Unbox Love',
+      html: `<div class="page-head"><div class="container"><h1>Checkout</h1><p>Almost there — just a few details.</p></div></div>
+      <div class="container"><div class="checkout-layout">
+        <form class="form-card" data-form="checkout" novalidate>
+          <div class="mock-banner" role="note"><span aria-hidden="true">⚠️</span><span><strong>Preview only.</strong> No order is created and no payment is taken. Razorpay is not connected.</span></div>
+          ${unavailable ? '<div class="mock-banner" style="background:#FDECEF;border-color:#F0B9C3;color:#7A1F31" role="alert">Some items in your box are no longer available. Please remove them from your <a href="#/cart">cart</a>.</div>' : ''}
+          <h2 style="font-size:1.35rem">Contact</h2>
+          <div class="form-grid">
+            ${UL.field({ name: 'fullName', label: 'Full name', required: true, value: user.name, autocomplete: 'name' })}
+            ${UL.field({ name: 'phone', label: 'Mobile number', required: true, type: 'tel', autocomplete: 'tel', placeholder: '98765 43210', hint: 'For delivery updates.' })}
+            <div class="full">${UL.field({ name: 'email', label: 'Email', required: true, type: 'email', value: user.email, autocomplete: 'email' })}</div>
+          </div>
+          <h2 style="font-size:1.35rem;margin-top:.6rem">Delivery address</h2>
+          <div class="form-grid">
+            <div class="full">${UL.field({ name: 'line1', label: 'Address line 1', required: true, autocomplete: 'address-line1' })}</div>
+            <div class="full">${UL.field({ name: 'line2', label: 'Address line 2 / landmark', autocomplete: 'address-line2' })}</div>
+            ${UL.field({ name: 'city', label: 'City', required: true, autocomplete: 'address-level2' })}
+            ${UL.field({ name: 'state', label: 'State / UT', required: true, options: [['', 'Select…'], ...STATES], autocomplete: 'address-level1' })}
+            ${UL.field({ name: 'pin', label: 'PIN code', required: true, attrs: 'inputmode="numeric" maxlength="6"', autocomplete: 'postal-code', hint: 'We deliver Pan India — 6-digit PIN.' })}
+            <div class="full">${UL.field({ name: 'giftNote', label: 'Gift note (optional)', rows: 3, placeholder: 'A sweet message to tuck inside 💌' })}</div>
+          </div>
+          <div class="note-box policy"><strong>Cancellation, returns &amp; refunds.</strong> Change-of-mind cancellations, returns and refunds aren’t offered after purchase. This does not affect your rights under applicable Indian consumer law; damaged, defective, incorrect, misdescribed or late orders are reviewed. <a href="#/policy/refunds" target="_blank" rel="noopener">Read the full policy</a> <em>(draft)</em>.</div>
+          <label class="check" data-field="ack"><input type="checkbox" name="ack" id="f-ack"><span>I have read and accept the cancellation, return &amp; refund policy (version <code>${e(UL.config.policyVersion)}</code>).</span></label>
+          <p class="field-error" id="f-ack-err" role="alert"></p>
+          <button class="btn btn-primary btn-block" type="submit">Place order — preview ${UL.formatINR(t.totalPaise)}</button>
+        </form>
+        <aside class="summary" aria-label="Order summary">
+          <h2>Your box</h2>
+          ${lines.map((l) => `<div class="mini-line"><span>${e(l.product ? l.product.name : 'Item')} × ${l.qty}${Object.keys(l.variant || {}).length ? `<br><small class="muted">${P.variantText(l.variant)}</small>` : ''}</span><strong>${l.issue === 'unavailable' ? '—' : UL.formatINR(l.linePaise)}</strong></div>`).join('')}
+          <div class="sum-row" style="border-top:1px solid var(--line);margin-top:.6rem"><span>Subtotal</span><strong>${UL.formatINR(t.subtotalPaise)}</strong></div>
+          <div class="sum-row"><span>Shipping</span><strong>${t.shippingPaise === 0 ? 'Free' : UL.formatINR(t.shippingPaise)}</strong></div>
+          <div class="sum-row total"><span>Total</span><span>${UL.formatINR(t.totalPaise)}</span></div>
+          <p class="hint">Sample shipping rule. The real app calculates the final total on the server.</p>
+        </aside>
+      </div></div>`,
+    };
+  };
+})();

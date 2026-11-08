@@ -1,0 +1,50 @@
+import { notFound } from 'next/navigation';
+import { formatPaise } from '@/lib/admin/rupees';
+import { getAnyOrder } from '@/lib/shop/orders';
+import { requireOwnerPage } from '@/server/admin/guard';
+import { getShopDeps } from '@/server/shop';
+import { Denied } from '../../../_components/Denied';
+import { OrderStatusForm } from '../../../_components/OrderStatusForm';
+import { ErrorState, PageHeader } from '../../../_components/ui';
+
+export const dynamic = 'force-dynamic';
+
+const when = (iso: string) => new Date(iso).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' }) + ' IST';
+
+export default async function AdminOrderPage({ params }: { params: Promise<{ id: string }> }) {
+  const g = await requireOwnerPage();
+  if (!g.ok) return <Denied reason={g.denied} />;
+  const { id } = await params;
+  let res: Awaited<ReturnType<typeof getAnyOrder>>;
+  try {
+    const shop = await getShopDeps();
+    res = await getAnyOrder({ repo: shop.repo, now: () => new Date() }, id);
+  } catch {
+    return (<><PageHeader title="Order" /><ErrorState /></>);
+  }
+  if (!res.ok) notFound();
+  const o = res.data.order;
+  return (
+    <>
+      <PageHeader title={`Order ${o.orderNumber}`} subtitle={`Placed ${when(o.createdAt)} · ${o.customer.name} · ${o.customer.email} · ${o.customer.phone}`} />
+      {o.refundRequired ? <p className="adm-alert adm-alert--error" role="alert"><strong>Refund required.</strong> A payment was received for this order after it expired and the stock was gone. Refund it in the Razorpay dashboard (payment {o.razorpayPaymentId}). Refunds are not automated in this version.</p> : null}
+      <div className="adm-card">
+        <p><span className="adm-badge">{o.status.replace(/_/g, ' ')}</span> <span className="adm-badge">{o.paymentStatus}</span> <span className="adm-muted adm-small">stock: {o.stockState}</span></p>
+        <div className="adm-tablewrap"><table className="adm-table">
+          <thead><tr><th scope="col">Product (snapshot)</th><th scope="col">SKU</th><th scope="col" className="num">Unit</th><th scope="col" className="num">Qty</th><th scope="col" className="num">Line</th></tr></thead>
+          <tbody>{o.items.map((i) => <tr key={i.productId + i.sku}><td data-label="Product">{i.name}</td><td data-label="SKU"><code>{i.sku}</code></td><td data-label="Unit" className="num">{formatPaise(i.unitPricePaise)}</td><td data-label="Qty" className="num">{i.quantity}</td><td data-label="Line" className="num">{formatPaise(i.lineTotalPaise)}</td></tr>)}</tbody>
+        </table></div>
+        <p>Subtotal {formatPaise(o.subtotalPaise)} · Shipping {formatPaise(o.shippingPaise)} · <strong>Total {formatPaise(o.totalPaise)}</strong></p>
+        <p className="adm-muted adm-small">Deliver to: {o.address.line1}{o.address.line2 ? `, ${o.address.line2}` : ''}, {o.address.city}, {o.address.state} {o.address.pincode}</p>
+      </div>
+      <div className="adm-card">
+        <h2>Update status</h2>
+        <OrderStatusForm csrfToken={g.csrfToken} orderId={o.id} allowed={o.allowedTransitions} />
+      </div>
+      <div className="adm-card">
+        <h2>History</h2>
+        <ul>{o.history.map((h, n) => <li key={n}><strong>{h.status.replace(/_/g, ' ')}</strong> · {when(h.at)} · {h.by}{h.note ? ` · ${h.note}` : ''}</li>)}</ul>
+      </div>
+    </>
+  );
+}

@@ -1,0 +1,35 @@
+/* Unbox Love customer shop pages (shop, login, cart, checkout, orders) — plain CSS, same brand palette as the dashboard. */
+.sh-root {
+  --cream: #FFF8F1; --blush: #FCE7EA; --pink: #F6C1CC; --pink-2: #F09AAE; --rose-ink: #B03A5E; --maroon: #8C2F4B; --ink: #4A2330; --muted: #7C5A66; --line: #F1D5DB;
+  --ok: #276B4D; --ok-bg: #E6F4EC; --warn: #8A4B14; --warn-bg: #FFF1DC; --bad: #B3283D; --bad-bg: #FDE8EB;
+  --font-display: 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
+  min-height: 100vh; background: var(--cream); color: var(--ink); font: 15px/1.5 system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
+}
+.sh-root *, .sh-root *::before, .sh-root *::after { box-sizing: border-box; }
+.sh-root h1, .sh-root h2 { font-family: var(--font-display); color: var(--maroon); margin: 0 0 .5rem; line-height: 1.2; }
+.sh-root a { color: var(--rose-ink); } .sh-root :focus-visible { outline: 3px solid var(--rose-ink); outline-offset: 2px; border-radius: 8px; }
+.sh-head { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; align-items: center; justify-content: space-between; padding: .9rem clamp(1rem, 4vw, 2.5rem); background: #fff; border-bottom: 1px solid var(--line); }
+.sh-brand { font-family: var(--font-display); font-size: 1.25rem; color: var(--maroon) !important; text-decoration: none; font-weight: 700; }
+.sh-nav { display: flex; flex-wrap: wrap; gap: 1rem; } .sh-nav a { text-decoration: none; font-weight: 600; }
+.sh-main { max-width: 1040px; margin: 0 auto; padding: 1.5rem clamp(1rem, 4vw, 2rem) 3rem; }
+.sh-card { background: #fff; border: 1px solid var(--line); border-radius: 18px; padding: 1.15rem; margin-bottom: 1rem; box-shadow: 0 6px 16px -12px rgba(140, 47, 75, .4); }
+.sh-muted { color: var(--muted); } .sh-small { font-size: .85rem; }
+.sh-btn { display: inline-flex; align-items: center; justify-content: center; padding: .6rem 1.15rem; min-height: 42px; border-radius: 999px; border: 1.5px solid transparent; font: inherit; font-weight: 650; cursor: pointer; text-decoration: none; background: var(--maroon); color: #fff !important; }
+.sh-btn:disabled { opacity: .55; cursor: not-allowed; } .sh-btn--ghost { background: #fff; border-color: var(--pink-2); color: var(--maroon) !important; } .sh-btn--sm { min-height: 34px; padding: .25rem .8rem; font-size: .85rem; } .sh-btn--block { width: 100%; }
+.sh-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 1rem; }
+.sh-product { display: flex; flex-direction: column; gap: .5rem; } .sh-product img, .sh-noimg { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 12px; background: var(--blush); display: grid; place-items: center; }
+.sh-price { font-weight: 700; color: var(--maroon); font-size: 1.05rem; }
+.sh-lines { list-style: none; margin: 0; padding: 0; } .sh-line { display: grid; grid-template-columns: 64px 1fr auto; gap: .8rem; align-items: center; padding: .7rem 0; border-bottom: 1px solid var(--line); }
+.sh-line:last-child { border-bottom: 0; } .sh-line img, .sh-line .sh-noimg { width: 64px; height: 64px; border-radius: 10px; object-fit: cover; }
+.sh-qty { display: inline-flex; align-items: center; gap: .4rem; } .sh-qty input { width: 4.2rem; padding: .35rem .5rem; border: 1.5px solid var(--pink); border-radius: 10px; font: inherit; }
+.sh-totals { display: grid; gap: .3rem; margin-top: .8rem; } .sh-totals div { display: flex; justify-content: space-between; } .sh-totals .sh-grand { font-weight: 700; font-size: 1.1rem; border-top: 1px solid var(--line); padding-top: .5rem; }
+.sh-form { display: grid; gap: .8rem; } .sh-field { display: grid; gap: .25rem; } .sh-field span { font-weight: 600; font-size: .9rem; }
+.sh-field input, .sh-field select { padding: .6rem .75rem; border: 1.5px solid var(--pink); border-radius: 12px; font: inherit; background: #fff; width: 100%; }
+.sh-field small { color: var(--bad); } .sh-row { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem; }
+.sh-alert { padding: .7rem .9rem; border-radius: 12px; margin: 0 0 .8rem; } .sh-alert--ok { background: var(--ok-bg); color: var(--ok); } .sh-alert--error { background: var(--bad-bg); color: var(--bad); } .sh-alert--warn { background: var(--warn-bg); color: var(--warn); }
+.sh-badge { display: inline-block; padding: .12rem .6rem; border-radius: 999px; font-size: .75rem; font-weight: 650; background: var(--blush); color: var(--maroon); white-space: nowrap; }
+.sh-badge--paid, .sh-badge--confirmed, .sh-badge--delivered { background: var(--ok-bg); color: var(--ok); } .sh-badge--pending_payment, .sh-badge--pending, .sh-badge--processing, .sh-badge--shipped { background: var(--warn-bg); color: var(--warn); }
+.sh-badge--expired, .sh-badge--cancelled, .sh-badge--failed { background: var(--bad-bg); color: var(--bad); }
+.sh-table { width: 100%; border-collapse: collapse; } .sh-table th, .sh-table td { text-align: left; padding: .6rem .5rem; border-bottom: 1px solid var(--line); } .sh-table th { font-size: .75rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.sh-empty { text-align: center; padding: 2.5rem 1rem; }
+@media (max-width: 640px) { .sh-row { grid-template-columns: 1fr; } .sh-line { grid-template-columns: 56px 1fr; } .sh-line > :last-child { grid-column: 1 / -1; } .sh-table thead { display: none; } .sh-table tr { display: block; border-bottom: 1px solid var(--line); padding: .5rem 0; } .sh-table td { display: flex; justify-content: space-between; border: 0; padding: .2rem 0; } .sh-table td::before { content: attr(data-label); color: var(--muted); } }

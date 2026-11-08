@@ -1,0 +1,34 @@
+# dependencies
+node_modules/
+
+# Next.js
+.next/
+out/
+next-env.d.ts
+*.tsbuildinfo
+
+# environment — never commit real values
+.env
+.env.*
+!.env.example
+
+# generated copy of the preview (single source of truth is preview/)
+public/preview/
+
+# tests / tooling
+coverage/
+__pycache__/
+*.pyc
+
+# OS / editor
+.DS_Store
+
+# Vercel
+.vercel/
+
+
+integration-output.txt
+
+# Generated test output
+*integration-output*.txt
+utput.txt

@@ -1,0 +1,324 @@
+/*
+ * App shell: hash router, header/footer, cart drawer, global event handling.
+ * Migration note: routing is replaced by the Next.js App Router; the header,
+ * footer and drawer become React components in src/components/layout.
+ */
+(function () {
+  const UL = window.UL;
+  const e = UL.esc;
+  const V = UL.views;
+  const P = UL.parts;
+  const $app = document.getElementById('app');
+
+  /* ---------- routes ---------- */
+  const ROUTES = [
+    ['/', 'home'], ['/shop', 'shop'], ['/product/:slug', 'product'], ['/cart', 'cart'], ['/checkout', 'checkout'],
+    ['/login', 'login'], ['/register', 'register'], ['/forgot-password', 'forgot'], ['/account', 'account'],
+    ['/track', 'track'], ['/customize', 'customize'], ['/about', 'about'], ['/contact', 'contact'], ['/policy/:slug', 'policy'],
+    ['/admin', 'admin'], ['/admin/products', 'adminProducts'], ['/admin/orders', 'adminOrders'],
+    ['/admin/enquiries', 'adminEnquiries'], ['/admin/settings', 'adminSettings'],
+  ].map(([pattern, view]) => {
+    const keys = [];
+    const re = new RegExp('^' + pattern.replace(/:([a-z]+)/g, (_, k) => { keys.push(k); return '([^/]+)'; }) + '/?$');
+    return { re, keys, view };
+  });
+
+  const parseHash = () => {
+    const raw = location.hash.slice(1) || '/';
+    const [path, qs] = raw.split('?');
+    return { path: path || '/', query: Object.fromEntries(new URLSearchParams(qs || '')) };
+  };
+
+  let token = 0;
+  let current = null;
+  let firstRender = true;
+
+  async function render({ keepScroll = false } = {}) {
+    const my = ++token;
+    const { path, query } = parseHash();
+    let params = {};
+    let viewName = 'notFound';
+    for (const r of ROUTES) {
+      const m = r.re.exec(path);
+      if (m) { viewName = r.view; r.keys.forEach((k, i) => (params[k] = decodeURIComponent(m[i + 1]))); break; }
+    }
+    current = { path, query, params, viewName };
+    const ctx = { path, query, params };
+    let res;
+    try {
+      res = await Promise.resolve(V[viewName](ctx));
+    } catch (err) {
+      console.error(err);
+      res = { title: 'Something went wrong — Unbox Love', html: `<div class="container" style="padding:3rem 0">${P.state({ error: true, emoji: '😿', title: 'Something went wrong', text: 'This page failed to load. Please try again.', actions: '<button class="btn btn-primary" type="button" data-action="reload-route">Try again</button>' })}</div>` };
+    }
+    if (my !== token) return; // a newer navigation won
+    $app.innerHTML = res.html;
+    document.title = res.title;
+    closeMobileNav();
+    UL.drawer.close(true);
+    UL.modal.isOpen() && path !== '/' && UL.modal.close();
+    markNav(path, query);
+    if (!$app.querySelector('h1')) {
+      // status-only pages (not found, login required...) still get one level-1 heading
+      const h = $app.querySelector('.state h3');
+      if (h) { h.setAttribute('role', 'heading'); h.setAttribute('aria-level', '1'); }
+    }
+    UL.initReveal($app);
+    if (res.mount) {
+      try { res.mount($app, ctx); } catch (err) { console.error(err); }
+    }
+    if (!keepScroll) {
+      window.scrollTo(0, 0);
+      // Move focus to <main> after in-app navigation (so screen readers announce the new page),
+      // but not on the very first load, which would skip the header and skip link.
+      if (!firstRender) $app.focus({ preventScroll: true });
+    }
+    firstRender = false;
+  }
+
+  UL.router = { refresh: () => render({ keepScroll: true }), go: (h) => { location.hash = h; } };
+
+  /* ---------- header / footer ---------- */
+  function renderLogo() {
+    const b = UL.config.brand;
+    const mark = b.logoSrc
+      ? `<img class="logo-mark" src="${e(b.logoSrc)}" alt="" width="44" height="44">`
+      : `<svg class="logo-mark" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="21" fill="#FCE7EA" stroke="#F6C1CC" stroke-width="2"/><rect x="11" y="23" width="22" height="12" rx="2.5" fill="#F6C1CC"/><rect x="9" y="18" width="26" height="6" rx="2.5" fill="#D4607E"/><rect x="20" y="18" width="4" height="17" fill="#FFF8F1"/><path d="M22 18c-1-5-6-6-7-3.5s3 3.5 7 3.5zM22 18c1-5 6-6 7-3.5s-3 3.5-7 3.5z" fill="#8C2F4B"/></svg>`;
+    document.getElementById('logo-link').innerHTML = `${mark}<span class="logo-text"><span class="logo-name">Unbox <b>Love</b></span><span class="logo-tag">${e(b.tagline)}</span></span>`;
+  }
+
+  function renderAnnounce() {
+    const items = [`📦 ${UL.config.shipping.coverage} delivery`, '🎁 Hampers made with love & a little chaos', '💌 Customised · cute · unforgettable', `🎀 ${UL.config.brand.bioLine}`];
+    const track = document.getElementById('announce-track');
+    const html = items.map((t) => `<span>${e(t)}</span>`).join('');
+    track.innerHTML = html + `<span aria-hidden="true" style="display:contents">${html}</span>`;
+  }
+
+  function renderFooter() {
+    const b = UL.config.brand;
+    document.getElementById('footer').innerHTML = `<div class="container">
+      <div class="footer-grid">
+        <div class="footer-brand"><h3>Unbox Love</h3><p class="script">${e(b.tagline)}</p><p>Gift hampers &amp; jewellery, made with love and a little chaos. ${e(UL.config.shipping.coverage)} delivery.</p>
+          <a href="${e(b.instagramUrl)}" target="_blank" rel="noopener noreferrer">${UL.icon('insta')} @${e(b.instagramHandle)}</a></div>
+        <div><h3>Shop</h3><ul><li><a href="#/shop">All gifts</a></li>${UL.db.categories.filter((c) => c.visible).map((c) => `<li><a href="#/shop?cat=${e(c.slug)}">${e(c.name)}</a></li>`).join('')}</ul></div>
+        <div><h3>Help</h3><ul><li><a href="#/customize">Customise a hamper</a></li><li><a href="#/track">Track order</a></li><li><a href="#/account">My account</a></li><li><a href="#/contact">Contact</a></li><li><a href="#/about">Our story</a></li></ul></div>
+        <div><h3>Policies</h3><ul><li><a href="#/policy/shipping">Shipping</a></li><li><a href="#/policy/refunds">Cancellation, returns &amp; refunds</a></li><li><a href="#/policy/privacy">Privacy</a></li><li><a href="#/policy/terms">Terms</a></li><li><a href="#/admin">Admin (preview)</a></li></ul></div>
+      </div>
+      <div class="footer-bottom"><span>© ${new Date().getFullYear()} Unbox Love · Preview build — sample products &amp; temporary artwork</span><button class="link-btn" style="color:#FFE3EA" type="button" data-action="scroll-top">Back to top ↑</button></div>
+    </div>`;
+  }
+
+  function updateChrome() {
+    const n = UL.cart.count();
+    const badge = document.getElementById('cart-count');
+    badge.textContent = n ? String(n) : '';
+    document.getElementById('cart-btn').setAttribute('aria-label', `Open your gift box (${n} item${n === 1 ? '' : 's'})`);
+    const u = UL.auth.user();
+    document.getElementById('account-link').setAttribute('aria-label', u ? `Account — ${u.name}` : 'Log in or register');
+    document.getElementById('account-link-m').textContent = u ? `My account (${u.name})` : 'Login / Register';
+  }
+
+  function markNav(path, query) {
+    document.querySelectorAll('.nav a').forEach((a) => a.removeAttribute('aria-current'));
+    let key = '';
+    if (path === '/shop') key = query.cat === 'gift-hampers' ? 'hampers' : query.cat === 'jewellery' ? 'jewellery' : 'shop';
+    else if (path.startsWith('/product')) key = 'shop';
+    else if (path === '/customize') key = 'customize';
+    else if (path === '/about') key = 'about';
+    else if (path === '/contact') key = 'contact';
+    const a = document.querySelector(`.nav a[data-nav="${key}"]`);
+    if (a) a.setAttribute('aria-current', 'page');
+  }
+
+  /* ---------- mobile nav ---------- */
+  function closeMobileNav() {
+    document.getElementById('mobile-nav').classList.remove('open');
+    const b = document.getElementById('burger');
+    b.setAttribute('aria-expanded', 'false');
+    b.setAttribute('aria-label', 'Open menu');
+    b.innerHTML = UL.icon('menu');
+  }
+
+  /* ---------- cart drawer ---------- */
+  let drawerFocus = null;
+  UL.drawer = {
+    isOpen: () => !!document.getElementById('drawer-root').firstChild,
+    open() {
+      const root = document.getElementById('drawer-root');
+      if (root.firstChild) return;
+      drawerFocus = document.activeElement;
+      root.innerHTML = `<div class="drawer-backdrop" data-action="drawer-close"></div>
+        <aside class="drawer" role="dialog" aria-modal="true" aria-label="Your gift box">
+          <div class="drawer-head"><h2>Your gift box 🎁</h2><button class="icon-btn" type="button" data-action="drawer-close" aria-label="Close cart">${UL.icon('close')}</button></div>
+          <div id="drawer-content" style="display:contents">${P.drawerBody()}</div>
+        </aside>`;
+      document.body.classList.add('no-scroll');
+      root.querySelector('.drawer-head button').focus();
+    },
+    render() { const c = document.getElementById('drawer-content'); if (c) c.innerHTML = P.drawerBody(); },
+    close(silent) {
+      const root = document.getElementById('drawer-root');
+      if (!root.firstChild) return;
+      root.innerHTML = '';
+      if (!UL.modal.isOpen()) document.body.classList.remove('no-scroll');
+      if (!silent && drawerFocus && drawerFocus.focus) drawerFocus.focus();
+    },
+  };
+
+  /* ---------- actions ---------- */
+  const actions = {
+    add(el) {
+      const id = el.dataset.id;
+      const p = UL.productById(id);
+      let variant = {};
+      let qty = 1;
+      if (el.dataset.from === 'pdp') {
+        const box = el.closest('[data-pdp]');
+        box.querySelectorAll('input[type=radio]:checked').forEach((r) => (variant[r.dataset.label] = r.value));
+        qty = Number(box.querySelector('#pdp-qty').textContent) || 1;
+      }
+      const res = UL.cart.add(id, qty, variant);
+      if (!res.ok) { UL.toast(res.reason, 'error'); return; }
+      UL.toast(res.clamped ? `Only ${res.added} more available — added what we had.` : `Added “${p.name}” to your box`, res.clamped ? 'info' : 'ok');
+      UL.flyToCart(el);
+    },
+    wish(el) {
+      const on = UL.wish.toggle(el.dataset.id);
+      el.classList.toggle('on', on);
+      el.setAttribute('aria-pressed', String(on));
+      if (on) { const r = el.getBoundingClientRect(); UL.burst(r.left + r.width / 2, r.top + r.height / 2, ['💗', '💖']); UL.toast('Saved to favourites'); }
+    },
+    'qty-inc'(el) { const r = UL.cart.setQty(el.dataset.key, (UL.cart.items.find((i) => i.key === el.dataset.key) || {}).qty + 1); if (r.clamped) UL.toast('That’s all we have in stock.', 'info'); },
+    'qty-dec'(el) { const it = UL.cart.items.find((i) => i.key === el.dataset.key); if (it) UL.cart.setQty(el.dataset.key, it.qty - 1); },
+    remove(el) { UL.cart.remove(el.dataset.key); UL.toast('Removed from your box', 'info'); },
+    'clear-cart'() { UL.cart.clear(); UL.toast('Your box is empty', 'info'); },
+    'pdp-inc'(el) { const o = document.getElementById('pdp-qty'); const max = Number(el.dataset.max) || 1; const n = Number(o.textContent); if (n < max) o.textContent = n + 1; else UL.toast(`Only ${max} in stock.`, 'info'); },
+    'pdp-dec'() { const o = document.getElementById('pdp-qty'); const n = Number(o.textContent); if (n > 1) o.textContent = n - 1; },
+    'drawer-open'() { UL.drawer.open(); },
+    'drawer-close'() { UL.drawer.close(); },
+    'menu-toggle'() {
+      const nav = document.getElementById('mobile-nav');
+      const open = nav.classList.toggle('open');
+      const b = document.getElementById('burger');
+      b.setAttribute('aria-expanded', String(open));
+      b.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
+      b.innerHTML = UL.icon(open ? 'close' : 'menu');
+    },
+    'dismiss-note'() { document.getElementById('preview-note').hidden = true; try { sessionStorage.setItem('ul_note', '1'); } catch (er) { /* ignore */ } },
+    'modal-close'() { UL.modal.close(); },
+    skip(el, ev) { ev.preventDefault(); $app.focus(); $app.scrollIntoView({ block: 'start' }); },
+    'scroll-top'() { window.scrollTo({ top: 0, behavior: UL.reduceMotion() ? 'auto' : 'smooth' }); },
+    'reload-route'() { render(); },
+    logout() { UL.auth.signOut(); UL.toast('Logged out', 'info'); location.hash = '#/'; },
+    'admin-enter'() { UL.auth.setAdminPreview(true); },
+    'admin-exit'() { UL.auth.setAdminPreview(false); location.hash = '#/'; },
+    'admin-new-product'() { UL.adminProductModal(); },
+    'admin-edit-product'(el) { UL.adminProductModal(el.dataset.id); },
+    'toggle-sim-error'() {
+      const on = !UL.api.simulateError();
+      on ? UL.LS.set(UL.KEYS.err, true) : UL.LS.del(UL.KEYS.err);
+      UL.toast(on ? 'Shop will now fail to load — go check the error state.' : 'Simulated error turned off.', 'info');
+      UL.router.refresh();
+    },
+    'export-json'() {
+      const blob = new Blob([UL.admin.exportCatalogueJSON()], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = 'unbox-love-catalogue-preview.json';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      UL.toast('Catalogue exported.');
+    },
+    'confirm-ask'(el) {
+      UL.modal.open(`<h2 style="font-size:1.4rem">Are you sure?</h2><p>${e(el.dataset.msg)}</p><div class="state-actions" style="justify-content:flex-end"><button class="btn btn-ghost" type="button" data-action="modal-close">Cancel</button><button class="btn btn-primary" type="button" data-action="confirm-do" data-do="${e(el.dataset.do)}" autofocus>Yes, continue</button></div>`, 'Confirm');
+    },
+    'confirm-do'(el) {
+      UL.modal.close();
+      if (el.dataset.do === 'reset-catalogue') { UL.admin.resetCatalogue(); UL.toast('Sample data restored.'); }
+      if (el.dataset.do === 'clear-enquiries') { UL.enquiries.clear(); UL.toast('Enquiries cleared.'); }
+      UL.router.refresh();
+    },
+  };
+
+  document.addEventListener('click', (ev) => {
+    if (ev.target.classList && ev.target.classList.contains('modal-backdrop')) return UL.modal.close();
+    const el = ev.target.closest('[data-action]');
+    if (!el) return;
+    const fn = actions[el.dataset.action];
+    if (fn) fn(el, ev);
+  });
+
+  document.addEventListener('submit', (ev) => {
+    const f = ev.target.closest('form[data-form]');
+    if (!f) return;
+    ev.preventDefault();
+    const h = UL.forms[f.dataset.form];
+    if (h) h(f);
+  });
+
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') {
+      if (UL.modal.isOpen()) UL.modal.close();
+      else if (UL.drawer.isOpen()) UL.drawer.close();
+      else closeMobileNav();
+    }
+    if (ev.key === 'Tab') {
+      const box = UL.modal.isOpen() ? document.querySelector('.modal') : UL.drawer.isOpen() ? document.querySelector('.drawer') : null;
+      if (!box) return;
+      const f = [...box.querySelectorAll('a[href],button:not([disabled]),input,select,textarea,[tabindex]:not([tabindex="-1"])')].filter((n) => n.offsetParent !== null);
+      if (!f.length) return;
+      const first = f[0], last = f[f.length - 1];
+      if (ev.shiftKey && document.activeElement === first) { ev.preventDefault(); last.focus(); }
+      else if (!ev.shiftKey && document.activeElement === last) { ev.preventDefault(); first.focus(); }
+    }
+  });
+
+  /* ---------- state change reactions ---------- */
+  UL.on('cart', () => {
+    updateChrome();
+    UL.drawer.render();
+    if (current && current.viewName === 'cart') UL.router.refresh();
+  });
+  UL.on('auth', () => { updateChrome(); UL.router.refresh(); });
+
+  window.addEventListener('hashchange', () => render());
+
+  /* ---------- boot ---------- */
+  function initSplash() {
+    const s = document.getElementById('splash');
+    let skip = /nosplash/.test(location.search) || UL.reduceMotion();
+    try { if (sessionStorage.getItem('ul_splash')) skip = true; sessionStorage.setItem('ul_splash', '1'); } catch (er) { /* ignore */ }
+    if (skip) { s.remove(); return; }
+    document.getElementById('splash-art').innerHTML = UL.art.hamper({ hero: true, bg: '#FCE7EA' });
+    setTimeout(() => s.remove(), 2200);
+  }
+
+  try { if (!sessionStorage.getItem('ul_note') && UL.config) document.getElementById('preview-note').hidden = false; } catch (er) { document.getElementById('preview-note').hidden = false; }
+  async function boot() {
+    renderLogo();
+    renderAnnounce();
+    updateChrome();
+    initSplash();
+
+    try {
+      await UL.api.loadLiveCatalogue();
+      renderFooter();
+      await render();
+    } catch (err) {
+      console.error('Live catalogue could not be loaded:', err);
+      UL.db.products = [];
+      UL.db.categories = [];
+      renderFooter();
+      const app = document.getElementById('app');
+      app.innerHTML = `<div class="container" style="padding:3rem 0 4rem">${UL.parts.state({
+        error: true,
+        emoji: '😿',
+        title: 'Our gifts are taking a little break',
+        text: 'We could not load the live catalogue. Please refresh in a moment.',
+        actions: '<button class="btn btn-primary btn-sm" type="button" data-action="reload-route">Try again</button>',
+      })}</div>`;
+      document.title = 'Catalogue unavailable — Unbox Love';
+    }
+  }
+
+  boot();
+})();

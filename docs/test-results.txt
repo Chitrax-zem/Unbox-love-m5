@@ -1,0 +1,48 @@
+== 1. JavaScript syntax (node --check)
+ok  preview/js/app.js
+ok  preview/js/art.js
+ok  preview/js/cart.js
+ok  preview/js/config.js
+ok  preview/js/forms.js
+ok  preview/js/store.js
+ok  preview/js/ui.js
+ok  preview/js/views-admin.js
+ok  preview/js/views-forms.js
+ok  preview/js/views-store.js
+ok  preview/js/data/catalogue.js
+ok  scripts/run-unit-tests.mjs
+ok  scripts/sync-preview.mjs
+
+== 2. Preview -> public/preview sync (Next.js bridge)
+sync-preview: copied and verified 14 files -> public/preview/
+sync-preview: public/preview matches preview/ (14 files)
+
+== 3. Colour contrast (WCAG)
+27/27 colour pairs pass
+
+== 4. TypeScript unit tests + type-check
+(project dependencies not installed — using tests/unit-offline.sh)
+zod 3.25.76 · typescript 6.0.3 · tsx 4.23.12
+== unit tests
+# tests 183
+# pass 183
+# fail 0
+== type-check (strict)
+types ok
+
+== 5. Served over HTTP (both layouts)
+[preview/ at /]
+  PASS 13 responses from the local server
+  PASS all responses < 400
+  PASS no console or page errors
+  PASS shop renders 12 product cards
+[public/preview/ at /preview/index.html]
+  PASS 13 responses from the local server
+  PASS all responses < 400
+  PASS no console or page errors
+  PASS shop renders 12 product cards
+
+== 6. Browser flows (Playwright, desktop + tablet + phone)
+141/141 checks passed
+
+ALL CHECKS PASSED

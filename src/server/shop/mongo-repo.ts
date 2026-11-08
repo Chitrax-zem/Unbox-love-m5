@@ -1,0 +1,405 @@
+/**
+ * MongoDB implementation of ShopRepo.
+ *
+ * Atomicity rules (this is where overselling and double-restocking are prevented):
+ *   - Single-document changes are ONE conditional update (the condition is the guard: e.g. "only while
+ *     status = pending_payment AND stockState = reserved").
+ *   - Anything that touches an order AND product stock together runs in a MongoDB TRANSACTION
+ *     (reserve, release, late revival), so the order flips and the stock moves together or not at all.
+ *     Transactions need a replica set / MongoDB Atlas (any tier, including the free one). On a standalone
+ *     server they fail with an error and NOTHING changes (the safe direction).
+ *   - A paid order is never released: release requires paymentStatus != paid AND stockState = reserved.
+ *
+ * It does not open the connection (see ./index.ts) and never decides authorization.
+ *
+ * STATUS (Milestone 5): not yet type-checked or run in the build workspace (mongoose could not be
+ * installed there). Verify with `npm run typecheck` and `npm run test:integration`.
+ */
+import { randomUUID } from 'node:crypto';
+import mongoose, { Types, type ClientSession } from 'mongoose';
+import type {
+  Address, CartRecord, ConfirmResult, EventClaim, HistoryEntry, OrderDraft, OrderItem, OrderQuery, OrderRecord, PaymentIssueRecord, ReleaseResult, ReserveResult, SaleProduct, ShopRepo,
+} from '@/lib/shop/types';
+import { StockRestoreError } from '@/lib/shop/errors';
+import type { OrderStatus } from '@/lib/shop/constants';
+import type { Lean } from '../catalogue/mongo-repo';
+import { Cart } from '../models/cart';
+import { Category } from '../models/category';
+import { Order } from '../models/order';
+import { PaymentEvent } from '../models/payment-event';
+import { PaymentIssue } from '../models/payment-issue';
+import { Product } from '../models/product';
+
+const oid = (id: string) => new Types.ObjectId(id);
+const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+function isDuplicateKey(err: unknown): { index: string } | null {
+  const e = err as { code?: number; keyPattern?: Record<string, unknown>; message?: string };
+  if (e?.code !== 11000) return null;
+  const k = Object.keys(e.keyPattern ?? {});
+  if (k.includes('orderNumber') || /order_number_unique/.test(e.message ?? '')) return { index: 'orderNumber' };
+  if (k.includes('idempotencyKey') || /order_idempotency_unique/.test(e.message ?? '')) return { index: 'idempotencyKey' };
+  return { index: k.join(',') || 'other' };
+}
+
+/** Thrown inside a transaction to ROLL IT BACK while still returning a normal, typed result to the caller. */
+class Rollback<T> extends Error {
+  constructor(readonly result: T) { super('rollback'); this.name = 'Rollback'; }
+}
+
+/** Runs `fn` in a transaction (the driver retries transient errors). `Rollback` aborts and yields its result. */
+async function inTransaction<T>(fn: (session: ClientSession) => Promise<T>): Promise<T> {
+  const session = await mongoose.startSession();
+  try {
+    let result: T | undefined;
+    let have = false;
+    try {
+      await session.withTransaction(async () => { have = false; result = await fn(session); have = true; });
+    } catch (err) {
+      if (err instanceof Rollback) return err.result as T;
+      throw err;
+    }
+    if (!have) throw new Error('transaction produced no result');
+    return result as T;
+  } finally {
+    await session.endSession();
+  }
+}
+
+function toOrder(d: Lean): OrderRecord {
+  return {
+    id: String(d._id), orderNumber: d.orderNumber, userId: String(d.userId), idempotencyKey: d.idempotencyKey,
+    items: (d.items ?? []).map((i: Lean): OrderItem => ({
+      productId: String(i.productId), name: i.name, sku: i.sku, image: i.image ? { url: i.image.url, alt: i.image.alt ?? '' } : null,
+      quantity: i.quantity, unitPricePaise: i.unitPricePaise, lineTotalPaise: i.lineTotalPaise,
+    })),
+    subtotalPaise: d.subtotalPaise, shippingPaise: d.shippingPaise, totalPaise: d.totalPaise,
+    customer: { name: d.customer?.name ?? '', phone: d.customer?.phone ?? '', email: d.customer?.email ?? '' },
+    address: { line1: d.address?.line1 ?? '', line2: d.address?.line2 ?? '', city: d.address?.city ?? '', state: d.address?.state ?? '', pincode: d.address?.pincode ?? '' } satisfies Address,
+    status: d.status, paymentStatus: d.paymentStatus, stockState: d.stockState, reservationExpiresAt: d.reservationExpiresAt,
+    razorpayOrderId: d.razorpayOrderId ?? null, razorpayPaymentId: d.razorpayPaymentId ?? null, paymentInitAt: d.paymentInitAt ?? null, paymentInitAmbiguous: !!d.paymentInitAmbiguous,
+    paidAt: d.paidAt ?? null, refundRequired: !!d.refundRequired,
+    history: (d.history ?? []).map((h: Lean): HistoryEntry => ({ status: h.status, at: h.at, by: h.by, note: h.note ?? '' })),
+    createdAt: d.createdAt, updatedAt: d.updatedAt,
+  };
+}
+const toCart = (d: Lean): CartRecord => ({ userId: String(d.userId), items: (d.items ?? []).map((i: Lean) => ({ productId: String(i.productId), quantity: i.quantity })), version: d.version ?? 0 });
+
+const toIssue = (d: Lean): PaymentIssueRecord => ({
+  id: String(d._id), kind: d.kind, status: d.status, source: d.source, orderId: d.orderId ? String(d.orderId) : null, orderNumber: d.orderNumber ?? null,
+  razorpayOrderId: d.razorpayOrderId ?? null, razorpayPaymentId: d.razorpayPaymentId ?? null, expectedAmountPaise: d.expectedAmountPaise ?? null,
+  actualAmountPaise: d.actualAmountPaise ?? null, currency: d.currency ?? null, detail: d.detail ?? '', occurrences: d.occurrences ?? 1,
+  createdAt: d.createdAt, lastSeenAt: d.lastSeenAt, resolvedAt: d.resolvedAt ?? null, resolvedNote: d.resolvedNote ?? '',
+});
+
+const entry = (status: OrderStatus, at: Date, by: HistoryEntry['by'], note: string): HistoryEntry => ({ status, at, by, note });
+
+export const mongoShopRepo: ShopRepo = {
+  // ------------------------------------------------------------------ cart
+  async getCart(userId) {
+    const doc = await Cart.findOne({ userId: oid(userId) }).lean();
+    return doc ? toCart(doc as Lean) : null;
+  },
+
+  async setCartLine(userId, productId, quantity) {
+    const user = oid(userId), product = oid(productId);
+    if (quantity <= 0) {
+      await Cart.updateOne({ userId: user }, { $pull: { items: { productId: product } }, $inc: { version: 1 } });
+      return;
+    }
+    const set = () => Cart.updateOne({ userId: user, 'items.productId': product }, { $set: { 'items.$.quantity': quantity }, $inc: { version: 1 } });
+    if ((await set()).matchedCount === 1) return;
+    try {
+      // Not in the cart yet: push (creating the cart if needed). The unique userId index makes a concurrent create safe.
+      await Cart.updateOne({ userId: user, 'items.productId': { $ne: product } }, { $push: { items: { productId: product, quantity } }, $inc: { version: 1 } }, { upsert: true });
+    } catch (err) {
+      if ((err as { code?: number })?.code !== 11000) throw err;
+      await set(); // another request created the cart / line first: set our quantity on it
+    }
+  },
+
+  async findProducts(ids) {
+    if (!ids.length) return [];
+    const docs = (await Product.find({ _id: { $in: ids.map(oid) } }).lean()) as Lean[];
+    const catIds = [...new Set(docs.map((p) => String(p.categoryId)))].map(oid);
+    const visible = new Set(((await Category.find({ _id: { $in: catIds }, visible: true }).select({ _id: 1 }).lean()) as Lean[]).map((c) => String(c._id)));
+    return docs.map((p): SaleProduct => ({
+      id: String(p._id), name: p.name, slug: p.slug, sku: p.sku, pricePaise: p.pricePaise, stock: p.stock ?? 0,
+      purchasable: p.status === 'published' && visible.has(String(p.categoryId)),
+      image: p.images?.[0] ? { url: p.images[0].url, alt: p.images[0].alt ?? '' } : null,
+    }));
+  },
+
+  // ------------------------------------------------------------------ checkout
+  async reserveAndCreateOrder(d: OrderDraft): Promise<ReserveResult> {
+    const user = oid(d.userId);
+    try {
+      return await inTransaction<ReserveResult>(async (session) => {
+        const dup = (await Order.findOne({ userId: user, idempotencyKey: d.idempotencyKey }).session(session).lean()) as Lean | null;
+        if (dup) return { kind: 'existing', order: toOrder(dup) };
+
+        const cart = (await Cart.findOne({ userId: user }).session(session).lean()) as Lean | null;
+        if (!cart || (cart.version ?? 0) !== d.cartVersion) throw new Rollback<ReserveResult>({ kind: 'cart_changed' });
+
+        // Everything must still be purchasable at the priced amount (published, visible category, same price)...
+        const live = (await Product.find({ _id: { $in: d.items.map((i) => oid(i.productId)) } }).session(session).lean()) as Lean[];
+        const byId = new Map(live.map((p) => [String(p._id), p]));
+        const visible = new Set(((await Category.find({ _id: { $in: live.map((p) => p.categoryId) }, visible: true }).session(session).select({ _id: 1 }).lean()) as Lean[]).map((c) => String(c._id)));
+        for (const it of d.items) {
+          const p = byId.get(it.productId);
+          if (!p || p.status !== 'published' || !visible.has(String(p.categoryId)) || p.pricePaise !== it.unitPricePaise) throw new Rollback<ReserveResult>({ kind: 'unavailable', productId: it.productId });
+        }
+        // ...and the deduction itself is guarded by `stock >= quantity`, so concurrent buyers can never push stock below zero.
+        for (const it of d.items) {
+          const r = await Product.updateOne({ _id: oid(it.productId), stock: { $gte: it.quantity } }, { $inc: { stock: -it.quantity } }, { session });
+          if (r.modifiedCount !== 1) throw new Rollback<ReserveResult>({ kind: 'insufficient', productId: it.productId }); // rolls back earlier deductions too
+        }
+        // The cart is consumed by exactly one checkout: the version we priced from must still be the current one.
+        const consumed = await Cart.deleteOne({ userId: user, version: d.cartVersion }, { session });
+        if (consumed.deletedCount !== 1) throw new Rollback<ReserveResult>({ kind: 'cart_changed' });
+
+        const [created] = await Order.create([{
+          orderNumber: d.orderNumber, userId: user, idempotencyKey: d.idempotencyKey,
+          items: d.items.map((i) => ({ ...i, productId: oid(i.productId) })),
+          subtotalPaise: d.subtotalPaise, shippingPaise: d.shippingPaise, totalPaise: d.totalPaise,
+          customer: d.customer, address: d.address, status: 'pending_payment', paymentStatus: 'pending', stockState: 'reserved',
+          reservationExpiresAt: d.reservationExpiresAt, paymentInitAt: d.now, paymentInitAmbiguous: false, refundRequired: false,
+          history: [entry('pending_payment', d.now, 'customer', 'Order placed')],
+        }], { session });
+        return { kind: 'created', order: toOrder(created.toObject() as Lean) };
+      });
+    } catch (err) {
+      const dup = isDuplicateKey(err);
+      if (dup?.index === 'orderNumber') return { kind: 'number_taken' };
+      if (dup?.index === 'idempotencyKey') {
+        const existing = await mongoShopRepo.findOrderByIdempotency(d.userId, d.idempotencyKey);
+        if (existing) return { kind: 'existing', order: existing };
+      }
+      throw err;
+    }
+  },
+
+  async findOrderByIdempotency(userId, key) {
+    const doc = await Order.findOne({ userId: oid(userId), idempotencyKey: key }).lean();
+    return doc ? toOrder(doc as Lean) : null;
+  },
+
+  async attachRazorpayOrder(orderId, razorpayOrderId) {
+    const r = await Order.updateOne({ _id: oid(orderId), status: 'pending_payment', razorpayOrderId: null }, { $set: { razorpayOrderId, paymentInitAmbiguous: false } });
+    return r.modifiedCount === 1;
+  },
+
+  async findOrderByOrderNumber(orderNumber) {
+    const doc = await Order.findOne({ orderNumber }).lean();
+    return doc ? toOrder(doc as Lean) : null;
+  },
+
+  async markPaymentInitAmbiguous(orderId) {
+    const r = await Order.updateOne({ _id: oid(orderId), status: 'pending_payment', razorpayOrderId: null }, { $set: { paymentInitAmbiguous: true } });
+    return r.modifiedCount === 1;
+  },
+
+  async claimPaymentStart({ orderId, now, staleMs }) {
+    const r = await Order.updateOne(
+      { _id: oid(orderId), status: 'pending_payment', razorpayOrderId: null, $or: [{ paymentInitAt: null }, { paymentInitAt: { $lte: new Date(now.getTime() - staleMs) } }] },
+      { $set: { paymentInitAt: now } },
+    );
+    return r.modifiedCount === 1;
+  },
+
+  // ------------------------------------------------------------------ reads
+  async findOrder(id) {
+    const doc = await Order.findById(oid(id)).lean();
+    return doc ? toOrder(doc as Lean) : null;
+  },
+  async findOrderForUser(id, userId) {
+    const doc = await Order.findOne({ _id: oid(id), userId: oid(userId) }).lean();
+    return doc ? toOrder(doc as Lean) : null;
+  },
+  async findOrderByRazorpayOrderId(razorpayOrderId) {
+    const doc = await Order.findOne({ razorpayOrderId }).lean();
+    return doc ? toOrder(doc as Lean) : null;
+  },
+  async listOrders(q: OrderQuery) {
+    const match: Record<string, unknown> = {};
+    if (q.userId) match.userId = oid(q.userId);
+    if (q.status) match.status = q.status;
+    if (q.paymentStatus) match.paymentStatus = q.paymentStatus;
+    if (q.refundRequired) match.refundRequired = true;
+    if (q.search) match.orderNumber = { $regex: '^' + escapeRegex(q.search) };
+    const [docs, total] = await Promise.all([
+      Order.find(match).sort({ createdAt: -1, _id: -1 }).skip(q.skip).limit(q.limit).lean(),
+      Order.countDocuments(match),
+    ]);
+    return { items: (docs as Lean[]).map(toOrder), total };
+  },
+
+  // ------------------------------------------------------------------ payments
+  async confirmPayment({ orderId, paymentId, now }): Promise<ConfirmResult> {
+    const id = oid(orderId);
+    // 1) The normal path: ONE conditional update. It only matches while the stock is still reserved and unpaid,
+    //    so it can never race with the expiry release (which needs the very same state).
+    const won = (await Order.findOneAndUpdate(
+      { _id: id, status: 'pending_payment', stockState: 'reserved', paymentStatus: { $ne: 'paid' } },
+      { $set: { status: 'confirmed', paymentStatus: 'paid', stockState: 'committed', razorpayPaymentId: paymentId, paidAt: now }, $push: { history: entry('confirmed', now, 'payment', 'Payment received') } },
+      { returnDocument: 'after' },
+    ).lean()) as Lean | null;
+    if (won) return { kind: 'confirmed', order: toOrder(won) };
+
+    const current = (await Order.findById(id).lean()) as Lean | null;
+    if (!current) return { kind: 'not_found' };
+    if (current.paymentStatus === 'paid') return { kind: 'already_paid', order: toOrder(current) };
+
+    // 2) The hold already expired (stock released) but the customer did pay: re-reserve the stock if it is still there.
+    if (current.status === 'expired' && current.stockState === 'released') {
+      const revived = await inTransaction<Lean | null>(async (session) => {
+        const claimed = (await Order.findOneAndUpdate(
+          { _id: id, status: 'expired', stockState: 'released', paymentStatus: { $ne: 'paid' } },
+          { $set: { status: 'confirmed', paymentStatus: 'paid', stockState: 'committed', razorpayPaymentId: paymentId, paidAt: now }, $push: { history: entry('confirmed', now, 'payment', 'Payment received after the hold expired; stock re-reserved') } },
+          { returnDocument: 'after', session },
+        ).lean()) as Lean | null;
+        if (!claimed) return null;
+        for (const it of claimed.items as Lean[]) {
+          const r = await Product.updateOne({ _id: it.productId, stock: { $gte: it.quantity } }, { $inc: { stock: -it.quantity } }, { session });
+          if (r.modifiedCount !== 1) throw new Rollback<Lean | null>(null); // not enough stock any more: undo the claim and the deductions
+        }
+        return claimed;
+      });
+      if (revived) return { kind: 'late_revived', order: toOrder(revived) };
+    }
+
+    // 3) Money arrived for an order that cannot be fulfilled: record it and flag it for a manual refund.
+    const flagged = (await Order.findOneAndUpdate(
+      { _id: id, paymentStatus: { $ne: 'paid' } },
+      { $set: { paymentStatus: 'paid', razorpayPaymentId: paymentId, paidAt: now, refundRequired: true }, $push: { history: entry(current.status, now, 'payment', 'Payment received but the order cannot be fulfilled: refund required') } },
+      { returnDocument: 'after' },
+    ).lean()) as Lean | null;
+    if (flagged) return { kind: 'late_refund_required', order: toOrder(flagged) };
+
+    // Lost a race to another confirmation of the same order.
+    const again = (await Order.findById(id).lean()) as Lean | null;
+    return again ? { kind: again.refundRequired ? 'late_refund_required' : 'already_paid', order: toOrder(again) } : { kind: 'not_found' };
+  },
+
+  async markPaymentFailed(orderId) {
+    const r = await Order.updateOne({ _id: oid(orderId), status: 'pending_payment', stockState: 'reserved', paymentStatus: { $ne: 'paid' } }, { $set: { paymentStatus: 'failed' } });
+    return r.modifiedCount === 1;
+  },
+
+  async claimPaymentEvent({ eventId, type, now, leaseMs }): Promise<EventClaim> {
+    const token = randomUUID();
+    const leaseUntil = new Date(now.getTime() + leaseMs);
+    try {
+      const r = await PaymentEvent.updateOne(
+        { eventId },
+        { $setOnInsert: { type, processed: false, receivedAt: now, leaseUntil, claimToken: token, attempts: 1, processedAt: null } },
+        { upsert: true },
+      );
+      if (r.upsertedCount === 1) return { kind: 'claimed', token };
+    } catch (err) {
+      if ((err as { code?: number })?.code !== 11000) throw err; // a concurrent delivery inserted it first
+    }
+    // The event exists. Take it over ONLY if it is unprocessed and no live lease is held (never started, released, or its worker died).
+    const taken = await PaymentEvent.updateOne(
+      { eventId, processed: false, $or: [{ leaseUntil: null }, { leaseUntil: { $lte: now } }] },
+      { $set: { leaseUntil, claimToken: token }, $inc: { attempts: 1 } },
+    );
+    if (taken.modifiedCount === 1) return { kind: 'claimed', token };
+    const e = (await PaymentEvent.findOne({ eventId }).lean()) as Lean | null;
+    return e?.processed ? { kind: 'processed' } : { kind: 'in_progress' };
+  },
+  async completePaymentEvent(eventId, token, now) {
+    const r = await PaymentEvent.updateOne({ eventId, claimToken: token, processed: false }, { $set: { processed: true, processedAt: now, leaseUntil: null } });
+    return r.modifiedCount === 1;
+  },
+  async releasePaymentEvent(eventId, token) {
+    await PaymentEvent.updateOne({ eventId, claimToken: token, processed: false }, { $set: { leaseUntil: null } });
+  },
+
+  // ------------------------------------------------------------------ issues
+  async recordPaymentIssue(i) {
+    const filter = { dedupeKey: i.dedupeKey };
+    // A recurrence REOPENS a resolved issue (status open, resolution cleared) and still counts the occurrence: a problem that
+    // comes back must reappear on the owner's list.
+    const bump = { $set: { lastSeenAt: i.now, status: 'open', resolvedAt: null, resolvedNote: '' }, $inc: { occurrences: 1 } };
+    try {
+      await PaymentIssue.updateOne(filter, {
+        ...bump,
+        $setOnInsert: {
+          kind: i.kind, source: i.source, orderId: i.orderId ? oid(i.orderId) : null, orderNumber: i.orderNumber, razorpayOrderId: i.razorpayOrderId,
+          razorpayPaymentId: i.razorpayPaymentId, expectedAmountPaise: i.expectedAmountPaise, actualAmountPaise: i.actualAmountPaise, currency: i.currency,
+          detail: i.detail.slice(0, 300),
+        },
+      }, { upsert: true });
+    } catch (err) {
+      if ((err as { code?: number })?.code !== 11000) throw err;
+      await PaymentIssue.updateOne(filter, bump); // a concurrent writer inserted the same issue first: just count this occurrence
+    }
+  },
+  async listPaymentIssues(q) {
+    const match = q.status ? { status: q.status } : {};
+    const [docs, total] = await Promise.all([
+      PaymentIssue.find(match).sort({ lastSeenAt: -1, _id: -1 }).skip(q.skip).limit(q.limit).lean(),
+      PaymentIssue.countDocuments(match),
+    ]);
+    return { items: (docs as Lean[]).map(toIssue), total };
+  },
+  async resolvePaymentIssue({ id, note, now }) {
+    await PaymentIssue.updateOne({ _id: oid(id), status: 'open' }, { $set: { status: 'resolved', resolvedAt: now, resolvedNote: note } });
+    const doc = (await PaymentIssue.findById(oid(id)).lean()) as Lean | null;
+    return doc ? toIssue(doc) : null;
+  },
+
+  // ------------------------------------------------------------------ expiry
+  async findExpiredOrderIds(now, limit) {
+    const docs = (await Order.find({ status: 'pending_payment', stockState: 'reserved', paymentStatus: { $ne: 'paid' }, reservationExpiresAt: { $lte: now } })
+      .sort({ reservationExpiresAt: 1 }).limit(limit).select({ _id: 1 }).lean()) as Lean[];
+    return docs.map((d) => String(d._id));
+  },
+
+  async releaseReservation({ orderId, reason, now, allowAmbiguous }): Promise<ReleaseResult> {
+    const id = oid(orderId);
+    return inTransaction<ReleaseResult>(async (session) => {
+      const target: OrderStatus = reason === 'expired' ? 'expired' : 'cancelled';
+      const note = reason === 'expired' ? 'Reservation expired; stock released' : 'Payment could not be started; stock released';
+      // The claim and the stock return are ONE transaction: the order can only be flipped to "released" together with
+      // returning its units, and only while it is unpaid and still `reserved` - so it can run twice or concurrently, and a
+      // paid order is never touched.
+      const claimed = (await Order.findOneAndUpdate(
+        {
+          _id: id, status: 'pending_payment', stockState: 'reserved', paymentStatus: { $ne: 'paid' },
+          ...(reason === 'expired' ? { reservationExpiresAt: { $lte: now } } : {}),
+          // Razorpay may hold an order we never saw (creation timed out): do not release until that was reconciled.
+          ...(allowAmbiguous ? {} : { $nor: [{ paymentInitAmbiguous: true, razorpayOrderId: null }] }),
+        },
+        { $set: { status: target, stockState: 'released' }, $push: { history: entry(target, now, 'system', note) } },
+        { returnDocument: 'after', session },
+      ).lean()) as Lean | null;
+      if (!claimed) {
+        const o = (await Order.findById(id).session(session).lean()) as Lean | null;
+        if (!o) return 'not_found';
+        const pending = o.status === 'pending_payment' && o.stockState === 'reserved' && o.paymentStatus !== 'paid';
+        if (pending && reason === 'expired' && o.reservationExpiresAt > now) return 'not_due';
+        if (pending && o.paymentInitAmbiguous === true && o.razorpayOrderId == null && !allowAmbiguous) return 'ambiguous';
+        return 'not_pending';
+      }
+      // EVERY product update is checked. If one product is missing (or cannot be updated) the whole transaction aborts: the order
+      // stays reserved, no unit is returned, and the next run can try again. (Returning only some units would be unrecoverable.)
+      for (const it of claimed.items as Lean[]) {
+        const r = await Product.updateOne({ _id: it.productId }, { $inc: { stock: it.quantity } }, { session });
+        if (r.matchedCount !== 1 || r.modifiedCount !== 1) throw new StockRestoreError(orderId, String(it.productId));
+      }
+      return 'released';
+    });
+  },
+
+  // ------------------------------------------------------------------ owner
+  async transitionOrder({ orderId, from, to, note, now }) {
+    const doc = (await Order.findOneAndUpdate(
+      { _id: oid(orderId), status: { $in: from } },
+      { $set: { status: to }, $push: { history: entry(to, now, 'owner', note) } },
+      { returnDocument: 'after' },
+    ).lean()) as Lean | null;
+    return doc ? toOrder(doc) : null;
+  },
+};

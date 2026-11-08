@@ -1,0 +1,92 @@
+/** Order reads (customer and owner), DTOs, and the owner's status transitions. */
+import { ADMIN_TRANSITIONS, type OrderStatus } from './constants';
+import { buildPagination, type Pagination } from '../admin/pagination';
+import { conflict, done, invalid, notFound, type Result } from './result';
+import { normaliseOrderId, parseOrderListQuery, parseStatusUpdate } from './schemas';
+import type { OrderItem, OrderRecord, ShopRepo } from './types';
+
+export type CustomerOrder = {
+  id: string; orderNumber: string; status: OrderStatus; paymentStatus: OrderRecord['paymentStatus'];
+  items: OrderItem[]; subtotalPaise: number; shippingPaise: number; totalPaise: number;
+  customer: { name: string; phone: string }; address: OrderRecord['address'];
+  history: { status: OrderStatus; at: string }[]; createdAt: string; paidAt: string | null;
+  /** Only while unpaid: when the held stock is released. */
+  reservationExpiresAt: string | null; canPay: boolean;
+};
+export type AdminOrder = Omit<CustomerOrder, 'history'> & {
+  userId: string; customer: { name: string; phone: string; email: string };
+  stockState: OrderRecord['stockState']; refundRequired: boolean; razorpayOrderId: string | null; razorpayPaymentId: string | null;
+  history: { status: OrderStatus; at: string; by: string; note: string }[]; allowedTransitions: OrderStatus[];
+};
+
+const iso = (d: Date | null) => (d ? d.toISOString() : null);
+export const isPayable = (o: OrderRecord, now: Date) =>
+  o.status === 'pending_payment' && o.stockState === 'reserved' && o.paymentStatus !== 'paid' && o.razorpayOrderId !== null && o.reservationExpiresAt.getTime() > now.getTime();
+
+export function toCustomerOrder(o: OrderRecord, now: Date): CustomerOrder {
+  return {
+    id: o.id, orderNumber: o.orderNumber, status: o.status, paymentStatus: o.paymentStatus, items: o.items,
+    subtotalPaise: o.subtotalPaise, shippingPaise: o.shippingPaise, totalPaise: o.totalPaise,
+    customer: { name: o.customer.name, phone: o.customer.phone }, address: o.address,
+    history: o.history.map((h) => ({ status: h.status, at: h.at.toISOString() })), createdAt: o.createdAt.toISOString(), paidAt: iso(o.paidAt),
+    reservationExpiresAt: o.status === 'pending_payment' ? o.reservationExpiresAt.toISOString() : null, canPay: isPayable(o, now),
+  };
+}
+export function toAdminOrder(o: OrderRecord, now: Date): AdminOrder {
+  const c = toCustomerOrder(o, now);
+  return {
+    ...c, userId: o.userId, customer: o.customer, stockState: o.stockState, refundRequired: o.refundRequired,
+    razorpayOrderId: o.razorpayOrderId, razorpayPaymentId: o.razorpayPaymentId,
+    history: o.history.map((h) => ({ status: h.status, at: h.at.toISOString(), by: h.by, note: h.note })),
+    allowedTransitions: [...ADMIN_TRANSITIONS[o.status]],
+  };
+}
+
+export type OrdersCtx = { repo: ShopRepo; now: () => Date };
+
+/** Customers only ever query with their OWN user id; another customer's order is a plain 404 (no existence leak). */
+export async function listMyOrders(ctx: OrdersCtx, userId: string, params: URLSearchParams): Promise<Result<{ items: CustomerOrder[]; pagination: Pagination }>> {
+  const q = parseOrderListQuery(params, false);
+  if (!q.ok) return invalid(q.problems, 'invalid_query', 'One or more query parameters are invalid.');
+  const { items, total } = await ctx.repo.listOrders({ userId, skip: (q.value.page - 1) * q.value.limit, limit: q.value.limit });
+  const now = ctx.now();
+  return done({ items: items.map((o) => toCustomerOrder(o, now)), pagination: buildPagination(q.value.page, q.value.limit, total) });
+}
+export async function getMyOrder(ctx: OrdersCtx, userId: string, rawId: string): Promise<Result<{ order: CustomerOrder }>> {
+  const id = normaliseOrderId(rawId);
+  if (!id) return notFound();
+  const o = await ctx.repo.findOrderForUser(id, userId);
+  return o ? done({ order: toCustomerOrder(o, ctx.now()) }) : notFound();
+}
+
+export async function listAllOrders(ctx: OrdersCtx, params: URLSearchParams): Promise<Result<{ items: AdminOrder[]; pagination: Pagination }>> {
+  const q = parseOrderListQuery(params, true);
+  if (!q.ok) return invalid(q.problems, 'invalid_query', 'One or more query parameters are invalid.');
+  const { page, limit, ...filters } = q.value;
+  const { items, total } = await ctx.repo.listOrders({ ...filters, skip: (page - 1) * limit, limit });
+  const now = ctx.now();
+  return done({ items: items.map((o) => toAdminOrder(o, now)), pagination: buildPagination(page, limit, total) });
+}
+export async function getAnyOrder(ctx: OrdersCtx, rawId: string): Promise<Result<{ order: AdminOrder }>> {
+  const id = normaliseOrderId(rawId);
+  if (!id) return notFound();
+  const o = await ctx.repo.findOrder(id);
+  return o ? done({ order: toAdminOrder(o, ctx.now()) }) : notFound();
+}
+
+/** Owner status change: only the permitted transition table, applied conditionally on the status we validated against. */
+export async function updateOrderStatus(ctx: OrdersCtx, rawId: string, input: unknown): Promise<Result<{ order: AdminOrder }>> {
+  const id = normaliseOrderId(rawId);
+  if (!id) return notFound();
+  const p = parseStatusUpdate(input);
+  if (!p.ok) return invalid(p.problems);
+  const current = await ctx.repo.findOrder(id);
+  if (!current) return notFound();
+  if (!ADMIN_TRANSITIONS[current.status].includes(p.value.status)) {
+    return conflict('invalid_transition', `An order that is "${current.status}" cannot be changed to "${p.value.status}".`);
+  }
+  const now = ctx.now();
+  const updated = await ctx.repo.transitionOrder({ orderId: id, from: [current.status], to: p.value.status, note: p.value.note, now });
+  if (!updated) return conflict('order_changed', 'This order was changed by someone else. Reload and try again.');
+  return done({ order: toAdminOrder(updated, now) });
+}
