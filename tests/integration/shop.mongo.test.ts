@@ -30,7 +30,7 @@ import { fakeRazorpay, RZP, checkoutBody, T0 } from '../unit/helpers/shop-fixtur
 import { finishSuite, newTestDbName } from './helpers/test-db';
 
 const uri = process.env.TEST_MONGODB_URI;
-const dbName = newTestDbName();
+const dbName = newTestDbName('shop');
 const MIN = 60_000;
 const clock = { ms: T0 };
 let seq = 0;

@@ -32,3 +32,6 @@ integration-output.txt
 # Generated test output
 *integration-output*.txt
 utput.txt
+.vercel
+
+.venv-browser/

@@ -10,12 +10,28 @@
  * database can be affected: cleanup refuses to run unless the live connection really is on a
  * database carrying the test prefix.
  */
-import { randomBytes } from 'node:crypto';
 import mongoose from 'mongoose';
 
 export const TEST_DB_PREFIX = 'unbox_love_test_';
 
-export const newTestDbName = (): string => TEST_DB_PREFIX + randomBytes(5).toString('hex');
+const ALLOWED_TEST_DATABASES = {
+  admin: 'unbox_love_test_admin',
+  auth: 'unbox_love_test_auth',
+  catalogue: 'unbox_love_test_catalogue',
+  shop: 'unbox_love_test_shop',
+} as const;
+
+export type TestSuiteName = keyof typeof ALLOWED_TEST_DATABASES;
+
+export function newTestDbName(suite: TestSuiteName): string {
+  const dbName = ALLOWED_TEST_DATABASES[suite];
+
+  if (!dbName || !dbName.startsWith(TEST_DB_PREFIX)) {
+    throw new Error('Refusing to use an unapproved integration-test database');
+  }
+
+  return dbName;
+}
 
 /** Minimal shape of a Mongoose model needed for cleanup (also lets unit checks pass fakes). */
 export type CleanableModel = {

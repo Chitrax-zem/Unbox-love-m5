@@ -21,14 +21,14 @@ mkdir -p "$WORK/src" "$WORK/tests"
 cp -r "$ROOT/src/lib" "$WORK/src/lib"
 # read-only copies: structural tests scan these files (they are never executed or type-checked here)
 cp -r "$ROOT/src/app" "$WORK/src/app"; cp -r "$ROOT/src/server" "$WORK/src/server"; cp -r "$ROOT/scripts" "$WORK/scripts"
-cp -r "$ROOT/tests/unit" "$WORK/tests/unit"
-cp "$ROOT/.env.example" "$WORK/.env.example"
+cp -r "$ROOT/tests/unit" "$WORK/tests/unit"; cp -r "$ROOT/tests/frontend" "$WORK/tests/frontend"
+cp "$ROOT/.env.example" "$WORK/.env.example"; cp "$ROOT/next.config.ts" "$WORK/next.config.ts"
 ln -s "$TOOLS" "$WORK/node_modules"
 # the project's own compiler options, minus the Next.js plugin, limited to the pure files
 node -e '
 const c = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
 delete c.compilerOptions.plugins; c.compilerOptions.incremental = false; c.compilerOptions.types = ["node"];
-c.include = ["src/lib/**/*.ts", "tests/unit/**/*.ts"]; delete c.exclude;
+c.include = ["src/lib/**/*.ts", "tests/unit/**/*.ts", "tests/frontend/**/*.ts"]; delete c.exclude;
 require("fs").writeFileSync(process.argv[2], JSON.stringify(c, null, 2));
 ' "$ROOT/tsconfig.json" "$WORK/tsconfig.json"
 

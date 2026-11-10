@@ -15,8 +15,7 @@
     ['/', 'home'], ['/shop', 'shop'], ['/product/:slug', 'product'], ['/cart', 'cart'], ['/checkout', 'checkout'],
     ['/login', 'login'], ['/register', 'register'], ['/forgot-password', 'forgot'], ['/account', 'account'],
     ['/track', 'track'], ['/customize', 'customize'], ['/about', 'about'], ['/contact', 'contact'], ['/policy/:slug', 'policy'],
-    ['/admin', 'admin'], ['/admin/products', 'adminProducts'], ['/admin/orders', 'adminOrders'],
-    ['/admin/enquiries', 'adminEnquiries'], ['/admin/settings', 'adminSettings'],
+    ['/order/:id', 'order'],
   ].map(([pattern, view]) => {
     const keys = [];
     const re = new RegExp('^' + pattern.replace(/:([a-z]+)/g, (_, k) => { keys.push(k); return '([^/]+)'; }) + '/?$');
@@ -104,7 +103,7 @@
         <div><h3>Help</h3><ul><li><a href="#/customize">Customise a hamper</a></li><li><a href="#/track">Track order</a></li><li><a href="#/account">My account</a></li><li><a href="#/contact">Contact</a></li><li><a href="#/about">Our story</a></li></ul></div>
         <div><h3>Policies</h3><ul><li><a href="#/policy/shipping">Shipping</a></li><li><a href="#/policy/refunds">Cancellation, returns &amp; refunds</a></li><li><a href="#/policy/privacy">Privacy</a></li><li><a href="#/policy/terms">Terms</a></li><li><a href="#/admin">Admin (preview)</a></li></ul></div>
       </div>
-      <div class="footer-bottom"><span>© ${new Date().getFullYear()} Unbox Love · Preview build — sample products &amp; temporary artwork</span><button class="link-btn" style="color:#FFE3EA" type="button" data-action="scroll-top">Back to top ↑</button></div>
+      <div class="footer-bottom"><span>© ${new Date().getFullYear()} Unbox Love</span><a class="link-btn" style="color:#FFE3EA" href="/admin">Owner login</a></div>
     </div>`;
   }
 
@@ -167,19 +166,18 @@
 
   /* ---------- actions ---------- */
   const actions = {
-    add(el) {
+    async add(el) {
+      if (el.disabled) return;
       const id = el.dataset.id;
       const p = UL.productById(id);
-      let variant = {};
       let qty = 1;
-      if (el.dataset.from === 'pdp') {
-        const box = el.closest('[data-pdp]');
-        box.querySelectorAll('input[type=radio]:checked').forEach((r) => (variant[r.dataset.label] = r.value));
-        qty = Number(box.querySelector('#pdp-qty').textContent) || 1;
-      }
-      const res = UL.cart.add(id, qty, variant);
+      if (el.dataset.from === 'pdp') qty = Number(el.closest('[data-pdp]').querySelector('#pdp-qty').textContent) || 1;
+      if (!UL.auth.user()) { UL.toast('Please log in to add items to your box.', 'info'); location.hash = '#/login?next=cart'; return; }
+      el.disabled = true;
+      const res = await UL.cart.add(id, qty);
+      el.disabled = false;
       if (!res.ok) { UL.toast(res.reason, 'error'); return; }
-      UL.toast(res.clamped ? `Only ${res.added} more available — added what we had.` : `Added “${p.name}” to your box`, res.clamped ? 'info' : 'ok');
+      UL.toast(`Added “${p ? p.name : 'item'}” to your box`);
       UL.flyToCart(el);
     },
     wish(el) {
@@ -188,10 +186,15 @@
       el.setAttribute('aria-pressed', String(on));
       if (on) { const r = el.getBoundingClientRect(); UL.burst(r.left + r.width / 2, r.top + r.height / 2, ['💗', '💖']); UL.toast('Saved to favourites'); }
     },
-    'qty-inc'(el) { const r = UL.cart.setQty(el.dataset.key, (UL.cart.items.find((i) => i.key === el.dataset.key) || {}).qty + 1); if (r.clamped) UL.toast('That’s all we have in stock.', 'info'); },
-    'qty-dec'(el) { const it = UL.cart.items.find((i) => i.key === el.dataset.key); if (it) UL.cart.setQty(el.dataset.key, it.qty - 1); },
-    remove(el) { UL.cart.remove(el.dataset.key); UL.toast('Removed from your box', 'info'); },
-    'clear-cart'() { UL.cart.clear(); UL.toast('Your box is empty', 'info'); },
+    async 'qty-inc'(el) { const r = await UL.cart.setQty(el.dataset.key, UL.cart.qtyOf(el.dataset.key) + 1); if (!r.ok) UL.toast(r.reason, 'error'); },
+    async 'qty-dec'(el) { const r = await UL.cart.setQty(el.dataset.key, UL.cart.qtyOf(el.dataset.key) - 1); if (!r.ok) UL.toast(r.reason, 'error'); },
+    async remove(el) { const r = await UL.cart.remove(el.dataset.key); UL.toast(r.ok ? 'Removed from your box' : r.reason, r.ok ? 'info' : 'error'); },
+    async 'clear-cart'() { const r = await UL.cart.clear(); UL.toast(r.ok ? 'Your box is empty' : r.reason, r.ok ? 'info' : 'error'); },
+    async 'pay-order'(el) { await UL.payOrder(el); },
+    async 'copy-enquiry'(el) {
+      const t = document.getElementById('enq-text');
+      try { await navigator.clipboard.writeText(t.value); UL.toast('Copied'); } catch (er) { t.select(); UL.toast('Press Ctrl/Cmd+C to copy', 'info'); }
+    },
     'pdp-inc'(el) { const o = document.getElementById('pdp-qty'); const max = Number(el.dataset.max) || 1; const n = Number(o.textContent); if (n < max) o.textContent = n + 1; else UL.toast(`Only ${max} in stock.`, 'info'); },
     'pdp-dec'() { const o = document.getElementById('pdp-qty'); const n = Number(o.textContent); if (n > 1) o.textContent = n - 1; },
     'drawer-open'() { UL.drawer.open(); },
@@ -209,34 +212,7 @@
     skip(el, ev) { ev.preventDefault(); $app.focus(); $app.scrollIntoView({ block: 'start' }); },
     'scroll-top'() { window.scrollTo({ top: 0, behavior: UL.reduceMotion() ? 'auto' : 'smooth' }); },
     'reload-route'() { render(); },
-    logout() { UL.auth.signOut(); UL.toast('Logged out', 'info'); location.hash = '#/'; },
-    'admin-enter'() { UL.auth.setAdminPreview(true); },
-    'admin-exit'() { UL.auth.setAdminPreview(false); location.hash = '#/'; },
-    'admin-new-product'() { UL.adminProductModal(); },
-    'admin-edit-product'(el) { UL.adminProductModal(el.dataset.id); },
-    'toggle-sim-error'() {
-      const on = !UL.api.simulateError();
-      on ? UL.LS.set(UL.KEYS.err, true) : UL.LS.del(UL.KEYS.err);
-      UL.toast(on ? 'Shop will now fail to load — go check the error state.' : 'Simulated error turned off.', 'info');
-      UL.router.refresh();
-    },
-    'export-json'() {
-      const blob = new Blob([UL.admin.exportCatalogueJSON()], { type: 'application/json' });
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob); a.download = 'unbox-love-catalogue-preview.json';
-      document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-      UL.toast('Catalogue exported.');
-    },
-    'confirm-ask'(el) {
-      UL.modal.open(`<h2 style="font-size:1.4rem">Are you sure?</h2><p>${e(el.dataset.msg)}</p><div class="state-actions" style="justify-content:flex-end"><button class="btn btn-ghost" type="button" data-action="modal-close">Cancel</button><button class="btn btn-primary" type="button" data-action="confirm-do" data-do="${e(el.dataset.do)}" autofocus>Yes, continue</button></div>`, 'Confirm');
-    },
-    'confirm-do'(el) {
-      UL.modal.close();
-      if (el.dataset.do === 'reset-catalogue') { UL.admin.resetCatalogue(); UL.toast('Sample data restored.'); }
-      if (el.dataset.do === 'clear-enquiries') { UL.enquiries.clear(); UL.toast('Enquiries cleared.'); }
-      UL.router.refresh();
-    },
+    async logout() { await UL.auth.signOut(); UL.cart.reset(); UL.toast('Logged out', 'info'); location.hash = '#/'; },
   };
 
   document.addEventListener('click', (ev) => {
@@ -278,7 +254,8 @@
     UL.drawer.render();
     if (current && current.viewName === 'cart') UL.router.refresh();
   });
-  UL.on('auth', () => { updateChrome(); UL.router.refresh(); });
+  UL.on('auth', () => { updateChrome(); UL.drawer.render(); UL.router.refresh(); });
+  UL.on('catalogue', () => { renderFooter(); });
 
   window.addEventListener('hashchange', () => render());
 
@@ -292,33 +269,17 @@
     setTimeout(() => s.remove(), 2200);
   }
 
-  try { if (!sessionStorage.getItem('ul_note') && UL.config) document.getElementById('preview-note').hidden = false; } catch (er) { document.getElementById('preview-note').hidden = false; }
-  async function boot() {
-    renderLogo();
-    renderAnnounce();
+  try { if (!sessionStorage.getItem('ul_note')) document.getElementById('preview-note').hidden = false; } catch (er) { document.getElementById('preview-note').hidden = false; }
+  renderLogo();
+  renderAnnounce();
+  renderFooter();
+  initSplash();
+  // Ask the server who we are (the HTTP-only cookie is what keeps a refresh signed in), then load the
+  // real catalogue and this customer's cart, then draw the first page.
+  (async () => {
+    await UL.auth.load();
+    await Promise.all([UL.catalogue.load(), UL.cart.load()]);
     updateChrome();
-    initSplash();
-
-    try {
-      await UL.api.loadLiveCatalogue();
-      renderFooter();
-      await render();
-    } catch (err) {
-      console.error('Live catalogue could not be loaded:', err);
-      UL.db.products = [];
-      UL.db.categories = [];
-      renderFooter();
-      const app = document.getElementById('app');
-      app.innerHTML = `<div class="container" style="padding:3rem 0 4rem">${UL.parts.state({
-        error: true,
-        emoji: '😿',
-        title: 'Our gifts are taking a little break',
-        text: 'We could not load the live catalogue. Please refresh in a moment.',
-        actions: '<button class="btn btn-primary btn-sm" type="button" data-action="reload-route">Try again</button>',
-      })}</div>`;
-      document.title = 'Catalogue unavailable — Unbox Love';
-    }
-  }
-
-  boot();
+    render();
+  })();
 })();

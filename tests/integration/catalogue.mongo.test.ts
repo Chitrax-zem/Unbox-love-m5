@@ -23,7 +23,7 @@ import { Category } from '../../src/server/models/category';
 import { Product } from '../../src/server/models/product';
 
 const uri = process.env.TEST_MONGODB_URI;
-const dbName = newTestDbName();
+const dbName = newTestDbName('catalogue');
 const repo = async () => mongoCatalogueRepo;
 
 type Body = { items: { name: string; id: string; slug: string }[]; pagination: { total: number; totalPages: number } };

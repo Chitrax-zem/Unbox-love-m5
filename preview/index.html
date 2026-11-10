@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Unbox Love — a little box, a lot of love (preview)</title>
-  <meta name="description" content="Unbox Love: gift hampers, jewellery and cute gifts with Pan India delivery. Live product catalogue; cart and checkout are preview-only.">
+  <title>Unbox Love — a little box, a lot of love</title>
+  <meta name="description" content="Unbox Love: gift hampers, jewellery and cute gifts with Pan India delivery.">
   <meta name="theme-color" content="#FCE7EA">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%23FCE7EA'/%3E%3Ctext x='16' y='23' font-size='19' text-anchor='middle'%3E%F0%9F%8E%80%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="css/styles.css">
@@ -46,8 +46,8 @@
   </div>
   <div class="preview-note" id="preview-note" hidden>
     <div class="container">
-      <span><strong>Live catalogue.</strong> Products, prices, categories and product photos load from the store database. Cart, customer login, orders and checkout are still preview-only and payments are not enabled.</span>
-      <button type="button" data-action="dismiss-note" aria-label="Dismiss preview notice">×</button>
+      <span><strong>Test mode.</strong> Orders and payments use Razorpay’s test environment — no real money is taken.</span>
+      <button type="button" data-action="dismiss-note" aria-label="Dismiss notice">×</button>
     </div>
   </div>
 
@@ -95,18 +95,18 @@
   <div id="modal-root"></div>
   <div id="toasts" role="status" aria-live="polite"></div>
 
-  <noscript><p style="padding:2rem;text-align:center">Unbox Love's preview needs JavaScript enabled.</p></noscript>
+  <noscript><p style="padding:2rem;text-align:center">Unbox Love needs JavaScript enabled.</p></noscript>
 
   <script src="js/config.js"></script>
-  <script src="js/data/catalogue.js"></script>
+  <script src="js/taxonomy.js"></script>
   <script src="js/art.js"></script>
   <script src="js/ui.js"></script>
+  <script src="js/api.js"></script>
   <script src="js/store.js"></script>
   <script src="js/cart.js"></script>
   <script src="js/forms.js"></script>
   <script src="js/views-store.js"></script>
   <script src="js/views-forms.js"></script>
-  <script src="js/views-admin.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

@@ -39,7 +39,6 @@
             : hasVariants ? `<a class="btn btn-soft btn-sm" href="#/product/${e(p.slug)}">Choose options</a>`
             : `<button class="btn btn-primary btn-sm" type="button" data-action="add" data-id="${e(p._id)}">Add to box</button>`}
         </div>
-        ${p.isSample ? '<p class="sample-tag">SAMPLE PRICE &amp; STOCK</p>' : ''}
       </div>
     </article>`;
   };
@@ -56,17 +55,17 @@
     const p = l.product;
     if (!p) return '';
     const unavailable = l.issue === 'unavailable';
-    const maxed = !unavailable && l.qty >= p.stock;
+    const maxed = !unavailable && l.qty >= Math.min(p.stock, UL.config.maxQtyPerLine);
     return `<div class="line">
       <a class="line-img" href="#/product/${e(p.slug)}" tabindex="-1" aria-hidden="true">${UL.artFor(p)}</a>
       <div>
         <h3><a href="#/product/${e(p.slug)}">${e(p.name)}</a></h3>
         <div class="meta">${P.variantText(l.variant) || '&nbsp;'}</div>
-        ${unavailable ? '<div class="line-warn">No longer available — please remove.</div>' : l.issue === 'reduced' ? `<div class="line-warn">Only ${p.stock} in stock — quantity adjusted.</div>` : `<div class="meta">${UL.formatINR(l.unitPaise)} each</div>`}
+        ${unavailable ? '<div class="line-warn">No longer available — please remove.</div>' : l.issue === 'insufficient_stock' ? `<div class="line-warn">Only ${p.stock} in stock — please lower the quantity.</div>` : l.issue === 'quantity_limit' ? `<div class="line-warn">The most you can order of one item is ${UL.config.maxQtyPerLine} — please lower the quantity.</div>` : `<div class="meta">${UL.formatINR(l.unitPaise)} each</div>`}
       </div>
       <div class="line-side">
         ${unavailable ? '' : `<div class="qty" role="group" aria-label="Quantity for ${e(p.name)}">
-          <button type="button" data-action="qty-dec" data-key="${e(l.key)}" aria-label="Decrease quantity">${UL.icon('minus')}</button>
+          <button type="button" data-action="qty-dec" data-key="${e(l.key)}" data-busy-lock aria-label="Decrease quantity">${UL.icon('minus')}</button>
           <output aria-live="polite">${l.qty}</output>
           <button type="button" data-action="qty-inc" data-key="${e(l.key)}" aria-label="Increase quantity" ${maxed ? 'disabled title="That is all we have in stock"' : ''}>${UL.icon('plus')}</button>
         </div>`}
@@ -76,22 +75,21 @@
     </div>`;
   };
 
-  P.totalsBox = (t, { cta = true } = {}) => {
-    const pct = Math.min(100, Math.round((t.subtotalPaise / UL.config.shipping.freeAbovePaise) * 100));
-    return `<div class="summary">
+  P.totalsBox = (t, { cta = true } = {}) => `<div class="summary">
       <h2>Order summary</h2>
       <div class="sum-row"><span>Subtotal</span><strong>${UL.formatINR(t.subtotalPaise)}</strong></div>
       <div class="sum-row"><span>Shipping (${e(UL.config.shipping.coverage)})</span><strong>${t.subtotalPaise === 0 ? '—' : t.shippingPaise === 0 ? 'Free' : UL.formatINR(t.shippingPaise)}</strong></div>
-      ${t.subtotalPaise > 0 && t.freeShipAwayPaise > 0 ? `<div class="free-ship" aria-hidden="true"><i style="width:${pct}%"></i></div><p class="hint">Add ${UL.formatINR(t.freeShipAwayPaise)} more for free shipping <em>(sample rule)</em></p>` : ''}
       <div class="sum-row total"><span>Total</span><span>${UL.formatINR(t.totalPaise)}</span></div>
-      <p class="hint">Preview only: in the real app the server recalculates every price and the total at checkout.</p>
-      ${cta ? '<a class="btn btn-primary btn-block" href="#/checkout">Continue to checkout</a>' : ''}
+      <p class="hint">Prices, shipping and the total are calculated by our server from your saved box.</p>
+      ${cta ? (t.canCheckout ? '<a class="btn btn-primary btn-block" href="#/checkout">Continue to checkout</a>' : '<button class="btn btn-primary btn-block" type="button" disabled title="Fix the items marked above first">Continue to checkout</button>') : ''}
     </div>`;
-  };
 
   P.drawerBody = () => {
     const lines = UL.cart.lines();
     const t = UL.cart.totals();
+    if (!UL.auth.user()) {
+      return `<div class="drawer-body">${P.state({ emoji: '🎁', title: 'Log in to see your box', text: 'Your box is saved to your account, so you can pick it up on any device.', actions: '<a class="btn btn-primary btn-sm" href="#/login?next=cart" data-action="drawer-close">Log in</a><a class="btn btn-ghost btn-sm" href="#/register?next=cart" data-action="drawer-close">Create account</a>' })}</div>`;
+    }
     if (!lines.length) {
       return `<div class="drawer-body">${P.state({ emoji: '🎁', title: 'Your box is empty', text: 'Add something cute and make someone’s day.', actions: '<a class="btn btn-primary btn-sm" href="#/shop" data-action="drawer-close">Start gifting</a>' })}</div>`;
     }
@@ -99,7 +97,7 @@
       <div class="drawer-foot">
         <div class="sum-row"><span>Subtotal</span><strong>${UL.formatINR(t.subtotalPaise)}</strong></div>
         <p class="hint" style="margin-top:0">Shipping and total are shown at checkout.</p>
-        <div style="display:grid;gap:.5rem;margin-top:.6rem"><a class="btn btn-primary" href="#/checkout" data-action="drawer-close">Checkout</a><a class="btn btn-ghost btn-sm" href="#/cart" data-action="drawer-close">View full cart</a></div>
+        <div style="display:grid;gap:.5rem;margin-top:.6rem">${t.canCheckout ? '<a class="btn btn-primary" href="#/checkout" data-action="drawer-close">Checkout</a>' : '<button class="btn btn-primary" type="button" disabled>Checkout</button>'}<a class="btn btn-ghost btn-sm" href="#/cart" data-action="drawer-close">View full cart</a></div>
       </div>`;
   };
 
@@ -117,7 +115,7 @@
 
     return {
       title: 'Unbox Love — a little box, a lot of love',
-      html: `
+      html: `${UL.catalogue.error ? `<div class="container" style="padding-top:1rem">${P.state({ error: true, emoji: '😿', title: 'Couldn’t load the shop', text: UL.catalogue.error, actions: '<button class="btn btn-primary btn-sm" type="button" onclick="location.reload()">Try again</button>' })}</div>` : ''}
       <section class="hero" aria-labelledby="hero-title">
         <div class="hero-floaters-bg" aria-hidden="true"><span style="top:12%;left:46%">✨</span><span style="top:70%;left:44%;animation-delay:-3s">🎀</span><span style="top:84%;left:6%;animation-delay:-5s">💗</span></div>
         <div class="container hero-grid">
@@ -213,11 +211,11 @@
         <div class="container">
           ${sectionHead('Good to know', '<span id="faq-h">Questions, answered</span>')}
           <div class="faq reveal">
-            <details><summary>Do you deliver across India?</summary><p>Yes — Unbox Love delivers ${e(UL.config.shipping.coverage)}. Delivery timelines and shipping charges will be confirmed by the owner before launch (the numbers in this preview are samples).</p></details>
+            <details><summary>Do you deliver across India?</summary><p>Yes — Unbox Love delivers ${e(UL.config.shipping.coverage)}. Delivery timelines will be confirmed by the owner before launch; the shipping charge is shown in your cart.</p></details>
             <details><summary>Can I customise a hamper?</summary><p>Yes! Send an enquiry from the <a href="#/customize">customise page</a> with the occasion, budget and ideas. An enquiry isn’t an order — we’ll reply with options and pricing first, and you only pay once you agree.</p></details>
-            <details><summary>How do I pay?</summary><p>Secure online payment through Razorpay will be switched on at launch. In this preview, checkout is intentionally not connected.</p></details>
+            <details><summary>How do I pay?</summary><p>Pay securely online through Razorpay. We never see or store your card details. Right now payments run in Razorpay’s test mode, so no real money is taken.</p></details>
             <details><summary>What if something arrives damaged or wrong?</summary><p>Tell us — damaged, defective, incorrect, misdescribed or delayed orders are always looked at. See the <a href="#/policy/refunds">cancellation, return &amp; refund policy</a> (draft, awaiting owner review).</p></details>
-            <details><summary>How can I order right now?</summary><p>While the website is in preview, message <a href="${e(UL.config.brand.instagramUrl)}" target="_blank" rel="noopener noreferrer">@${e(handle)}</a> on Instagram.</p></details>
+            <details><summary>Need help with an order?</summary><p>Message <a href="${e(UL.config.brand.instagramUrl)}" target="_blank" rel="noopener noreferrer">@${e(handle)}</a> on Instagram.</p></details>
           </div>
         </div>
       </section>`,
@@ -319,10 +317,9 @@
         <p class="eyebrow"><a href="#/shop?cat=${e(cat.slug)}" style="color:inherit">${e(cat.name)}</a></p>
         <h1>${e(p.name)}</h1>
         <div class="pdp-price"><span>${UL.formatINR(p.pricePaise)}</span>${p.comparePricePaise ? `<span class="compare">${UL.formatINR(p.comparePricePaise)}</span>` : ''}</div>
-        <p><span class="stock ${sold ? 'out' : low ? 'low' : ''}">${sold ? 'Sold out' : low ? `Only ${p.stock} left` : 'In stock'}</span> ${p.isSample ? '<span class="preview-pill">SAMPLE ITEM</span>' : ''}</p>
-        ${p.isSample ? '<p class="hint" style="margin-top:-.4rem">Price and stock shown are placeholders for this preview — not real inventory.</p>' : ''}
+        <p><span class="stock ${sold ? 'out' : low ? 'low' : ''}">${sold ? 'Sold out' : low ? `Only ${p.stock} left` : 'In stock'}</span> </p>
         <p>${e(p.description)}</p>
-        ${(p.variants || []).map((v, vi) => `<fieldset class="opt-group"><legend>${e(v.label)}</legend>${v.options.map((o, oi) => `<label class="opt"><input type="radio" name="variant-${vi}" value="${e(o)}" data-label="${e(v.label)}" ${oi === 0 ? 'checked' : ''}><span>${e(o)}</span></label>`).join(' ')}</fieldset>`).join('')}
+        ${(p.variants || []).length ? `<div class="note-box"><strong>Options:</strong> ${(p.variants || []).map((v) => `${e(v.label)}: ${v.options.map(e).join(', ')}`).join(' · ')}<br><small>Choosing an option isn’t recorded by online orders yet — message us on Instagram to confirm yours before you pay.</small></div>` : ''}
         <div class="buy-row">
           ${sold ? '<button class="btn btn-ghost" type="button" disabled>Sold out</button>' : `
           <div class="qty" role="group" aria-label="Quantity">
@@ -334,8 +331,8 @@
         </div>
         ${p.customizable ? `<div class="buy-row" style="margin-top:-.4rem"><a class="btn btn-soft btn-sm" href="#/customize?product=${e(p.slug)}">💌 Ask for customisation</a>${wa ? `<a class="btn btn-ghost btn-sm" href="${e(wa)}" target="_blank" rel="noopener noreferrer">${UL.icon('chat')} WhatsApp us</a>` : '<button class="btn btn-ghost btn-sm" type="button" disabled title="The owner hasn’t supplied a WhatsApp number yet">WhatsApp — not set up yet</button>'}</div>` : ''}
         <ul class="info-list">
-          <li>${UL.icon('truck')}<span><strong>${e(UL.config.shipping.coverage)} delivery.</strong> Shipping from ${UL.formatINR(UL.config.shipping.flatPaise)} (sample), free above ${UL.formatINR(UL.config.shipping.freeAbovePaise)}. Dispatch time: <em>to be confirmed by the owner</em>.</span></li>
-          <li>${UL.icon('shield')}<span>Secure checkout with Razorpay <em>(coming at launch — not connected in this preview)</em>.</span></li>
+          <li>${UL.icon('truck')}<span><strong>${e(UL.config.shipping.coverage)} delivery.</strong> Shipping is shown in your cart. Dispatch time: <em>to be confirmed by the owner</em>.</span></li>
+          <li>${UL.icon('shield')}<span>Secure checkout with Razorpay <em>(test mode — no real money is taken)</em>.</span></li>
         </ul>
         <div class="note-box policy"><strong>Before you buy:</strong> change-of-mind cancellations, returns and refunds aren’t offered after purchase. This doesn’t limit your rights under Indian consumer law — damaged, defective, wrong, misdescribed or late orders are always reviewed. <a href="#/policy/refunds">Read the policy</a> <em>(draft)</em>.</div>
         ${rows.length ? `<details open><summary>Product details</summary><dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${e(v)}</dd>`).join('')}</dl></details>` : ''}
@@ -373,6 +370,9 @@
 
   /* ---------- CART ---------- */
   V.cart = () => {
+    if (!UL.auth.user()) {
+      return { title: 'Your box — Unbox Love', html: `<div class="page-head"><div class="container"><h1>Your gift box</h1></div></div><div class="container" style="padding:2.5rem 0 4rem">${P.state({ emoji: '🎁', title: 'Log in to see your box', text: 'Your box is saved to your account, so it follows you across devices.', actions: '<a class="btn btn-primary" href="#/login?next=cart">Log in</a><a class="btn btn-ghost" href="#/register?next=cart">Create account</a>' })}</div>` };
+    }
     const lines = UL.cart.lines();
     const t = UL.cart.totals();
     return {
@@ -386,30 +386,29 @@
     };
   };
 
-  /* ---------- CHECKOUT (preview — no payment) ---------- */
+  /* ---------- CHECKOUT (POST /api/checkout; payment is a separate step on the order page) ---------- */
   V.checkout = () => {
     const lines = UL.cart.lines();
     const user = UL.auth.user();
+    if (!user) {
+      return { title: 'Checkout — Unbox Love', html: `<div class="container auth-wrap">${P.state({ emoji: '💌', title: 'Log in to check out', text: 'Browsing is open to everyone, but we need an account to place an order and track it for you.', actions: '<a class="btn btn-primary" href="#/login?next=checkout">Log in</a><a class="btn btn-ghost" href="#/register?next=checkout">Create account</a>' })}</div>` };
+    }
     if (!lines.length) {
       return { title: 'Checkout — Unbox Love', html: `<div class="container" style="padding:3rem 0">${P.state({ emoji: '🎁', title: 'Your box is empty', text: 'Add a gift first, then come back to check out.', actions: '<a class="btn btn-primary" href="#/shop">Shop gifts</a>' })}</div>` };
     }
-    if (!user) {
-      return { title: 'Checkout — Unbox Love', html: `<div class="container auth-wrap">${P.state({ emoji: '💌', title: 'Log in to check out', text: 'Browsing is open to everyone, but we need an account to place an order and track it for you.', actions: '<a class="btn btn-primary" href="#/login?next=checkout">Log in</a><a class="btn btn-ghost" href="#/register?next=checkout">Create account</a>' })}<p class="mock-banner" style="margin-top:1rem">⚠️ Preview: login is a mock and nothing is sent to a server.</p></div>` };
-    }
     const t = UL.cart.totals();
-    const unavailable = lines.some((l) => l.issue === 'unavailable');
+    const unavailable = lines.some((l) => l.issue);
     return {
       title: 'Checkout — Unbox Love',
       html: `<div class="page-head"><div class="container"><h1>Checkout</h1><p>Almost there — just a few details.</p></div></div>
       <div class="container"><div class="checkout-layout">
         <form class="form-card" data-form="checkout" novalidate>
-          <div class="mock-banner" role="note"><span aria-hidden="true">⚠️</span><span><strong>Preview only.</strong> No order is created and no payment is taken. Razorpay is not connected.</span></div>
-          ${unavailable ? '<div class="mock-banner" style="background:#FDECEF;border-color:#F0B9C3;color:#7A1F31" role="alert">Some items in your box are no longer available. Please remove them from your <a href="#/cart">cart</a>.</div>' : ''}
+          <div class="note-box">Placing the order holds your items for a limited time. You’ll pay on the next page (Razorpay test mode — no real money is taken).</div>
+          ${unavailable ? '<div class="mock-banner" style="background:#FDECEF;border-color:#F0B9C3;color:#7A1F31" role="alert">Some items in your box need attention. Please fix them in your <a href="#/cart">cart</a>.</div>' : ''}
           <h2 style="font-size:1.35rem">Contact</h2>
           <div class="form-grid">
             ${UL.field({ name: 'fullName', label: 'Full name', required: true, value: user.name, autocomplete: 'name' })}
-            ${UL.field({ name: 'phone', label: 'Mobile number', required: true, type: 'tel', autocomplete: 'tel', placeholder: '98765 43210', hint: 'For delivery updates.' })}
-            <div class="full">${UL.field({ name: 'email', label: 'Email', required: true, type: 'email', value: user.email, autocomplete: 'email' })}</div>
+            ${UL.field({ name: 'phone', label: 'Mobile number', required: true, type: 'tel', autocomplete: 'tel', placeholder: '98765 43210', hint: 'For delivery updates. 10 digits, starting 6–9.' })}
           </div>
           <h2 style="font-size:1.35rem;margin-top:.6rem">Delivery address</h2>
           <div class="form-grid">
@@ -418,20 +417,20 @@
             ${UL.field({ name: 'city', label: 'City', required: true, autocomplete: 'address-level2' })}
             ${UL.field({ name: 'state', label: 'State / UT', required: true, options: [['', 'Select…'], ...STATES], autocomplete: 'address-level1' })}
             ${UL.field({ name: 'pin', label: 'PIN code', required: true, attrs: 'inputmode="numeric" maxlength="6"', autocomplete: 'postal-code', hint: 'We deliver Pan India — 6-digit PIN.' })}
-            <div class="full">${UL.field({ name: 'giftNote', label: 'Gift note (optional)', rows: 3, placeholder: 'A sweet message to tuck inside 💌' })}</div>
           </div>
           <div class="note-box policy"><strong>Cancellation, returns &amp; refunds.</strong> Change-of-mind cancellations, returns and refunds aren’t offered after purchase. This does not affect your rights under applicable Indian consumer law; damaged, defective, incorrect, misdescribed or late orders are reviewed. <a href="#/policy/refunds" target="_blank" rel="noopener">Read the full policy</a> <em>(draft)</em>.</div>
           <label class="check" data-field="ack"><input type="checkbox" name="ack" id="f-ack"><span>I have read and accept the cancellation, return &amp; refund policy (version <code>${e(UL.config.policyVersion)}</code>).</span></label>
           <p class="field-error" id="f-ack-err" role="alert"></p>
-          <button class="btn btn-primary btn-block" type="submit">Place order — preview ${UL.formatINR(t.totalPaise)}</button>
+          <p class="field-error" data-form-error role="alert"></p>
+          <button class="btn btn-primary btn-block" type="submit" ${unavailable || !t.canCheckout ? 'disabled' : ''}>Place order — ${UL.formatINR(t.totalPaise)}</button>
         </form>
         <aside class="summary" aria-label="Order summary">
           <h2>Your box</h2>
-          ${lines.map((l) => `<div class="mini-line"><span>${e(l.product ? l.product.name : 'Item')} × ${l.qty}${Object.keys(l.variant || {}).length ? `<br><small class="muted">${P.variantText(l.variant)}</small>` : ''}</span><strong>${l.issue === 'unavailable' ? '—' : UL.formatINR(l.linePaise)}</strong></div>`).join('')}
+          ${lines.map((l) => `<div class="mini-line"><span>${e(l.product ? l.product.name : 'Item')} × ${l.qty}</span><strong>${l.issue ? '—' : UL.formatINR(l.linePaise)}</strong></div>`).join('')}
           <div class="sum-row" style="border-top:1px solid var(--line);margin-top:.6rem"><span>Subtotal</span><strong>${UL.formatINR(t.subtotalPaise)}</strong></div>
           <div class="sum-row"><span>Shipping</span><strong>${t.shippingPaise === 0 ? 'Free' : UL.formatINR(t.shippingPaise)}</strong></div>
           <div class="sum-row total"><span>Total</span><span>${UL.formatINR(t.totalPaise)}</span></div>
-          <p class="hint">Sample shipping rule. The real app calculates the final total on the server.</p>
+          <p class="hint">The server recalculates the final total when you place the order.</p>
         </aside>
       </div></div>`,
     };

@@ -1,85 +1,90 @@
 /*
- * Cart + wishlist logic (PREVIEW).
+ * Cart (REAL, server-side) + wishlist (this browser only).
  *
- * Pure business rules, no DOM. The cart stores only { productId, variant, qty };
- * prices and stock are ALWAYS re-read from the catalogue, so a tampered
- * localStorage cart cannot change what anything costs. In the real app the
- * checkout API repeats this on the server and is the only source of truth.
+ * The cart lives in the backend, one per signed-in customer:
+ *   GET    /api/cart                     -> CartView
+ *   POST   /api/cart/items               { productId, quantity }   (adds)
+ *   PATCH  /api/cart/items/:productId    { quantity }              (sets)
+ *   DELETE /api/cart/items/:productId
+ * There is no "empty the whole cart" endpoint, so clear() removes the lines one by one.
  *
- * Migration note: becomes src/store/cart.ts (Zustand) for display state plus
- * src/services/cart-pricing.ts on the server.
+ * This module keeps the last CartView from the server in memory purely for rendering. Prices, line
+ * totals, shipping and the order total are always the server's numbers. Nothing is stored in the
+ * browser, and a signed-out visitor has no cart (add-to-cart asks them to log in first).
+ *
+ * The backend cart records productId + quantity only: product options (variants) are not stored.
  */
 (function () {
   const UL = window.UL;
   const LS = UL.LS;
   const KEYS = UL.KEYS;
 
-  /* ---------- cart ---------- */
+  let view = null; // CartView | null
+
+  const apply = (data) => { if (data && Array.isArray(data.lines)) { view = data; return true; } return false; };
+
+  /** Fills in name/image/slug for cart lines from the server's own line data. */
+  const productFor = (l) => {
+    const cached = UL.productById(l.productId);
+    if (cached) return { ...cached, name: l.name || cached.name, slug: l.slug || cached.slug, stock: l.stock };
+    return {
+      _id: l.productId, slug: l.slug, name: l.name, stock: l.stock, pricePaise: l.unitPricePaise, categorySlug: '',
+      images: l.image && l.image.url ? [{ url: l.image.url, alt: l.image.alt || l.name }] : [], art: { kind: 'hamper' }, variants: [], occasions: [], status: 'published',
+    };
+  };
+
+  const done = (r) => {
+    if (r.ok) { apply(r.data); UL.emit('cart'); return { ok: true }; }
+    return { ok: false, status: r.status, code: r.error.code, reason: r.error.message };
+  };
+
   UL.cart = {
-    items: LS.get(KEYS.cart, []),
-    _save() { LS.set(KEYS.cart, this.items); UL.emit('cart'); },
-    keyOf(productId, variant) {
-      return productId + '|' + Object.entries(variant || {}).sort().map(([k, v]) => `${k}=${v}`).join(',');
+    /** Loads the signed-in customer's cart from the server (or empties the local view when signed out). */
+    async load() {
+      if (!UL.auth.user()) { view = null; UL.emit('cart'); return { ok: true }; }
+      const r = await UL.net.get('/api/cart');
+      if (r.ok) { apply(r.data); UL.emit('cart'); return { ok: true }; }
+      if (r.status === 401) { view = null; UL.emit('cart'); }
+      return { ok: false, reason: r.error.message };
     },
+    reset() { view = null; UL.emit('cart'); },
 
-    /** Returns { ok, reason?, clamped? } — never trusts the caller about price. */
-    add(productId, qty = 1, variant = {}) {
-      const p = UL.productById(productId);
-      if (!p || p.status !== 'published') return { ok: false, reason: 'This item is no longer available.' };
-      if (p.stock <= 0) return { ok: false, reason: 'Sorry, this one is sold out.' };
+    async add(productId, qty = 1) {
+      if (!UL.auth.user()) return { ok: false, needsLogin: true, reason: 'Please log in to add items to your box.' };
       qty = Math.max(1, Math.floor(Number(qty) || 1));
-      const key = this.keyOf(productId, variant);
-      const existing = this.items.find((i) => i.key === key);
-      // Stock is per product across all variants of it in the cart.
-      const inCart = this.items.filter((i) => i.productId === productId).reduce((n, i) => n + i.qty, 0);
-      const room = p.stock - inCart;
-      if (room <= 0) return { ok: false, reason: `You already have all ${p.stock} available in your box.` };
-      const add = Math.min(qty, room);
-      if (existing) existing.qty += add; else this.items.push({ key, productId, variant, qty: add });
-      this._save();
-      return { ok: true, clamped: add < qty, added: add };
+      return done(await UL.net.post('/api/cart/items', { productId, quantity: qty }));
     },
-
-    setQty(key, qty) {
-      const it = this.items.find((i) => i.key === key);
-      if (!it) return { ok: false };
-      const p = UL.productById(it.productId);
+    async setQty(productId, qty) {
       qty = Math.floor(Number(qty) || 0);
-      if (qty <= 0) return this.remove(key);
-      const others = this.items.filter((i) => i.productId === it.productId && i.key !== key).reduce((n, i) => n + i.qty, 0);
-      const max = p ? Math.max(0, p.stock - others) : 0;
-      const clamped = qty > max;
-      it.qty = Math.max(1, Math.min(qty, max || 1));
-      this._save();
-      return { ok: true, clamped, max };
+      if (qty <= 0) return this.remove(productId);
+      return done(await UL.net.patch('/api/cart/items/' + encodeURIComponent(productId), { quantity: qty }));
+    },
+    async remove(productId) { return done(await UL.net.del('/api/cart/items/' + encodeURIComponent(productId))); },
+    async clear() {
+      let last = { ok: true };
+      for (const l of (view ? view.lines.slice() : [])) { last = await this.remove(l.productId); if (!last.ok) break; }
+      return last;
     },
 
-    remove(key) { this.items = this.items.filter((i) => i.key !== key); this._save(); return { ok: true }; },
-    clear() { this.items = []; this._save(); },
-    count() { return this.lines().reduce((n, l) => n + (l.issue === 'unavailable' ? 0 : l.qty), 0); },
+    qtyOf(productId) { const l = view && view.lines.find((x) => x.productId === productId); return l ? l.quantity : 0; },
+    count() { return view ? view.lines.reduce((n, l) => n + (l.issue === 'unavailable' ? 0 : l.quantity), 0) : 0; },
 
-    /** Joins cart items with the CURRENT catalogue — prices are never stored in the cart. */
+    /** Server lines in the shape the cart views render. */
     lines() {
-      return this.items.map((it) => {
-        const p = UL.productById(it.productId);
-        if (!p || p.status !== 'published' || p.stock <= 0) {
-          return { ...it, product: p || null, qty: it.qty, unitPaise: p ? p.pricePaise : 0, linePaise: 0, issue: 'unavailable' };
-        }
-        const qty = Math.min(it.qty, p.stock);
-        return { ...it, product: p, qty, unitPaise: p.pricePaise, linePaise: p.pricePaise * qty, issue: qty < it.qty ? 'reduced' : null };
-      });
+      return (view ? view.lines : []).map((l) => ({
+        key: l.productId, productId: l.productId, variant: {}, qty: l.quantity,
+        product: productFor(l), unitPaise: l.unitPricePaise, linePaise: l.lineTotalPaise, issue: l.issue, stock: l.stock,
+      }));
     },
-
+    /** Server totals. Nothing is calculated in the browser. */
     totals() {
-      const lines = this.lines();
-      const subtotalPaise = lines.reduce((n, l) => n + l.linePaise, 0);
-      const { flatPaise, freeAbovePaise } = UL.config.shipping;
-      const shippingPaise = subtotalPaise === 0 ? 0 : subtotalPaise >= freeAbovePaise ? 0 : flatPaise;
-      return { subtotalPaise, shippingPaise, totalPaise: subtotalPaise + shippingPaise, freeShipAwayPaise: Math.max(0, freeAbovePaise - subtotalPaise) };
+      return view
+        ? { subtotalPaise: view.subtotalPaise, shippingPaise: view.shippingPaise, totalPaise: view.totalPaise, canCheckout: !!view.canCheckout }
+        : { subtotalPaise: 0, shippingPaise: 0, totalPaise: 0, canCheckout: false };
     },
   };
 
-  /* ---------- wishlist ---------- */
+  /* ---------- wishlist (favourites): this browser only, no backend for it ---------- */
   UL.wish = {
     ids: LS.get(KEYS.wish, []),
     has(id) { return this.ids.includes(id); },

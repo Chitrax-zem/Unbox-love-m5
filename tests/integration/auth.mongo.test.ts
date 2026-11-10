@@ -28,7 +28,7 @@ import { User } from '../../src/server/models/user';
 import { cookieFrom, fastHasher, ORIGIN, PASSWORD, req, SECRET, validRegistration } from '../unit/helpers/auth-fixtures';
 
 const uri = process.env.TEST_MONGODB_URI;
-const dbName = newTestDbName();
+const dbName = newTestDbName('auth');
 
 const deps: AuthDeps = {
   repo: mongoAuthRepo, hasher: fastHasher, limiter: mongoRateLimiter,

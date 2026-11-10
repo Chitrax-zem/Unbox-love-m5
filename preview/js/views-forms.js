@@ -1,16 +1,13 @@
 /*
- * Forms and content pages: customise enquiry, login/register/forgot (MOCK),
- * account, order tracking (MOCK), about, contact and policy pages (DRAFT).
- * Also contains the submit handlers (UL.forms.*) — these mirror what the
- * future server actions / Zod schemas will validate.
+ * Forms and content pages: customise enquiry, login / register / forgot-password, account,
+ * order history + order detail, order tracking, about, contact and policy pages (DRAFT).
+ * Submit handlers live in forms.js and talk to the real backend.
  */
 (function () {
   const UL = window.UL;
   const e = UL.esc;
   const V = UL.views;
   const P = UL.parts;
-
-  const MOCK_AUTH = '<div class="mock-banner" role="note"><span aria-hidden="true">⚠️</span><span><strong>Preview only.</strong> This form isn’t connected to a server. Nothing is sent anywhere and no password is stored or checked. The real site will use secure accounts.</span></div>';
 
   /* ---------- CUSTOMISE ---------- */
   V.customize = (ctx) => {
@@ -24,7 +21,7 @@
       <div class="container" style="max-width:820px;padding:2rem 0 4rem" id="enq-root">
         <form class="form-card" data-form="enquiry" novalidate>
           <div class="note-box">💌 <strong>This is an enquiry, not an order.</strong> We’ll get back to you with ideas, pricing and a delivery estimate — you only pay once you agree.</div>
-          <div class="mock-banner" role="note"><span aria-hidden="true">⚠️</span><span><strong>Preview:</strong> your enquiry is saved only in <u>this browser</u> (you can see it under Admin → Enquiries). It is not emailed to anyone yet.</span></div>
+          <div class="mock-banner" role="note"><span aria-hidden="true">ℹ️</span><span><strong>Heads up:</strong> online enquiries aren’t switched on yet. After you fill this in you’ll get a ready-to-send message to share with us on Instagram or WhatsApp — nothing is sent from this page.</span></div>
           <div class="form-grid">
             ${UL.field({ name: 'name', label: 'Your name', required: true, autocomplete: 'name' })}
             ${UL.field({ name: 'phone', label: 'Mobile number', required: true, type: 'tel', autocomplete: 'tel' })}
@@ -34,7 +31,7 @@
             ${UL.field({ name: 'deliveryDate', label: 'Needed by', type: 'date', attrs: `min="${today}"`, required: true })}
             <div class="full">${UL.field({ name: 'budget', label: 'Budget range (optional)', options: [['', 'No preference'], ['Under ₹1,000', 'Under ₹1,000'], ['₹1,000 – ₹2,500', '₹1,000 – ₹2,500'], ['₹2,500 – ₹5,000', '₹2,500 – ₹5,000'], ['₹5,000+', '₹5,000+']] })}</div>
             <div class="full">${UL.field({ name: 'notes', label: 'Personalisation ideas', required: true, rows: 5, placeholder: 'Their favourite colours, a name or message, things they love… ✨', hint: 'The more you tell us, the cuter it gets.' })}</div>
-            <div class="full">${UL.field({ name: 'image', label: 'Reference image (optional)', type: 'file', attrs: 'accept="image/jpeg,image/png,image/webp"', hint: 'JPG, PNG or WebP, up to 5 MB. In this preview only the file name is kept.' })}</div>
+            <div class="full">${UL.field({ name: 'image', label: 'Reference image (optional)', type: 'file', attrs: 'accept="image/jpeg,image/png,image/webp"', hint: 'JPG, PNG or WebP, up to 5 MB. This form can’t upload files yet; attach it when you message us is kept.' })}</div>
           </div>
           <label class="check" data-field="consent"><input type="checkbox" name="consent" id="f-consent"><span>I agree to be contacted about this enquiry by phone, WhatsApp or email.</span></label>
           <p class="field-error" id="f-consent-err" role="alert"></p>
@@ -46,13 +43,14 @@
   };
 
 
-  /* ---------- AUTH (MOCK) ---------- */
+  /* ---------- AUTH (real: /api/auth/*) ---------- */
   V.login = (ctx) => ({
     title: 'Log in — Unbox Love',
-    html: `<div class="container auth-wrap"><h1>Welcome back</h1>${MOCK_AUTH}
+    html: `<div class="container auth-wrap"><h1>Welcome back</h1>
       <form class="form-card" data-form="login" data-next="${e(ctx.query.next || '')}" novalidate>
         ${UL.field({ name: 'email', label: 'Email', type: 'email', required: true, autocomplete: 'email' })}
         ${UL.field({ name: 'password', label: 'Password', type: 'password', required: true, autocomplete: 'current-password' })}
+        <p class="field-error" data-form-error role="alert"></p>
         <button class="btn btn-primary btn-block" type="submit">Log in</button>
         <p class="form-foot"><a href="#/forgot-password">Forgot password?</a> · New here? <a href="#/register${ctx.query.next ? '?next=' + e(ctx.query.next) : ''}">Create an account</a></p>
       </form></div>`,
@@ -60,13 +58,14 @@
 
   V.register = (ctx) => ({
     title: 'Create account — Unbox Love',
-    html: `<div class="container auth-wrap"><h1>Join Unbox Love</h1>${MOCK_AUTH}
+    html: `<div class="container auth-wrap"><h1>Join Unbox Love</h1>
       <form class="form-card" data-form="register" data-next="${e(ctx.query.next || '')}" novalidate>
         ${UL.field({ name: 'name', label: 'Full name', required: true, autocomplete: 'name' })}
         ${UL.field({ name: 'email', label: 'Email', type: 'email', required: true, autocomplete: 'email' })}
-        ${UL.field({ name: 'phone', label: 'Mobile number', type: 'tel', required: true, autocomplete: 'tel' })}
-        ${UL.field({ name: 'password', label: 'Password', type: 'password', required: true, autocomplete: 'new-password', hint: 'At least 8 characters.' })}
+        ${UL.field({ name: 'password', label: 'Password', type: 'password', required: true, autocomplete: 'new-password', hint: '10–128 characters. Avoid common passwords.' })}
         ${UL.field({ name: 'confirm', label: 'Confirm password', type: 'password', required: true, autocomplete: 'new-password' })}
+        <p class="hint">We’ll ask for your mobile number at checkout, where it’s used for delivery updates.</p>
+        <p class="field-error" data-form-error role="alert"></p>
         <button class="btn btn-primary btn-block" type="submit">Create account</button>
         <p class="form-foot">Already have an account? <a href="#/login${ctx.query.next ? '?next=' + e(ctx.query.next) : ''}">Log in</a></p>
       </form></div>`,
@@ -74,51 +73,96 @@
 
   V.forgot = () => ({
     title: 'Reset password — Unbox Love',
-    html: `<div class="container auth-wrap"><h1>Reset your password</h1>${MOCK_AUTH}
-      <form class="form-card" data-form="forgot" novalidate>
-        <p class="muted">Enter your email and we’ll send a link that expires and works once. <em>(Emails aren’t connected in this preview.)</em></p>
-        ${UL.field({ name: 'email', label: 'Email', type: 'email', required: true, autocomplete: 'email' })}
-        <button class="btn btn-primary btn-block" type="submit">Send reset link</button>
-        <p class="form-foot"><a href="#/login">Back to log in</a></p>
-      </form></div>`,
+    html: `<div class="container auth-wrap"><h1>Reset your password</h1>
+      ${P.state({ emoji: '📬', title: 'Password reset by email isn’t available yet', text: 'This feature hasn’t been built. If you’re locked out of your account, please message us on Instagram and we’ll help.', actions: `<a class="btn btn-primary" href="${e(UL.config.brand.instagramUrl)}" target="_blank" rel="noopener noreferrer">Message us</a><a class="btn btn-ghost" href="#/login">Back to log in</a>` })}
+    </div>`,
   });
 
 
-  /* ---------- ACCOUNT (MOCK) ---------- */
-  V.account = () => {
+  /* ---------- ORDERS (real: GET /api/orders, GET /api/orders/:id) ---------- */
+  const STATUS = { pending_payment: 'Awaiting payment', confirmed: 'Confirmed', processing: 'Being prepared', shipped: 'Shipped', delivered: 'Delivered', cancelled: 'Cancelled', expired: 'Expired (not paid in time)' };
+  const PAY = { pending: 'Payment pending', paid: 'Paid', failed: 'Payment failed' };
+  UL.orderStatusLabel = (o) => `${e(STATUS[o.status] || o.status)} · ${e(PAY[o.paymentStatus] || o.paymentStatus)}`;
+  const when = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }); };
+
+  V.account = async () => {
     const u = UL.auth.user();
     if (!u) {
-      return { title: 'Account — Unbox Love', html: `<div class="container auth-wrap">${P.state({ emoji: '🎀', title: 'Log in to see your account', text: 'Your profile, saved addresses and orders live here.', actions: '<a class="btn btn-primary" href="#/login">Log in</a><a class="btn btn-ghost" href="#/register">Create account</a>' })}</div>` };
+      return { title: 'Account — Unbox Love', html: `<div class="container auth-wrap">${P.state({ emoji: '🎀', title: 'Log in to see your account', text: 'Your profile and orders live here.', actions: '<a class="btn btn-primary" href="#/login?next=account">Log in</a><a class="btn btn-ghost" href="#/register?next=account">Create account</a>' })}</div>` };
     }
+    const r = await UL.net.get('/api/orders?limit=20');
+    const orders = r.ok ? r.data.items : [];
+    const total = r.ok ? r.data.pagination.total : 0;
+    const list = !r.ok ? P.state({ error: true, emoji: '😿', title: 'Couldn’t load your orders', text: r.error.message, actions: '<button class="btn btn-primary btn-sm" type="button" data-action="reload-route">Try again</button>' })
+      : !orders.length ? P.state({ emoji: '📦', title: 'No orders yet', text: 'Orders you place will show up here. Only you can see them.', actions: '<a class="btn btn-primary btn-sm" href="#/shop">Start gifting</a>' })
+      : `<div class="cart-lines">${orders.map((o) => `<a class="line" href="#/order/${e(o.id)}" style="text-decoration:none;color:inherit"><div></div><div><h3>${e(o.orderNumber)}</h3><div class="meta">${when(o.createdAt)} · ${o.items.reduce((n, i) => n + i.quantity, 0)} item(s)</div><div class="meta">${UL.orderStatusLabel(o)}</div></div><div class="line-side"><div class="line-total">${UL.formatINR(o.totalPaise)}</div></div></a>`).join('')}</div>${total > orders.length ? `<p class="hint">Showing your latest ${orders.length} of ${total} orders.</p>` : ''}`;
     return {
       title: 'My account — Unbox Love',
-      html: `<div class="page-head"><div class="container"><h1>Hi, ${e(u.name)} 💗</h1><p>${e(u.email)} · <span class="preview-pill">MOCK SESSION</span></p></div></div>
+      html: `<div class="page-head"><div class="container"><h1>Hi, ${e(u.name)} 💗</h1><p>${e(u.email)}</p></div></div>
       <div class="container" style="padding:2rem 0 4rem;max-width:820px">
         <div class="grid-3" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr))">
+          <div class="stat"><b>${r.ok ? total : '—'}</b><span>Orders placed</span></div>
           <div class="stat"><b>${UL.wish.ids.length}</b><span>Favourites saved on this device</span></div>
-          <div class="stat na"><b>—</b><span>Orders — not connected in preview</span></div>
-          <div class="stat na"><b>—</b><span>Saved addresses — not connected</span></div>
         </div>
         <h2 style="margin-top:2rem">Order history</h2>
-        ${P.state({ emoji: '📦', title: 'No orders to show', text: 'Real order history appears here once payments and the database are connected. A customer will only ever see their own orders.' })}
-        <div class="state-actions" style="justify-content:flex-start"><a class="btn btn-ghost" href="#/track">Track an order</a><button class="btn btn-soft" type="button" data-action="logout">Log out</button></div>
+        ${list}
+        <div class="state-actions" style="justify-content:flex-start"><a class="btn btn-ghost" href="#/track">Find an order by number</a><button class="btn btn-soft" type="button" data-action="logout">Log out</button></div>
       </div>`,
     };
   };
 
-  /* ---------- TRACK (MOCK) ---------- */
-  V.track = () => ({
-    title: 'Track your order — Unbox Love',
-    html: `<div class="page-head"><div class="container"><h1>Track your order</h1><p>Enter your order number and the phone or email used at checkout.</p></div></div>
+  V.order = async (ctx) => {
+    if (!UL.auth.user()) {
+      return { title: 'Order — Unbox Love', html: `<div class="container auth-wrap">${P.state({ emoji: '🎀', title: 'Log in to see this order', text: 'Orders are only visible to the account that placed them.', actions: '<a class="btn btn-primary" href="#/login?next=account">Log in</a>' })}</div>` };
+    }
+    const r = await UL.net.get('/api/orders/' + encodeURIComponent(ctx.params.id));
+    if (r.status === 404) return { title: 'Order not found — Unbox Love', html: `<div class="container" style="padding:3rem 0">${P.state({ emoji: '🫥', title: 'We couldn’t find that order', text: 'It doesn’t exist on your account.', actions: '<a class="btn btn-primary btn-sm" href="#/account">My orders</a>' })}</div>` };
+    if (!r.ok) return { title: 'Order — Unbox Love', html: `<div class="container" style="padding:3rem 0">${P.state({ error: true, emoji: '😿', title: 'Couldn’t load this order', text: r.error.message, actions: '<button class="btn btn-primary btn-sm" type="button" data-action="reload-route">Try again</button>' })}</div>` };
+    const o = r.data.order;
+    const a = o.address || {};
+    const payNote = o.paymentStatus === 'paid' ? `Paid${o.paidAt ? ' on ' + when(o.paidAt) : ''}.`
+      : o.status === 'pending_payment' ? `Your items are being held for you${o.reservationExpiresAt ? ' until ' + when(o.reservationExpiresAt) : ''}. Pay before then or the order expires automatically.`
+      : o.status === 'expired' ? 'This order wasn’t paid in time and has been released.' : '';
+    return {
+      title: `${o.orderNumber} — Unbox Love`,
+      html: `<div class="page-head"><div class="container"><nav class="crumbs"><a href="#/account">My account</a> / <span>${e(o.orderNumber)}</span></nav><h1>Order ${e(o.orderNumber)}</h1><p>${UL.orderStatusLabel(o)} · placed ${when(o.createdAt)}</p></div></div>
+      <div class="container" style="padding:2rem 0 4rem"><div class="checkout-layout">
+        <div>
+          ${payNote ? `<div class="note-box">${payNote}</div>` : ''}
+          <div class="cart-lines">${o.items.map((i) => `<div class="line"><div class="line-img">${i.image && i.image.url ? `<img class="photo" src="${e(i.image.url)}" alt="${e(i.image.alt || i.name)}" loading="lazy">` : UL.art.hamper({})}</div><div><h3>${e(i.name)}</h3><div class="meta">${UL.formatINR(i.unitPricePaise)} × ${i.quantity}</div></div><div class="line-side"><div class="line-total">${UL.formatINR(i.lineTotalPaise)}</div></div></div>`).join('')}</div>
+          <h2 style="margin-top:1.6rem;font-size:1.35rem">Delivery</h2>
+          <p>${e(o.customer.name)} · ${e(o.customer.phone)}<br>${e(a.line1)}${a.line2 ? ', ' + e(a.line2) : ''}<br>${e(a.city)}, ${e(a.state)} ${e(a.pincode)}</p>
+          <h2 style="font-size:1.35rem">Progress</h2>
+          <ul class="info-list">${(o.history || []).map((h) => `<li><span><strong>${e(STATUS[h.status] || h.status)}</strong> — ${when(h.at)}</span></li>`).join('')}</ul>
+        </div>
+        <aside class="summary" aria-label="Order summary"><h2>Summary</h2>
+          <div class="sum-row"><span>Subtotal</span><strong>${UL.formatINR(o.subtotalPaise)}</strong></div>
+          <div class="sum-row"><span>Shipping</span><strong>${o.shippingPaise === 0 ? 'Free' : UL.formatINR(o.shippingPaise)}</strong></div>
+          <div class="sum-row total"><span>Total</span><span>${UL.formatINR(o.totalPaise)}</span></div>
+          <p class="hint">${e(PAY[o.paymentStatus] || o.paymentStatus)}</p>
+          ${o.canPay ? `<button class="btn btn-primary btn-block" type="button" data-action="pay-order" data-id="${e(o.id)}" data-number="${e(o.orderNumber)}">Pay now</button>` : ''}
+        </aside>
+      </div></div>`,
+    };
+  };
+
+  /* ---------- TRACK (looks up the signed-in customer's own orders) ---------- */
+  V.track = () => {
+    if (!UL.auth.user()) {
+      return { title: 'Track your order — Unbox Love', html: `<div class="container auth-wrap">${P.state({ emoji: '📦', title: 'Log in to track an order', text: 'We show order status only to the account that placed the order.', actions: '<a class="btn btn-primary" href="#/login?next=account">Log in</a>' })}</div>` };
+    }
+    return {
+      title: 'Track your order — Unbox Love',
+      html: `<div class="page-head"><div class="container"><h1>Track your order</h1><p>Enter an order number from your account.</p></div></div>
       <div class="container" style="max-width:620px;padding:2rem 0 4rem" id="track-root">
         <form class="form-card" data-form="track" novalidate>
-          <div class="mock-banner"><span aria-hidden="true">⚠️</span><span><strong>Preview:</strong> there are no real orders yet, so tracking can’t return anything.</span></div>
-          ${UL.field({ name: 'orderNumber', label: 'Order number', required: true, placeholder: 'e.g. UL-10234' })}
-          ${UL.field({ name: 'contact', label: 'Phone or email', required: true })}
+          ${UL.field({ name: 'orderNumber', label: 'Order number', required: true, placeholder: 'e.g. UL-AB12CD34' })}
           <button class="btn btn-primary btn-block" type="submit">Track</button>
         </form>
+        <div id="track-result" aria-live="polite"></div>
       </div>`,
-  });
+    };
+  };
 
 
   /* ---------- ABOUT / CONTACT ---------- */
@@ -156,7 +200,7 @@
     shipping: {
       title: 'Shipping policy',
       body: () => `<p>Unbox Love delivers <strong>${e(UL.config.shipping.coverage)}</strong>.</p>
-        <h2>Charges</h2><p>Sample rule in this preview: ${UL.formatINR(UL.config.shipping.flatPaise)} flat shipping, free on orders of ${UL.formatINR(UL.config.shipping.freeAbovePaise)} or more. <em>[Owner to confirm real charges.]</em></p>
+        <h2>Charges</h2><p>The shipping charge is set by the store and the server shows the exact amount in your cart and at checkout before you place an order. <em>[Owner to confirm and describe the real charges here.]</em></p>
         <h2>Dispatch &amp; delivery time</h2><p>[Owner to confirm processing time and typical delivery windows, including festive-season notes.]</p>
         <h2>Delivery problems</h2><p>If your order arrives damaged, is incorrect or is delayed beyond the promised window, contact us — see the <a href="#/policy/refunds">cancellation, return &amp; refund policy</a>.</p>`,
     },

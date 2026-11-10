@@ -1,5 +1,5 @@
 /*
- * Unbox Love — site configuration (PREVIEW BUILD)
+ * Unbox Love — site configuration (storefront)
  *
  * Migration note: in the Next.js app this becomes `src/config/site.ts`.
  * Anything marked OWNER-SUPPLIED must be filled in by the business owner.
@@ -30,19 +30,15 @@
     },
 
     shipping: {
-      // PLACEHOLDER RULES — the owner decides the real ones. Money is in paise.
-      flatPaise: 6900,
-      freeAbovePaise: 99900,
+      // Display only. The shipping CHARGE is decided by the server (SHIPPING_FEE_PAISE) and shown in the cart.
       coverage: 'Pan India',
     },
 
-    // Bump whenever the policy text changes; checkout records this + a timestamp.
+    // Bump whenever the policy text changes. Shown in the checkout acknowledgement only; the backend does not store it yet.
     policyVersion: 'draft-0',
 
     lowStockThreshold: 3,
     maxQtyPerLine: 10,
 
-    // Simulated network latency for the mock API (ms). Set to 0 to disable.
-    apiDelayMs: 380,
   };
 })();

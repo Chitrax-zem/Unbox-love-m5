@@ -33,7 +33,7 @@ import { cookieFrom, fastHasher, ORIGIN, PASSWORD, SECRET, tokenFrom } from '../
 import { finishSuite, newTestDbName } from './helpers/test-db';
 
 const uri = process.env.TEST_MONGODB_URI;
-const dbName = newTestDbName();
+const dbName = newTestDbName('admin');
 
 const auth: AuthDeps = {
   repo: mongoAuthRepo, hasher: fastHasher, limiter: mongoRateLimiter,
