@@ -51,3 +51,17 @@ export function parseCronSecret(source: Record<string, string | undefined>): { o
   if (!noPlaceholder(raw)) return { ok: false, problems: [{ name: 'CRON_SECRET', reason: PLACEHOLDER }] };
   return { ok: true, secret: raw };
 }
+
+/**
+ * What the shop actually uses: the parsed Razorpay settings, or `null` (=> "payments not configured") with the reasons.
+ * This storefront is TEST MODE ONLY: a `rzp_live_` key is refused (treated as not configured) unless RAZORPAY_ALLOW_LIVE_MODE=true is set
+ * on purpose. Problems name variables and fixed reasons, never values.
+ */
+export function resolveRazorpay(source: Record<string, string | undefined>): { config: RazorpayConfig | null; problems: EnvProblem[] } {
+  const r = parseRazorpayEnv(source);
+  if (!r.ok) return { config: null, problems: r.problems };
+  if (r.config.mode === 'live' && source.RAZORPAY_ALLOW_LIVE_MODE !== 'true') {
+    return { config: null, problems: [{ name: 'RAZORPAY_KEY_ID', reason: 'is a LIVE key; this deployment accepts test keys (rzp_test_...) only' }] };
+  }
+  return { config: r.config, problems: [] };
+}

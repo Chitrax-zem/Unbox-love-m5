@@ -1,5 +1,5 @@
 import 'server-only';
-import { parseCronSecret, parseRazorpayEnv, parseShippingFee } from '@/lib/shop/env';
+import { parseCronSecret, parseShippingFee, resolveRazorpay } from '@/lib/shop/env';
 import type { ShopDeps } from '@/lib/shop/types';
 import { getAuthDeps } from '../auth';
 import { connectDB } from '../db';
@@ -33,9 +33,10 @@ export async function getShopDeps(): Promise<ShopDeps> {
   await indexCheck;
   const ship = parseShippingFee(process.env);
   if (!ship.ok) { console.error('[shop] configuration problem:', ship.problems.map((p) => `${p.name} ${p.reason}`).join('; ')); throw new Error('shipping fee invalid'); }
-  const rzp = parseRazorpayEnv(process.env);
+  const rzp = resolveRazorpay(process.env);
+  if (!rzp.config) console.error('[shop] payments not configured:', rzp.problems.map((p) => `${p.name} ${p.reason}`).join('; ')); // names + fixed reasons only, never values
   const cron = parseCronSecret(process.env);
-  return { auth, repo: mongoShopRepo, razorpay: rzp.ok ? rzp.config : null, cronSecret: cron.ok ? cron.secret : null, shippingFeePaise: ship.paise };
+  return { auth, repo: mongoShopRepo, razorpay: rzp.config, cronSecret: cron.ok ? cron.secret : null, shippingFeePaise: ship.paise };
 }
 
 /** For the expiry CLI script: needs only the database and the shop repo (no auth, no Razorpay). */

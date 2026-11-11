@@ -47,3 +47,10 @@ Razorpay Checkout is replaced by a stand-in only in these tests. This proves bro
 
 ## Removed / retired
 `preview/js/views-admin.js` (sample admin), `preview/js/data/catalogue.js` (the sample catalogue; categories/occasion labels/artwork mapping now live in `preview/js/taxonomy.js`, which has no products, prices or ids), `tests/check.py` and `tests/http_check.py` (asserted removed mock behaviour; layout/a11y/policy/responsive checks were ported to `tests/frontend/layout.py`, real flows are in `e2e.py`).
+
+## Vercel deployment URLs, sign-in and payments (fix)
+**Why login/register returned 403 on a unique deployment URL.** Every state-changing auth request must pass a same-origin check, and `Origin` was compared for equality with the single `APP_ORIGIN` (the canonical URL). A page served from a unique deployment host sends `Origin: https://<unique-host>`, which is not `APP_ORIGIN`, so login and register answered `403 csrf_failed` ("The request could not be verified."). The `GET /api/auth/me` 401 for a signed-out visitor is normal.
+
+**Fix.** The accepted origins are now `APP_ORIGIN` plus, only when `VERCEL=1`, the deployment's own host from the variables Vercel injects (`VERCEL_URL`, `VERCEL_BRANCH_URL`), each matched exactly and only if it is a `*.vercel.app` hostname. No wildcard, no suffix match, never taken from the request, `Sec-Fetch-Site`/CSRF-token checks unchanged. Sessions stay per host (`__Host-` cookie), so sign in separately on each host.
+
+**Why checkout returned 503 `payments_not_configured`.** The guard needs ALL THREE of `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` valid (key id like `rzp_test_xxxxxx`, secrets at least 16 characters, no `<placeholder>`). The Vercel variables listed in the report had no `RAZORPAY_KEY_ID`; with it absent the settings are treated as not configured. Previously the reason was swallowed; the server now logs the variable NAMES and fixed reasons (never values) as `[shop] payments not configured: ...`. A `rzp_live_` key is now refused unless `RAZORPAY_ALLOW_LIVE_MODE=true` is set on purpose.

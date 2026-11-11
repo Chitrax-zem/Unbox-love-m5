@@ -10,6 +10,7 @@ import { CSRF_HEADER, MAX_BODY_BYTES, RATE_RULES, SESSION_ABSOLUTE_MS } from './
 import { csrfTokenForSession, getCurrentUser, requireCsrf, requireOwner, requireUser, sessionTokenFrom } from './authz';
 import { serializeClearedSessionCookie, serializeSessionCookie } from './cookies';
 import { toSafeUser } from './dto';
+import { allowedOriginsOf } from './env';
 import { checkRequestOrigin, clientIp } from './origin';
 import { HasherBusyError } from './password';
 import { checkLimits } from './rate-limit';
@@ -106,7 +107,7 @@ const clearedCookie = (deps: AuthDeps) => serializeClearedSessionCookie({ secure
 // ---------------------------------------------------------------- register
 export function handleRegister(getDeps: DepsProvider, request: Request): Promise<ApiResult> {
   return run(getDeps, async (deps) => {
-    if (!checkRequestOrigin(request.headers, deps.config.appOrigin)) return csrfFailed();
+    if (!checkRequestOrigin(request.headers, allowedOriginsOf(deps.config))) return csrfFailed();
 
     const ip = clientIp(request.headers, deps.config.trustProxy);
     const limit = await limited(deps, [{ rule: RATE_RULES.registerIp, value: ip }]);
@@ -130,7 +131,7 @@ export function handleRegister(getDeps: DepsProvider, request: Request): Promise
 // ---------------------------------------------------------------- login
 export function handleLogin(getDeps: DepsProvider, request: Request): Promise<ApiResult> {
   return run(getDeps, async (deps) => {
-    if (!checkRequestOrigin(request.headers, deps.config.appOrigin)) return csrfFailed();
+    if (!checkRequestOrigin(request.headers, allowedOriginsOf(deps.config))) return csrfFailed();
 
     const ip = clientIp(request.headers, deps.config.trustProxy);
     const ipLimit = await limited(deps, [{ rule: RATE_RULES.loginIp, value: ip }]);
@@ -159,7 +160,7 @@ export function handleLogin(getDeps: DepsProvider, request: Request): Promise<Ap
 // ---------------------------------------------------------------- logout
 export function handleLogout(getDeps: DepsProvider, request: Request): Promise<ApiResult> {
   return run(getDeps, async (deps) => {
-    if (!checkRequestOrigin(request.headers, deps.config.appOrigin)) return csrfFailed();
+    if (!checkRequestOrigin(request.headers, allowedOriginsOf(deps.config))) return csrfFailed();
 
     const auth = await getCurrentUser(deps, request);
     if (auth) {

@@ -37,7 +37,7 @@ def new_page(ctx, reqlog=None):
     p = ctx.new_page()
     p.set_default_timeout(8000)
     p.route('https://checkout.razorpay.com/**', lambda r: r.fulfill(status=200, content_type='text/javascript', body=FAKE_RZP))
-    p.route(re.compile(r'^https?://(?!localhost)(?!checkout\.razorpay).*'), lambda r: r.abort())  # no other outside network
+    p.route(re.compile(r'^https?://(?!localhost)(?!127\.0\.0\.1)(?![a-z]+\.localhost)(?!checkout\.razorpay).*'), lambda r: r.abort())  # no other outside network
     if reqlog is not None:
         p.on('request', lambda r: reqlog.append((r.method, r.url)))
     return p
@@ -312,6 +312,27 @@ with sync_playwright() as pw:
     check('enquiry: honest result — says it was NOT sent, offers a copyable message', 'has not been sent' in e.inner_text('#enq-root') and 'Pink and pearls' in e.input_value('#enq-text'))
     check('enquiry: submitting makes no API write and stores nothing locally', not [r for r in reqs[n0:] if '/api/' in r[1] and r[0] != 'GET'] and 'enquir' not in e.evaluate("JSON.stringify(Object.keys(localStorage))").lower())
     e.close()
+
+    # ============ 15b. signing in directly on an alternate (deployment-style) host ============
+    ALT = BASE.replace('localhost', '127.0.0.1')          # allowed: stands in for the deployment's own Vercel host
+    OTHER = BASE.replace('localhost', 'other.localhost')  # NOT allowed: stands in for any unrelated origin
+    c5 = br.new_context(); a = new_page(c5); a.goto(ALT + '/preview/index.html?nosplash=1#/register'); a.wait_for_selector('#f-name')
+    a.fill('#f-name', 'Dee Deployment'); a.fill('#f-email', f'dee{RUN}@example.com'); a.fill('#f-password', PW); a.fill('#f-confirm', PW)
+    with a.expect_response('**/api/auth/register') as ri: a.click('form[data-form=register] button[type=submit]')
+    check('alternate allowed host: registration works (no "could not be verified")', ri.value.status == 201, ri.value.status)
+    a.wait_for_function('UL.auth.user() !== null'); a.reload(); a.wait_for_function('UL.catalogue.loaded !== undefined'); a.wait_for_timeout(400)
+    check('alternate allowed host: session survives refresh', 'Dee' in (a.evaluate('UL.auth.user() && UL.auth.user().name') or ''))
+    a.evaluate("location.hash = '#/account'"); a.wait_for_selector('[data-action=logout]'); a.click('[data-action=logout]'); a.wait_for_timeout(400)
+    check('alternate allowed host: logout works (CSRF + origin)', a.evaluate('UL.auth.user()') is None and api(a, 'GET', '/api/auth/me', csrf=False)['status'] == 401)
+    a.goto(ALT + '/preview/index.html?nosplash=1#/login'); a.wait_for_selector('#f-email'); a.fill('#f-email', f'dee{RUN}@example.com'); a.fill('#f-password', PW)
+    with a.expect_response('**/api/auth/login') as ri: a.click('form[data-form=login] button[type=submit]')
+    check('alternate allowed host: login works', ri.value.status == 200, ri.value.status)
+    c5.close()
+    c6 = br.new_context(); o = new_page(c6); o.goto(OTHER + '/preview/index.html?nosplash=1#/login'); o.wait_for_selector('#f-email')
+    o.fill('#f-email', 'alice@example.com'); o.fill('#f-password', PW)
+    with o.expect_response('**/api/auth/login') as ri: o.click('form[data-form=login] button[type=submit]')
+    check('unrelated origin: login refused 403 and the user sees the verification message', ri.value.status == 403 and 'could not be verified' in o.inner_text('[data-form-error]') and o.evaluate('UL.auth.user()') is None, ri.value.status)
+    c6.close()
 
     # ============ 16. forgot password + static scan for mock leftovers ============
     f = new_page(ctx); go(f, '#/forgot-password'); check('forgot-password: no fake "email sent" form', f.locator('form').count() == 0 and "isn’t available" in f.inner_text('#app')); f.close()

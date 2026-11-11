@@ -8,6 +8,7 @@
  */
 import { z } from 'zod/v4';
 import { MIN_SECRET_LENGTH } from './constants';
+import { deploymentOrigins } from './origin';
 
 export const authEnvSchema = z.object({
   AUTH_SECRET: z
@@ -22,6 +23,8 @@ export type AuthConfig = {
   authSecret: string;
   /** Exact origin the site is served from, e.g. https://unboxlove.in — used for CSRF origin checks. */
   appOrigin: string;
+  /** Every origin accepted by the same-origin check: `appOrigin` first, then (on Vercel only) this deployment's own host. Optional so existing literals keep working: absent => [appOrigin]. */
+  allowedOrigins?: readonly string[];
   secureCookies: boolean;
   trustProxy: boolean;
 };
@@ -63,5 +66,9 @@ export function parseAuthEnv(source: Record<string, string | undefined>): AuthEn
 
   if (problems.length || !r.success) return { ok: false, problems };
   const trustProxy = source.TRUST_PROXY_HEADERS === 'true' || source.VERCEL === '1';
-  return { ok: true, config: { authSecret: r.data.AUTH_SECRET, appOrigin, secureCookies: production, trustProxy } };
+  const allowedOrigins = [...new Set([appOrigin, ...deploymentOrigins(source)])];
+  return { ok: true, config: { authSecret: r.data.AUTH_SECRET, appOrigin, allowedOrigins, secureCookies: production, trustProxy } };
 }
+
+/** The origins the same-origin check accepts for this configuration. */
+export const allowedOriginsOf = (c: Pick<AuthConfig, 'appOrigin' | 'allowedOrigins'>): readonly string[] => c.allowedOrigins ?? [c.appOrigin];

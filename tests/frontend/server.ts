@@ -9,7 +9,7 @@
  * session cookie + CSRF + Origin checks work from a real browser. What it does NOT prove: MongoDB persistence,
  * Next.js route wiring, or Razorpay itself. Those need the real stack (see docs/FRONTEND.md, manual tests).
  */
-import { createServer, type IncomingMessage } from 'node:http';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { handleLogin, handleLogout, handleMe, handleRegister } from '../../src/lib/auth/handlers';
@@ -29,7 +29,9 @@ const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.j
 
 async function main() {
   const world = await shopWorld({ shippingFeePaise: 5000 });
-  world.auth.deps.config.appOrigin = ORIGIN; // the Origin check compares against this
+  // Stand-in for a Vercel unique deployment host: APP_ORIGIN is `localhost`, and 127.0.0.1 is the "deployment's own host" (exact match, like deploymentOrigins()).
+  world.auth.deps.config.appOrigin = ORIGIN;
+  world.auth.deps.config.allowedOrigins = [ORIGIN, `http://127.0.0.1:${PORT}`];
   const seeds = [
     world.mem.addProduct({ name: 'Test Pearl Keychain', slug: 'test-pearl-keychain', pricePaise: 29900, stock: 8 }),
     world.mem.addProduct({ name: 'Test Blossom Hamper', slug: 'test-blossom-hamper', pricePaise: 149900, stock: 2 }),
@@ -67,7 +69,7 @@ async function main() {
     return { status: 404, body: { error: { code: 'not_found', message: 'Not found.' } }, headers: {} };
   }
 
-  createServer(async (req, res) => {
+  const handler = async (req: IncomingMessage, res: ServerResponse) => {
     try {
       const url = new URL(req.url ?? '/', ORIGIN);
       if (url.pathname.startsWith('/api/')) {
@@ -114,6 +116,18 @@ async function main() {
     } catch {
       if (!res.headersSent) { res.writeHead(404); res.end('not found'); } else res.end();
     }
-  }).listen(PORT, 'localhost', () => console.log('READY ' + ORIGIN));
+  };
+
+  const ipv6Server = createServer(handler);
+  const ipv4Server = createServer(handler);
+
+  let ready = 0;
+  const onReady = () => {
+    ready += 1;
+    if (ready === 2) console.log('READY ' + ORIGIN);
+  };
+
+  ipv6Server.listen(PORT, '::1', onReady);
+  ipv4Server.listen(PORT, '127.0.0.1', onReady);
 }
 main().catch((e) => { console.error(e); process.exit(1); });

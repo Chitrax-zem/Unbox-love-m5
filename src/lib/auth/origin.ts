@@ -5,29 +5,51 @@
  * it was sent by OUR pages:
  *   - If the browser sent `Sec-Fetch-Site`, it must be `same-origin` (not `same-site`, which would
  *     allow a sibling subdomain, and not `cross-site`).
- *   - `Origin` must exactly equal the configured APP_ORIGIN; `Origin: null` is rejected.
+ *   - `Origin` must EXACTLY equal one of the configured allowed origins (APP_ORIGIN plus, on Vercel, this deployment's own
+ *     platform-provided host - see `deploymentOrigins`); `Origin: null` is rejected. No wildcards, no suffix matching.
  *   - Only if `Origin` is absent do we fall back to the `Referer`'s origin.
  *   - Neither header present => rejected (a legitimate browser fetch always sends one).
- * The allowed origin comes from configuration, never from the Host header.
+ * The allowed origins come from configuration / platform variables, never from the Host or Origin of the request.
  */
 import { isIP, isIPv6 } from 'node:net';
 
-export function checkRequestOrigin(headers: Headers, allowedOrigin: string): boolean {
+export function checkRequestOrigin(headers: Headers, allowed: string | readonly string[]): boolean {
+  const list = typeof allowed === 'string' ? [allowed] : allowed;
+  const ok = (candidate: string) => list.includes(candidate);
   const site = headers.get('sec-fetch-site');
   if (site !== null && site !== 'same-origin') return false;
 
   const origin = headers.get('origin');
-  if (origin !== null) return origin === allowedOrigin;
+  if (origin !== null) return ok(origin);
 
   const referer = headers.get('referer');
   if (referer) {
     try {
-      return new URL(referer).origin === allowedOrigin;
+      return ok(new URL(referer).origin);
     } catch {
       return false;
     }
   }
   return false;
+}
+
+/** Hosts Vercel assigns look like `project-abc123-team.vercel.app`. Anything else (or anything with a scheme/path) is ignored. */
+const VERCEL_HOST = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.vercel\.app$/i;
+
+/**
+ * Extra origins that are legitimately THIS deployment, derived from variables Vercel itself injects at runtime
+ * (never from the request): VERCEL_URL (this deployment's unique host) and VERCEL_BRANCH_URL (its branch alias).
+ * Only active when VERCEL=1. Each is an exact https origin, so another project's `*.vercel.app` host or any other
+ * origin is still rejected, and a request cannot choose its own entry.
+ */
+export function deploymentOrigins(source: Record<string, string | undefined>): string[] {
+  if (source.VERCEL !== '1') return [];
+  const out: string[] = [];
+  for (const name of ['VERCEL_URL', 'VERCEL_BRANCH_URL'] as const) {
+    const host = (source[name] ?? '').trim();
+    if (host && VERCEL_HOST.test(host)) out.push(`https://${host.toLowerCase()}`);
+  }
+  return out;
 }
 
 /**

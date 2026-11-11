@@ -12,6 +12,7 @@
  */
 import { CSRF_HEADER } from './constants';
 import { parseCookieHeader, sessionCookieName } from './cookies';
+import { allowedOriginsOf } from './env';
 import { checkRequestOrigin } from './origin';
 import { authenticateToken, type Authenticated } from './service';
 import { csrfTokenFor, safeEqual } from './tokens';
@@ -51,7 +52,7 @@ export function csrfTokenForSession(deps: AuthDeps, auth: AuthSuccess): string {
 /** Origin check + per-session CSRF token. Call after `requireUser`/`requireOwner` on mutating routes. */
 export function requireCsrf(deps: AuthDeps, request: Request, auth: AuthSuccess): AuthFailure | null {
   const fail: AuthFailure = { ok: false, status: 403, code: 'csrf_failed', message: 'The request could not be verified.' };
-  if (!checkRequestOrigin(request.headers, deps.config.appOrigin)) return fail;
+  if (!checkRequestOrigin(request.headers, allowedOriginsOf(deps.config))) return fail;
   const supplied = request.headers.get(CSRF_HEADER);
   if (!supplied || !safeEqual(supplied, csrfTokenForSession(deps, auth))) return fail;
   return null;
