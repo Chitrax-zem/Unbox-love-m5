@@ -122,10 +122,17 @@ async function main() {
   const ipv4Server = createServer(handler);
 
   let ready = 0;
-  const onReady = () => {
-    ready += 1;
-    if (ready === 2) console.log('READY ' + ORIGIN);
+  let expected = 2; // both loopback listeners, unless this machine has no IPv6
+  let announced = false;
+  const announce = () => {
+    if (!announced && ready === expected) { announced = true; console.log('READY ' + ORIGIN); }
   };
+  const onReady = () => { ready += 1; announce(); };
+  // Containers / CI runners without IPv6 cannot bind ::1; the IPv4 listener alone is then enough.
+  ipv6Server.on('error', (err: NodeJS.ErrnoException) => {
+    if (err.code === 'EAFNOSUPPORT' || err.code === 'EADDRNOTAVAIL') { expected = 1; announce(); return; }
+    console.error(err); process.exit(1);
+  });
 
   ipv6Server.listen(PORT, '::1', onReady);
   ipv4Server.listen(PORT, '127.0.0.1', onReady);

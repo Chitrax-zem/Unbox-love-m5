@@ -1,6 +1,6 @@
-
+﻿
 /**
- * npm run owner:provision — creates THE owner account.
+ * npm run owner:provision â€” creates THE owner account.
  * Private, interactive, one-time provisioning.
  *
  * Safety properties:
@@ -24,6 +24,7 @@ import mongoose from 'mongoose';
 import { defaultHasher } from '../src/lib/auth/password';
 import { provisionOwner } from '../src/lib/auth/provision';
 import { parseEnv } from '../src/lib/env-schema';
+import { resolveMongoTarget } from '../src/lib/db-target';
 import { findMissingAuthIndexes } from '../src/server/auth/indexes';
 import { mongoAuthRepo } from '../src/server/auth/mongo-repo';
 import { Session } from '../src/server/models/session';
@@ -37,6 +38,11 @@ async function promptHidden(message: string): Promise<string> {
 }
 
 async function main(): Promise<void> {
+  if (!process.argv.includes('--preview')) {
+    console.error('Refusing to run. Explicit --preview argument is required.');
+    process.exitCode = 1;
+    return;
+  }
   if (!process.stdin.isTTY || !process.stdout.isTTY) {
     console.error(
       'This script requires an interactive terminal.'
@@ -52,7 +58,7 @@ async function main(): Promise<void> {
 
   loadEnvConfig(process.cwd());
 
-  const env = parseEnv(process.env);
+  const env = parseEnv({ ...process.env, VERCEL_ENV: 'preview' });
 
   if (!env.ok) {
     for (const problem of env.problems) {
@@ -84,6 +90,8 @@ async function main(): Promise<void> {
     process.exitCode = 1;
     return;
   }
+
+  const target = resolveMongoTarget(env.env);
 
   let connected = false;
 
@@ -124,9 +132,10 @@ const providedSecret = shellProvidedSecret;
     }
 
     // Connect to the application's actual database.
-    await mongoose.connect(env.env.MONGODB_URI, {
-      dbName: env.env.MONGODB_DB_NAME,
+    await mongoose.connect(target.uri, {
+      dbName: target.dbName,
       serverSelectionTimeoutMS: 8000,
+      autoIndex: false,
     });
 
     connected = true;
@@ -230,3 +239,5 @@ main().catch((error: unknown) => {
 
   process.exitCode = 1;
 });
+
+

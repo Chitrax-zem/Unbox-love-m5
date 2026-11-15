@@ -21,7 +21,7 @@ import { MAX_SHOP_BODY_BYTES, MAX_WEBHOOK_BODY_BYTES, SHOP_RATE_RULES } from './
 import { runExpiry } from './expiry';
 import { listIssues, resolveIssue } from './issues';
 import { expiryReconciler } from './reconcile';
-import { getAnyOrder, getMyOrder, listAllOrders, listMyOrders, updateOrderStatus } from './orders';
+import { getAnyOrder, getMyOrder, listAllOrders, listMyOrders, updateOrderStatus, approveOrderRestock, recordOrderRefund } from './orders';
 import { processWebhook, verifyCheckoutPayment } from './payments';
 import type { Result } from './result';
 import type { ShopDeps } from './types';
@@ -127,6 +127,14 @@ export const handleAdminGetOrder = (g: ShopProvider, r: Request, id: string) => 
 export const handleAdminUpdateOrder = (g: ShopProvider, r: Request, id: string) => asOwner(g, r, async (d) => {
   const body = await readJsonBody(r, MAX_SHOP_BODY_BYTES);
   return body.ok ? fromResult(await updateOrderStatus(ordersCtx(d), id, body.data)) : body.result;
+});
+export const handleAdminApproveRestock = (g: ShopProvider, r: Request, id: string) => asOwner(g, r, async (d, a) => {
+  const body = await readJsonBody(r, MAX_SHOP_BODY_BYTES);
+  return body.ok ? fromResult(await approveOrderRestock(ordersCtx(d), id, a.ctx.user.id, body.data)) : body.result;
+});
+export const handleAdminRecordRefund = (g: ShopProvider, r: Request, id: string) => asOwner(g, r, async (d, a) => {
+  const body = await readJsonBody(r, MAX_SHOP_BODY_BYTES);
+  return body.ok ? fromResult(await recordOrderRefund(ordersCtx(d), id, a.ctx.user.id, body.data)) : body.result;
 });
 
 // ------------------------------------------------------------------ owner: payment issues

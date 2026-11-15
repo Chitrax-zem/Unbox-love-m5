@@ -1,5 +1,5 @@
-/**
- * npm run worker:expire — releases the stock held by unpaid orders whose 30-minute reservation has passed.
+﻿/**
+ * npm run worker:expire â€” releases the stock held by unpaid orders whose 30-minute reservation has passed.
  *
  * This is the production-grade way to run the expiry job WITHOUT an HTTP endpoint: it connects to MongoDB
  * directly and calls the same idempotent core as /api/cron/expire-reservations. It is safe to run any number of
@@ -13,18 +13,27 @@
 import { loadEnvConfig } from '@next/env';
 import mongoose from 'mongoose';
 import { parseEnv } from '../src/lib/env-schema';
+import { resolveMongoTarget } from '../src/lib/db-target';
 import { parseRazorpayEnv } from '../src/lib/shop/env';
 import { runExpiry } from '../src/lib/shop/expiry';
 import { expiryReconciler } from '../src/lib/shop/reconcile';
 import { mongoShopRepo } from '../src/server/shop/mongo-repo';
 
 loadEnvConfig(process.cwd());
-const env = parseEnv(process.env);
+if (!process.argv.includes('--preview')) {
+  console.error('Refusing to run. Explicit --preview argument is required.');
+  process.exit(1);
+}
+
+const env = parseEnv({
+  ...process.env,
+  VERCEL_ENV: 'preview',
+});
 if (!env.ok) {
   for (const p of env.problems) console.error(`PROBLEM: ${p.name} ${p.reason}`);
   process.exit(1);
 }
-const cfg = env.env;
+const target = resolveMongoTarget(env.env);
 // With Razorpay configured, orders whose payment-order creation timed out are reconciled with Razorpay before their stock is released.
 // Without it such orders are simply kept (deferred) - never released on a guess.
 const rzp = parseRazorpayEnv(process.env);
@@ -56,7 +65,7 @@ async function pass(): Promise<boolean> {
 async function main() {
   let ok = true;
   try {
-    await mongoose.connect(cfg.MONGODB_URI, { dbName: cfg.MONGODB_DB_NAME, serverSelectionTimeoutMS: 8000 });
+    await mongoose.connect(target.uri, { dbName: target.dbName, serverSelectionTimeoutMS: 8000, autoIndex: false });
     do {
       ok = (await pass()) && ok;
       if (!watchSec) break;
@@ -73,3 +82,4 @@ async function main() {
 }
 
 main();
+

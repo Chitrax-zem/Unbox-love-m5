@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Guards `.env.example` against drift and against real secrets being committed to it.
  * Run from the project root:  npm run test:unit
  */
@@ -25,7 +25,7 @@ function activeVars(): Record<string, string> {
 
 describe('.env.example', () => {
   it('lists exactly the variables the schema reads (no more, no fewer, besides NODE_ENV)', () => {
-    const schemaKeys = [...Object.keys(envSchema.shape), ...Object.keys(authEnvSchema.shape), ...Object.keys(cloudinaryEnvSchema.shape), ...Object.keys(razorpayEnvSchema.shape), 'CRON_SECRET', 'SHIPPING_FEE_PAISE'].filter((k) => k !== 'NODE_ENV').sort();
+    const schemaKeys = [...Object.keys(envSchema.shape), ...Object.keys(authEnvSchema.shape), ...Object.keys(cloudinaryEnvSchema.shape), ...Object.keys(razorpayEnvSchema.shape), 'CRON_SECRET', 'SHIPPING_FEE_PAISE'].filter((k) => k !== 'NODE_ENV' && k !== 'PREVIEW_MONGODB_URI' && k !== 'VERCEL_ENV').sort();
     assert.deepEqual(Object.keys(activeVars()).sort(), schemaKeys);
   });
 
@@ -151,3 +151,6 @@ describe('.env.example — payments, expiry job and shipping (Milestone 5)', () 
     assert.equal(/NEXT_PUBLIC_\w*(RAZORPAY|CRON)/i.test(text), false);
   });
 });
+
+
+

@@ -240,9 +240,11 @@ describe('owner dashboard against a real MongoDB', { skip: uri ? false : 'set TE
       const refs = await Product.countDocuments({ categoryId: cat });
       assert.ok(exists || refs === 0, `iteration ${i}: orphaned product (create ${c.status}, delete ${d.status})`);
       assert.ok(!(c.status === 201 && d.status === 200), `iteration ${i}: both succeeded`);
+      // A 400 is only legitimate when the delete already won and the category is gone ("category does not exist"); never while it still exists.
+      if (c.status === 400) assert.ok(d.status === 200 && !exists, `iteration ${i}: create answered 400 although the category still exists (delete ${d.status})`);
       if (exists) assert.equal((await Category.findById(cat).lean())?.deleteLockedAt ?? null, null, `iteration ${i}: lock leaked`);
     }
-    assert.ok([...seen].every((s) => ['201/409', '409/200', '409/409'].includes(s)), [...seen].join(','));
+    assert.ok([...seen].every((s) => ['201/409', '409/200', '409/409', '400/200'].includes(s)), [...seen].join(','));
   });
 
   it('an abandoned (stale) lock expires and no longer blocks products or deletion', async () => {

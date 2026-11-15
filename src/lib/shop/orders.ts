@@ -1,8 +1,9 @@
 /** Order reads (customer and owner), DTOs, and the owner's status transitions. */
 import { ADMIN_TRANSITIONS, type OrderStatus } from './constants';
 import { buildPagination, type Pagination } from '../admin/pagination';
+import { StockRestoreError } from './errors';
 import { conflict, done, invalid, notFound, type Result } from './result';
-import { normaliseOrderId, parseOrderListQuery, parseStatusUpdate } from './schemas';
+import { normaliseOrderId, parseOrderListQuery, parseStatusUpdate, parseRestockApproval, parseRefundRecord } from './schemas';
 import type { OrderItem, OrderRecord, ShopRepo } from './types';
 
 export type CustomerOrder = {
@@ -15,7 +16,10 @@ export type CustomerOrder = {
 };
 export type AdminOrder = Omit<CustomerOrder, 'history'> & {
   userId: string; customer: { name: string; phone: string; email: string };
-  stockState: OrderRecord['stockState']; refundRequired: boolean; razorpayOrderId: string | null; razorpayPaymentId: string | null;
+  stockState: OrderRecord['stockState']; refundRequired: boolean; restockStatus: OrderRecord['restockStatus']; refundStatus: OrderRecord['refundStatus'];
+  restockApprovedAt: string | null; restockApprovedBy: string | null; restockNote: string;
+  refundRecordedAt: string | null; refundRecordedBy: string | null; refundReference: string | null; refundNote: string;
+  razorpayOrderId: string | null; razorpayPaymentId: string | null;
   history: { status: OrderStatus; at: string; by: string; note: string }[]; allowedTransitions: OrderStatus[];
 };
 
@@ -36,6 +40,8 @@ export function toAdminOrder(o: OrderRecord, now: Date): AdminOrder {
   const c = toCustomerOrder(o, now);
   return {
     ...c, userId: o.userId, customer: o.customer, stockState: o.stockState, refundRequired: o.refundRequired,
+    restockStatus: o.restockStatus, refundStatus: o.refundStatus, restockApprovedAt: iso(o.restockApprovedAt), restockApprovedBy: o.restockApprovedBy, restockNote: o.restockNote,
+    refundRecordedAt: iso(o.refundRecordedAt), refundRecordedBy: o.refundRecordedBy, refundReference: o.refundReference, refundNote: o.refundNote,
     razorpayOrderId: o.razorpayOrderId, razorpayPaymentId: o.razorpayPaymentId,
     history: o.history.map((h) => ({ status: h.status, at: h.at.toISOString(), by: h.by, note: h.note })),
     allowedTransitions: [...ADMIN_TRANSITIONS[o.status]],
@@ -86,7 +92,52 @@ export async function updateOrderStatus(ctx: OrdersCtx, rawId: string, input: un
     return conflict('invalid_transition', `An order that is "${current.status}" cannot be changed to "${p.value.status}".`);
   }
   const now = ctx.now();
+  if (p.value.status === 'cancelled' && current.paymentStatus !== 'paid') {
+    return conflict('paid_order_required', 'Only a paid order can be cancelled through this owner workflow.');
+  }
   const updated = await ctx.repo.transitionOrder({ orderId: id, from: [current.status], to: p.value.status, note: p.value.note, now });
+  if (!updated) return conflict('order_changed', 'This order was changed by someone else. Reload and try again.');
+  return done({ order: toAdminOrder(updated, now) });
+}
+
+
+/** Owner approves stock restoration separately from cancellation; repository guarantees atomicity and idempotency. */
+export async function approveOrderRestock(ctx: OrdersCtx, rawId: string, ownerId: string, input: unknown): Promise<Result<{ order: AdminOrder }>> {
+  const id = normaliseOrderId(rawId);
+  if (!id) return notFound();
+  const p = parseRestockApproval(input);
+  if (!p.ok) return invalid(p.problems);
+  const current = await ctx.repo.findOrder(id);
+  if (!current) return notFound();
+  if (current.status !== 'cancelled' || current.paymentStatus !== 'paid' || current.stockState !== 'committed' || current.restockStatus !== 'pending_approval') {
+    return conflict('restock_not_pending', 'This order is not waiting for restock approval.');
+  }
+  const now = ctx.now();
+  let updated: OrderRecord | null;
+  try {
+    updated = await ctx.repo.approveOrderRestock({ orderId: id, ownerId, note: p.value.note, now });
+  } catch (err) {
+    // The repository rolled the whole approval back (order unchanged, no unit credited). Say so instead of a generic 500.
+    if (err instanceof StockRestoreError) return conflict('restock_product_missing', 'A product in this order no longer exists, so its stock cannot be restored. Nothing was changed.');
+    throw err;
+  }
+  if (!updated) return conflict('order_changed', 'This order was changed by someone else. Reload and try again.');
+  return done({ order: toAdminOrder(updated, now) });
+}
+
+/** Records a refund only after the owner has actually completed it in Razorpay. */
+export async function recordOrderRefund(ctx: OrdersCtx, rawId: string, ownerId: string, input: unknown): Promise<Result<{ order: AdminOrder }>> {
+  const id = normaliseOrderId(rawId);
+  if (!id) return notFound();
+  const p = parseRefundRecord(input);
+  if (!p.ok) return invalid(p.problems);
+  const current = await ctx.repo.findOrder(id);
+  if (!current) return notFound();
+  if (current.paymentStatus !== 'paid' || !current.refundRequired || current.refundStatus !== 'pending' || !current.razorpayPaymentId) {
+    return conflict('refund_not_pending', 'This order is not waiting for a refund to be recorded.');
+  }
+  const now = ctx.now();
+  const updated = await ctx.repo.recordOrderRefund({ orderId: id, ownerId, reference: p.value.reference, note: p.value.note, now });
   if (!updated) return conflict('order_changed', 'This order was changed by someone else. Reload and try again.');
   return done({ order: toAdminOrder(updated, now) });
 }

@@ -22,12 +22,10 @@
     },
 
     contact: {
-      // OWNER-SUPPLIED. Leave empty until the owner confirms; the UI shows
-      // "not set yet" instead of inventing contact details.
-      whatsappNumber: '', // digits only with country code, e.g. "91XXXXXXXXXX"
-      email: '',
-      phone: '',
-    },
+  whatsappNumber: '918737968046',
+  email: 'nmahi3460@gmail.com',
+  phone: '8737968046',
+},
 
     shipping: {
       // Display only. The shipping CHARGE is decided by the server (SHIPPING_FEE_PAISE) and shown in the cart.

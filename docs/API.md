@@ -54,3 +54,12 @@ Visible categories, ordered: `{ "items": [{ "slug", "name", "description", "orde
 
 ## Data rules (enforced by `productInputSchema`, used by admin CRUD in Milestone 4)
 Price and compare price: integer paise (1–100 000 000), compare price must exceed price. Stock: integer 0–9999. SKU: 3–30 letters/numbers/dashes, stored upper-case, unique. Slug: lowercase letters/numbers/dashes, unique, must not look like a 24-hex id. Published products need at least one `https` image with alt text. Unknown fields are rejected. The "new" flag is stored as `isNewArrival` (`isNew` is a reserved Mongoose property) and exposed as `isNew`.
+
+## Owner order resolution (F3)
+
+These endpoints require an authenticated owner session and the existing CSRF header. Responses are `no-store`.
+
+- `POST /api/admin/orders/:id/restock` with `{ "note": "optional note" }` approves restoration of a cancelled paid order's stock. It is transactional and idempotent; repeated approvals cannot return stock twice.
+- `POST /api/admin/orders/:id/refund` with `{ "reference": "Razorpay refund id", "note": "optional note" }` records a refund that the owner has already completed manually in the Razorpay dashboard. This endpoint does not initiate a refund.
+
+Both actions are independent and record the owner id, timestamp and note. A refund reference is required before a refund can be marked completed.

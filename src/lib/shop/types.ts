@@ -46,6 +46,16 @@ export type OrderRecord = {
   paidAt: Date | null;
   /** Money was received for an order that can no longer be fulfilled (paid after expiry, no stock left). Needs a manual refund. */
   refundRequired: boolean;
+  /** Separate owner-controlled workflows; refund completion is never inferred from restocking. */
+  restockStatus: 'not_required' | 'pending_approval' | 'restocked';
+  refundStatus: 'not_required' | 'pending' | 'refunded';
+  restockApprovedAt: Date | null;
+  restockApprovedBy: string | null;
+  restockNote: string;
+  refundRecordedAt: Date | null;
+  refundRecordedBy: string | null;
+  refundReference: string | null;
+  refundNote: string;
   history: HistoryEntry[];
   createdAt: Date;
   updatedAt: Date;
@@ -161,6 +171,8 @@ export interface ShopRepo {
   releaseReservation(input: { orderId: string; reason: ReleaseReason; now: Date; allowAmbiguous?: boolean }): Promise<ReleaseResult>;
   // ---- owner
   transitionOrder(input: { orderId: string; from: OrderStatus[]; to: OrderStatus; note: string; now: Date }): Promise<OrderRecord | null>;
+  approveOrderRestock(input: { orderId: string; ownerId: string; note: string; now: Date }): Promise<OrderRecord | null>;
+  recordOrderRefund(input: { orderId: string; ownerId: string; reference: string; note: string; now: Date }): Promise<OrderRecord | null>;
 }
 
 export type ShopDeps = {

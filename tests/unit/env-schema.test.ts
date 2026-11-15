@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Unit tests for the environment schema. Uses Node's built-in test runner (via tsx)
  * so it runs without any install beyond the project's own devDependencies.
  *
@@ -16,7 +16,7 @@ function problemsOf(source: Record<string, string | undefined>): EnvProblem[] {
   return r.ok ? [] : r.problems;
 }
 
-describe('parseEnv — accepted configurations', () => {
+describe('parseEnv â€” accepted configurations', () => {
   it('accepts an Atlas URI and applies defaults', () => {
     const r = parseEnv({ MONGODB_URI: ATLAS });
     assert.equal(r.ok, true);
@@ -45,7 +45,7 @@ describe('parseEnv — accepted configurations', () => {
   });
 });
 
-describe('parseEnv — rejected configurations', () => {
+describe('parseEnv â€” rejected configurations', () => {
   it('reports a missing URI by name', () => {
     assert.deepEqual(problemsOf({}), [{ name: 'MONGODB_URI', reason: 'is required' }]);
   });
@@ -92,7 +92,7 @@ describe('parseEnv — rejected configurations', () => {
   });
 });
 
-describe('parseEnv — secrets never appear in errors', () => {
+describe('parseEnv â€” secrets never appear in errors', () => {
   it('does not echo a URI containing a password', () => {
     const secret = 'S3cretPassw0rd-DO-NOT-LEAK';
     const attempts: Record<string, string>[] = [
@@ -113,3 +113,57 @@ describe('parseEnv — secrets never appear in errors', () => {
     assert.equal(out.includes('banana-value'), false);
   });
 });
+
+describe('Vercel Preview database isolation', () => {
+  const PREVIEW = 'mongodb+srv://staging:fakepass@cluster0.6yej5dk.mongodb.net/';
+
+  it('accepts a dedicated Preview URI without requiring Production URI', () => {
+    const r = parseEnv({
+      NODE_ENV: 'production',
+      VERCEL_ENV: 'preview',
+      PREVIEW_MONGODB_URI: PREVIEW,
+    });
+    assert.equal(r.ok, true);
+  });
+
+  it('rejects Preview when its dedicated URI is missing, even if Production URI exists', () => {
+    const p = problemsOf({
+      NODE_ENV: 'production',
+      VERCEL_ENV: 'preview',
+      MONGODB_URI: ATLAS,
+    });
+    assert.ok(p.some((x) => x.name === 'PREVIEW_MONGODB_URI'));
+  });
+
+  it('rejects the known Production Atlas host for Preview', () => {
+    const productionUri =
+      'mongodb+srv://staging:fakepass@cluster0.cs55qvs.mongodb.net/';
+    const p = problemsOf({
+      NODE_ENV: 'production',
+      VERCEL_ENV: 'preview',
+      PREVIEW_MONGODB_URI: productionUri,
+    });
+    assert.ok(p.some((x) => x.name === 'PREVIEW_MONGODB_URI'));
+  });
+
+  it('continues accepting the Production URI in Production', () => {
+    const r = parseEnv({
+      NODE_ENV: 'production',
+      VERCEL_ENV: 'production',
+      MONGODB_URI: ATLAS,
+      MONGODB_DB_NAME: 'unbox_love',
+    });
+    assert.equal(r.ok, true);
+  });
+
+  it('does not expose Preview connection credentials in errors', () => {
+    const secret = 'preview-secret-must-not-leak';
+    const p = problemsOf({
+      NODE_ENV: 'production',
+      VERCEL_ENV: 'preview',
+      PREVIEW_MONGODB_URI: `mongodb+srv://user:${secret}@cluster0.cs55qvs.mongodb.net/`,
+    });
+    assert.equal(JSON.stringify(p).includes(secret), false);
+  });
+});
+

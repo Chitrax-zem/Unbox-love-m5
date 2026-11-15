@@ -5,6 +5,7 @@ import { requireOwnerPage } from '@/server/admin/guard';
 import { getShopDeps } from '@/server/shop';
 import { Denied } from '../../../_components/Denied';
 import { OrderStatusForm } from '../../../_components/OrderStatusForm';
+import { OrderResolutionActions } from '../../../_components/OrderResolutionActions';
 import { ErrorState, PageHeader } from '../../../_components/ui';
 
 export const dynamic = 'force-dynamic';
@@ -27,7 +28,7 @@ export default async function AdminOrderPage({ params }: { params: Promise<{ id:
   return (
     <>
       <PageHeader title={`Order ${o.orderNumber}`} subtitle={`Placed ${when(o.createdAt)} · ${o.customer.name} · ${o.customer.email} · ${o.customer.phone}`} />
-      {o.refundRequired ? <p className="adm-alert adm-alert--error" role="alert"><strong>Refund required.</strong> A payment was received for this order after it expired and the stock was gone. Refund it in the Razorpay dashboard (payment {o.razorpayPaymentId}). Refunds are not automated in this version.</p> : null}
+      {o.refundRequired ? <p className="adm-alert adm-alert--error" role="alert"><strong>Refund required.</strong> Complete the refund manually in Razorpay (payment {o.razorpayPaymentId}) before recording it below.</p> : null}
       <div className="adm-card">
         <p><span className="adm-badge">{o.status.replace(/_/g, ' ')}</span> <span className="adm-badge">{o.paymentStatus}</span> <span className="adm-muted adm-small">stock: {o.stockState}</span></p>
         <div className="adm-tablewrap"><table className="adm-table">
@@ -37,6 +38,7 @@ export default async function AdminOrderPage({ params }: { params: Promise<{ id:
         <p>Subtotal {formatPaise(o.subtotalPaise)} · Shipping {formatPaise(o.shippingPaise)} · <strong>Total {formatPaise(o.totalPaise)}</strong></p>
         <p className="adm-muted adm-small">Deliver to: {o.address.line1}{o.address.line2 ? `, ${o.address.line2}` : ''}, {o.address.city}, {o.address.state} {o.address.pincode}</p>
       </div>
+      <OrderResolutionActions csrfToken={g.csrfToken} orderId={o.id} restockStatus={o.restockStatus} refundStatus={o.refundStatus} razorpayPaymentId={o.razorpayPaymentId} restockApprovedAt={o.restockApprovedAt} restockApprovedBy={o.restockApprovedBy} restockNote={o.restockNote} refundRecordedAt={o.refundRecordedAt} refundRecordedBy={o.refundRecordedBy} refundReference={o.refundReference} refundNote={o.refundNote} />
       <div className="adm-card">
         <h2>Update status</h2>
         <OrderStatusForm csrfToken={g.csrfToken} orderId={o.id} allowed={o.allowedTransitions} />
