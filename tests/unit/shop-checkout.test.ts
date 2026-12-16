@@ -1,3 +1,5 @@
+import { checkoutWithQuote } from './helpers/shop-quote';
+import { withReviewedQuote } from './helpers/shop-quote';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import * as h from '../../src/lib/shop/handlers';
@@ -5,12 +7,33 @@ import { ADDRESS, checkoutBody, shopWorld } from './helpers/shop-fixtures';
 
 type W = Awaited<ReturnType<typeof shopWorld>>;
 const addTo = (w: W, productId: string, quantity: number, who: 'a' | 'b' = 'a') => h.handleAddToCart(w.provider, w.request('/api/cart/items', { who, body: { productId, quantity } }));
-const pay = (w: W, body: unknown = checkoutBody(), who: 'a' | 'b' = 'a') => h.handleCheckout(w.provider, w.request('/api/checkout', { who, body }));
+const pay = async (w: W, body: unknown = checkoutBody(), who: 'a' | 'b' = 'a') => {
+  const reviewed = await withReviewedQuote(
+    w.deps,
+    who === 'a' ? w.userA.id : w.userB.id,
+    body,
+  );
+  return h.handleCheckout(w.provider, w.request('/api/checkout', { who, body: reviewed }));
+};
 type Out = { order: { id: string; status: string; totalPaise: number; items: { name: string; sku: string; quantity: number; unitPricePaise: number }[] }; payment: { keyId: string; razorpayOrderId: string; amountPaise: number } | null };
 const out = (b: unknown) => b as Out;
 const errCode = (b: unknown) => (b as { error: { code: string } }).error.code;
 
 describe('checkout: validation', () => {
+  it('blocks only new orders for enrolled unverified customers before reservation or payment setup', async () => {
+    const w = await shopWorld();
+    const p = w.mem.addProduct();
+    await addTo(w, p.id, 1);
+    const stored = w.auth.store.users.get(w.userA.id)!;
+    stored.contactVerificationRequired = true;
+    stored.emailVerified = false;
+    const r = await pay(w);
+    assert.equal(r.status, 409);
+    assert.equal(errCode(r.body), 'email_verification_required');
+    assert.equal(w.mem.orders.size, 0);
+    assert.equal(w.mem.stockOf(p.id), 5);
+    assert.equal(w.rzp.calls.length, 0);
+  });
   it('requires a signed-in customer and CSRF', async () => {
     const w = await shopWorld();
     assert.equal((await h.handleCheckout(w.provider, w.request('/api/checkout', { who: 'anon', body: checkoutBody() }))).status, 401);
@@ -94,7 +117,7 @@ describe('checkout: server-side pricing and price-tampering attempts', () => {
     assert.equal(r.status, 409); assert.equal(errCode(r.body), 'product_unavailable');
     assert.equal(w.mem.stockOf(p.id), 5); assert.equal(w.mem.orders.size, 0);
   });
-  it('items with a problem block the whole checkout (409 cart_has_issues) and name the product', async () => {
+  it('items with a problem block the whole checkoutWithQuote(409 cart_has_issues) and name the product', async () => {
     const w = await shopWorld();
     const ok = w.mem.addProduct(), sold = w.mem.addProduct({ stock: 3 });
     await addTo(w, ok.id, 1); await addTo(w, sold.id, 3);
@@ -115,7 +138,7 @@ describe('checkout: order creation and immutable snapshots', () => {
     const o = [...w.mem.orders.values()][0];
     assert.deepEqual([o.status, o.paymentStatus, o.stockState], ['pending_payment', 'pending', 'reserved']);
     assert.equal(w.mem.stockOf(p.id), 3);
-    assert.equal(await w.mem.repo.getCart(w.userA.id), null);
+    assert.deepEqual((await w.mem.repo.getCart(w.userA.id))?.items, []);
     assert.equal(o.reservationExpiresAt.getTime() - w.clock.ms, 30 * 60_000);
     assert.equal(out(r.body).payment!.keyId, 'rzp_test_FixtureKey01');
     const text = JSON.stringify(r.body) + JSON.stringify(r.headers);
@@ -144,6 +167,179 @@ describe('checkout: order creation and immutable snapshots', () => {
 });
 
 describe('checkout: duplicate orders and Razorpay failures', () => {
+
+  it('definite payment refusal restores the cart exactly once', async () => {
+    const w = await shopWorld({ rzpMode: 'rejected' });
+    const p = w.mem.addProduct({ stock: 5 });
+
+    await addTo(w, p.id, 2);
+
+    const before = await w.mem.repo.getCart(w.userA.id);
+    assert.equal((await pay(w)).status, 502);
+
+    const restored = await w.mem.repo.getCart(w.userA.id);
+
+    assert.deepEqual(restored?.items, [
+      { productId: p.id, quantity: 2 },
+    ]);
+    assert.ok(restored!.version > before!.version);
+    assert.equal(w.mem.stockOf(p.id), 5);
+
+    const retry = await pay(w);
+    assert.equal(retry.status, 409);
+    assert.equal(errCode(retry.body), 'checkout_attempt_closed');
+
+    assert.deepEqual(
+      await w.mem.repo.getCart(w.userA.id),
+      restored,
+    );
+
+    assert.equal(w.mem.orders.size, 1);
+    assert.equal(w.rzp.calls.length, 1);
+  });
+
+  it('CHK03: pending initialization exposes recovery without payment readiness', async () => {
+    const w = await shopWorld({ rzpMode: 'network' });
+    const p = w.mem.addProduct({ stock: 5 });
+    await addTo(w, p.id, 2);
+    assert.equal((await pay(w)).status, 502);
+
+    const o = [...w.mem.orders.values()][0];
+    const r = await h.handleGetMyOrder(
+      w.provider, w.request('/x', { who: 'a' }), o.id
+    );
+    assert.equal(r.status, 200);
+    const view = (r.body as {
+      order: { canPay: boolean; canResumePayment: boolean }
+    }).order;
+    assert.equal(view.canPay, false);
+    assert.equal(view.canResumePayment, true);
+  });
+
+  it('CHK03: expired reservation cannot expose recovery', async () => {
+    const w = await shopWorld({ rzpMode: 'network' });
+    const p = w.mem.addProduct({ stock: 5 });
+    await addTo(w, p.id, 2);
+    assert.equal((await pay(w)).status, 502);
+    const o = [...w.mem.orders.values()][0];
+    w.advance(31 * 60 * 1000);
+
+    const r = await h.handleGetMyOrder(
+      w.provider, w.request('/x', { who: 'a' }), o.id
+    );
+    assert.equal(r.status, 200);
+    const view = (r.body as {
+      order: { canPay: boolean; canResumePayment: boolean }
+    }).order;
+    assert.equal(view.canPay, false);
+    assert.equal(view.canResumePayment, false);
+  });
+
+  it('CHK03: cancelled checkout cannot expose recovery', async () => {
+    const w = await shopWorld({ rzpMode: 'rejected' });
+    const p = w.mem.addProduct({ stock: 5 });
+    await addTo(w, p.id, 2);
+    assert.equal((await pay(w)).status, 502);
+    const o = [...w.mem.orders.values()][0];
+
+    const r = await h.handleGetMyOrder(
+      w.provider, w.request('/x', { who: 'a' }), o.id
+    );
+    assert.equal(r.status, 200);
+    const view = (r.body as {
+      order: { canPay: boolean; canResumePayment: boolean }
+    }).order;
+    assert.equal(view.canPay, false);
+    assert.equal(view.canResumePayment, false);
+  });
+
+  it('ambiguous payment failure does not restore the consumed cart', async () => {
+    const w = await shopWorld({ rzpMode: 'network' });
+    const p = w.mem.addProduct({ stock: 5 });
+
+    await addTo(w, p.id, 2);
+
+    const r = await pay(w);
+    assert.equal(r.status, 502);
+    assert.equal(errCode(r.body), 'payment_setup_pending');
+
+    assert.deepEqual(
+      (await w.mem.repo.getCart(w.userA.id))?.items,
+      [],
+    );
+
+    assert.equal(w.mem.stockOf(p.id), 3);
+  });
+
+
+  it('rejects reuse of a checkout key with a changed customer name', async () => {
+    const w = await shopWorld();
+    const p = w.mem.addProduct({ stock: 5 });
+    await addTo(w, p.id, 1);
+
+    assert.equal((await pay(w)).status, 201);
+
+    const retry = await pay(w, checkoutBody({
+      name: 'Different Customer',
+    }));
+
+    assert.equal(retry.status, 409);
+    assert.equal(errCode(retry.body), 'idempotency_conflict');
+    assert.equal(w.mem.orders.size, 1);
+    assert.equal(w.mem.stockOf(p.id), 4);
+    assert.equal(w.rzp.calls.length, 1);
+  });
+
+  it('rejects reuse of a checkout key with a changed address', async () => {
+    const w = await shopWorld();
+    const p = w.mem.addProduct({ stock: 5 });
+    await addTo(w, p.id, 1);
+
+    assert.equal((await pay(w)).status, 201);
+
+    const retry = await pay(w, checkoutBody({
+      address: { ...ADDRESS, line1: '99 Different Road' },
+    }));
+
+    assert.equal(retry.status, 409);
+    assert.equal(errCode(retry.body), 'idempotency_conflict');
+    assert.equal(w.mem.orders.size, 1);
+    assert.equal(w.mem.stockOf(p.id), 4);
+    assert.equal(w.rzp.calls.length, 1);
+  });
+
+  it('concurrent changed details cannot reuse another checkout attempt', async () => {
+    const w = await shopWorld({ jitter: true });
+    const p = w.mem.addProduct({ stock: 5 });
+    await addTo(w, p.id, 1);
+
+    const results = await Promise.all([
+      pay(w, checkoutBody({ name: 'First Customer' })),
+      pay(w, checkoutBody({ name: 'Second Customer' })),
+    ]);
+
+    assert.equal(results.filter(r => r.status === 201).length, 1);
+    assert.equal(results.filter(r => r.status === 409).length, 1);
+    assert.equal(w.mem.orders.size, 1);
+    assert.equal(w.mem.stockOf(p.id), 4);
+    assert.equal(w.rzp.calls.length, 1);
+  });
+
+  it('an existing idempotent pending order remains resumable after the account is marked verification-pending', async () => {
+    const w = await shopWorld();
+    const p = w.mem.addProduct({ stock: 5 });
+    await addTo(w, p.id, 1);
+    const first = await pay(w);
+    assert.equal(first.status, 201);
+    const stored = w.auth.store.users.get(w.userA.id)!;
+    stored.contactVerificationRequired = true;
+    stored.emailVerified = false;
+    const retry = await pay(w);
+    assert.equal(retry.status, 200);
+    assert.equal(out(retry.body).order.id, out(first.body).order.id);
+    assert.equal(w.mem.orders.size, 1);
+    assert.equal(w.mem.stockOf(p.id), 4);
+  });
   it('the same idempotency key returns the SAME order (200), creates no second order and deducts stock once', async () => {
     const w = await shopWorld();
     const p = w.mem.addProduct({ stock: 5 });
@@ -215,7 +411,7 @@ describe('checkout: concurrent stock deduction never oversells', () => {
     const { checkout } = await import('../../src/lib/shop/checkout');
     let n = 0;
     const ctx = { repo: w.mem.repo, razorpay: w.deps.razorpay, shippingFeePaise: 0, now: w.now, newOrderNumber: () => `UL-RACE${++n}`, fetchImpl: w.rzp.fetchImpl };
-    const rs = await Promise.all(users.map((u, i) => checkout(ctx, { id: u.id, name: 'U', email: `u${i}@example.com` }, checkoutBody({ idempotencyKey: `race-key-${i}`.padEnd(20, '0') }))));
+    const rs = await Promise.all(users.map((u, i) => checkoutWithQuote(ctx, { id: u.id, name: 'U', email: `u${i}@example.com`, role: 'customer', contactVerificationRequired: false, emailVerified: false }, checkoutBody({ idempotencyKey: `race-key-${i}`.padEnd(20, '0') }))));
     assert.equal(rs.filter((r) => r.ok).length, 3);
     assert.equal(w.mem.stockOf(p.id), 0);
     assert.ok(rs.filter((r) => !r.ok).every((r) => !r.ok && (r.code === 'insufficient_stock' || r.code === 'cart_has_issues')));
@@ -230,10 +426,196 @@ describe('checkout: concurrent stock deduction never oversells', () => {
       const ctx = { repo: w.mem.repo, razorpay: w.deps.razorpay, shippingFeePaise: 0, now: w.now, newOrderNumber: () => `UL-R${round}-${++n}`, fetchImpl: w.rzp.fetchImpl };
       const ids = Array.from({ length: 5 }, (_, i) => `u${round}${i}`.padEnd(24, '0'));
       for (const id of ids) await w.mem.repo.setCartLine(id, p.id, 1);
-      await Promise.all(ids.map((id, i) => checkout(ctx, { id, name: 'U', email: 'u@example.com' }, checkoutBody({ idempotencyKey: `k${round}-${i}`.padEnd(20, '0') }))));
+      await Promise.all(ids.map((id, i) => checkoutWithQuote(ctx, { id, name: 'U', email: 'u@example.com', role: 'customer', contactVerificationRequired: false, emailVerified: false }, checkoutBody({ idempotencyKey: `k${round}-${i}`.padEnd(20, '0') }))));
       const held = [...w.mem.orders.values()].filter((o) => o.stockState === 'reserved').reduce((s, o) => s + o.items[0].quantity, 0);
       assert.ok(w.mem.stockOf(p.id) >= 0, `round ${round}`);
       assert.equal(w.mem.stockOf(p.id) + held, start, `round ${round}`);
     }
+  });
+});
+
+describe('INV03: unpaid reservation limits', () => {
+  const body = (i: number) => checkoutBody({
+    idempotencyKey: `inv03-reservation-${i}`.padEnd(24, '0'),
+  });
+
+  async function fill(w: Awaited<ReturnType<typeof shopWorld>>, productId: string, count = 3) {
+    for (let i = 0; i < count; i++) {
+      await addTo(w, productId, 1);
+      assert.equal((await pay(w, body(i))).status, 201);
+    }
+  }
+
+  it('INV03: fourth reservation is rejected without changing stock or cart', async () => {
+    const w = await shopWorld();
+    const p = w.mem.addProduct({ stock: 10 });
+
+    await fill(w, p.id);
+    await addTo(w, p.id, 1);
+
+    const before = await w.mem.repo.getCart(w.userA.id);
+    const r = await pay(w, body(3));
+
+    assert.equal(r.status, 409);
+    assert.equal(errCode(r.body), 'reservation_limit');
+    assert.equal(w.mem.orders.size, 3);
+    assert.equal(w.mem.stockOf(p.id), 7);
+    assert.equal(w.rzp.calls.length, 3);
+    assert.deepEqual(await w.mem.repo.getCart(w.userA.id), before);
+  });
+
+  it('INV03: existing retries and other customers remain unaffected', async () => {
+    const w = await shopWorld();
+    const p = w.mem.addProduct({ stock: 10 });
+
+    await fill(w, p.id);
+
+    assert.equal((await pay(w, body(0))).status, 200);
+
+    await addTo(w, p.id, 1, 'b');
+    assert.equal((await pay(w, body(0), 'b')).status, 201);
+
+    assert.equal(w.mem.orders.size, 4);
+    assert.equal(w.mem.stockOf(p.id), 6);
+    assert.equal(w.rzp.calls.length, 4);
+  });
+
+  it('INV03: concurrent checkout cannot exceed three reservations', async () => {
+    const w = await shopWorld({ jitter: true });
+    const p = w.mem.addProduct({ stock: 10 });
+
+    await fill(w, p.id, 2);
+    await addTo(w, p.id, 1);
+
+    const rs = await Promise.all(
+      Array.from({ length: 6 }, (_, i) => pay(w, body(i + 2)))
+    );
+
+    assert.equal(rs.filter(r => r.status === 201).length, 1);
+    assert.equal(w.mem.orders.size, 3);
+    assert.equal(w.mem.stockOf(p.id), 7);
+    assert.equal(w.rzp.calls.length, 3);
+  });
+
+  it('INV03: confirmed payment frees reservation capacity', async () => {
+    const w = await shopWorld();
+    const p = w.mem.addProduct({ stock: 10 });
+
+    await fill(w, p.id);
+
+    const o = [...w.mem.orders.values()][0];
+
+    const result = await w.mem.repo.confirmPayment({
+      orderId: o.id,
+      paymentId: 'pay_Inv03Fixture01',
+      razorpayOrderId: o.razorpayOrderId!,
+      amountPaise: o.totalPaise,
+      now: w.now(),
+    });
+
+    assert.equal(result.kind, 'confirmed');
+
+    await addTo(w, p.id, 1);
+    assert.equal((await pay(w, body(3))).status, 201);
+    assert.equal(w.mem.stockOf(p.id), 6);
+
+    assert.equal(
+      [...w.mem.orders.values()].filter(
+        x => x.stockState === 'reserved'
+      ).length,
+      3
+    );
+  });
+
+  it('INV03: safe expiry frees capacity but ambiguous reservations retain it', async () => {
+    const { expireWorld } = await import('./helpers/shop-flow');
+
+    const w = await shopWorld();
+    const p = w.mem.addProduct({ stock: 10 });
+
+    await fill(w, p.id);
+    w.advance(31 * 60_000);
+    await expireWorld(w);
+
+    assert.equal(w.mem.stockOf(p.id), 10);
+
+    await addTo(w, p.id, 1);
+    assert.equal((await pay(w, body(3))).status, 201);
+
+    const ambiguous = await shopWorld({ rzpMode: 'network' });
+    const q = ambiguous.mem.addProduct({ stock: 10 });
+
+    for (let i = 0; i < 3; i++) {
+      await addTo(ambiguous, q.id, 1);
+      const r = await pay(ambiguous, body(i));
+      assert.equal(errCode(r.body), 'payment_setup_pending');
+    }
+
+    ambiguous.advance(31 * 60_000);
+    await expireWorld(ambiguous);
+
+    await addTo(ambiguous, q.id, 1);
+
+    const rejected = await pay(ambiguous, body(3));
+
+    assert.equal(rejected.status, 409);
+    assert.equal(errCode(rejected.body), 'reservation_limit');
+    assert.equal(ambiguous.mem.stockOf(q.id), 7);
+    assert.equal(ambiguous.mem.orders.size, 3);
+  });
+});
+
+
+describe('CHK04 mandatory reviewed quote', () => {
+  it('rejects a missing quote without creating an order', async () => {
+    const w = await shopWorld();
+    const p = w.mem.addProduct({ stock: 5 });
+    await addTo(w, p.id, 1);
+
+    const r = await h.handleCheckout(
+      w.provider,
+      w.request('/api/checkout', {
+        who: 'a',
+        body: checkoutBody(),
+      }),
+    );
+
+    assert.equal(r.status, 409);
+    assert.equal(errCode(r.body), 'checkout_quote_changed');
+    assert.equal(w.mem.orders.size, 0);
+    assert.equal(w.mem.stockOf(p.id), 5);
+    assert.equal(w.rzp.calls.length, 0);
+  });
+
+  it('rejects a stale quote without consuming the cart', async () => {
+    const w = await shopWorld();
+    const p = w.mem.addProduct({
+      stock: 5,
+      pricePaise: 20000,
+    });
+
+    await addTo(w, p.id, 1);
+
+    const r = await pay(w, checkoutBody({
+      reviewedQuote: {
+        items: [{
+          productId: p.id,
+          quantity: 1,
+          unitPricePaise: 10000,
+        }],
+        shippingPaise: 0,
+        totalPaise: 10000,
+      },
+    }));
+
+    assert.equal(r.status, 409);
+    assert.equal(errCode(r.body), 'checkout_quote_changed');
+    assert.equal(w.mem.orders.size, 0);
+    assert.equal(w.mem.stockOf(p.id), 5);
+    assert.equal(w.rzp.calls.length, 0);
+
+    const cart = await w.mem.repo.getCart(w.userA.id);
+    assert.equal(cart?.items.length, 1);
+    assert.equal(cart?.items[0].quantity, 1);
   });
 });

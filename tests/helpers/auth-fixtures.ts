@@ -39,7 +39,16 @@ export function memoryAuthRepo() {
     async createCustomer({ name, email, passwordHash }) {
       await tick();
       if ([...users.values()].some((u) => u.email === email)) return { ok: false, reason: 'email_taken' };
-      const u: UserWithHash = { id: id(), name, email, role: 'customer', createdAt: new Date(), passwordHash };
+      const u: UserWithHash = {
+        id: id(),
+        name,
+        email,
+        role: 'customer',
+        emailVerified: false,
+        contactVerificationRequired: true,
+        createdAt: new Date(),
+        passwordHash,
+      };
       users.set(u.id, u);
       const { passwordHash: _h, ...safe } = u;
       return { ok: true, user: safe };
@@ -49,7 +58,16 @@ export function memoryAuthRepo() {
       // atomic check-and-insert, like the partial unique index
       if ([...users.values()].some((u) => u.role === 'owner')) return { ok: false, reason: 'owner_exists' };
       if ([...users.values()].some((u) => u.email === email)) return { ok: false, reason: 'email_taken' };
-      const u: UserWithHash = { id: id(), name, email, role: 'owner', createdAt: new Date(), passwordHash };
+      const u: UserWithHash = {
+        id: id(),
+        name,
+        email,
+        role: 'owner',
+        emailVerified: false,
+        contactVerificationRequired: false,
+        createdAt: new Date(),
+        passwordHash,
+      };
       users.set(u.id, u);
       const { passwordHash: _h, ...safe } = u;
       return { ok: true, user: safe };

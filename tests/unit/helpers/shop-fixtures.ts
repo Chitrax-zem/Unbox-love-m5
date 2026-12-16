@@ -1,3 +1,4 @@
+import { MAX_UNPAID_RESERVATIONS } from '../../../src/lib/shop/constants';
 /**
  * Test-only shop fixtures: an in-memory ShopRepo that implements the SAME atomic contract the MongoDB repo does
  * (each method body is one synchronous step after an optional interleaving point), a fake Razorpay HTTP API, and a
@@ -11,7 +12,7 @@ import type {
   CartRecord, ConfirmResult, EventClaim, OrderQuery, OrderRecord, PaymentIssueRecord, ReleaseResult, ReserveResult, SaleProduct, ShopDeps, ShopRepo,
 } from '../../../src/lib/shop/types';
 import { StockRestoreError } from '../../../src/lib/shop/errors';
-import type { OrderStatus } from '../../../src/lib/shop/constants';
+import { MAX_LINE_QTY, MAX_CART_LINES, type OrderStatus } from '../../../src/lib/shop/constants';
 import { cookieFrom, fastHasher, makeDeps, ORIGIN, PASSWORD, SECRET, tokenFrom } from './auth-fixtures';
 
 export const RZP: RazorpayConfig = { keyId: 'rzp_test_FixtureKey01', keySecret: 'fixture-razorpay-key-secret-0123', webhookSecret: 'fixture-razorpay-webhook-secret-01', mode: 'test' };
@@ -53,6 +54,35 @@ export function memoryShopRepo(opts: { jitter?: boolean } = {}) {
       c.version += 1;
       carts.set(userId, c);
     },
+    async compareAndSetCart(userId, expectedVersion, items) {
+      await jitter();
+
+      if (
+        items.length > MAX_CART_LINES ||
+        new Set(items.map(i => i.productId)).size !== items.length ||
+        items.some(i =>
+          !Number.isInteger(i.quantity) ||
+          i.quantity < 1 ||
+          i.quantity > MAX_LINE_QTY
+        )
+      ) {
+        throw new Error('Invalid cart replacement');
+      }
+
+      const current = carts.get(userId);
+
+      if ((current?.version ?? null) !== expectedVersion) {
+        return false;
+      }
+
+      carts.set(userId, {
+        userId,
+        items: clone(items),
+        version: (current?.version ?? 0) + 1,
+      });
+
+      return true;
+    },
     async findProducts(ids) { return ids.map((id) => products.get(id)).filter((p): p is SaleProduct => !!p).map(clone); },
 
     async reserveAndCreateOrder(d): Promise<ReserveResult> {
@@ -64,13 +94,24 @@ export function memoryShopRepo(opts: { jitter?: boolean } = {}) {
       if ([...orders.values()].some((o) => o.orderNumber === d.orderNumber)) return { kind: 'number_taken' };
       const cart = carts.get(d.userId);
       if (!cart || cart.version !== d.cartVersion) return { kind: 'cart_changed' };
+
+      const held = [...orders.values()].filter(
+        (o) =>
+          o.userId === d.userId &&
+          o.stockState === 'reserved' &&
+          o.paymentStatus !== 'paid'
+      ).length;
+
+      if (held >= MAX_UNPAID_RESERVATIONS) {
+        return { kind: 'reservation_limit' };
+      }
       for (const it of d.items) {
         const p = products.get(it.productId);
         if (!p || !p.purchasable || p.pricePaise !== it.unitPricePaise) return { kind: 'unavailable', productId: it.productId };
         if (p.stock < it.quantity) return { kind: 'insufficient', productId: it.productId };
       }
       for (const it of d.items) products.get(it.productId)!.stock -= it.quantity;
-      carts.delete(d.userId);
+      carts.set(d.userId, { userId: d.userId, items: [], version: cart.version + 1 });
       seq += 1;
       const o: OrderRecord = {
         id: hex24(0xb000 + seq), orderNumber: d.orderNumber, userId: d.userId, idempotencyKey: d.idempotencyKey, items: clone(d.items),
@@ -104,6 +145,12 @@ export function memoryShopRepo(opts: { jitter?: boolean } = {}) {
       await jitter();
       const o = orders.get(orderId);
       if (!o || o.status !== 'pending_payment' || o.razorpayOrderId) return false;
+      if (
+        o.stockState !== 'reserved' ||
+        o.paymentStatus === 'paid' ||
+        o.reservationExpiresAt.getTime() <= now.getTime()
+      ) return false;
+
       if (o.paymentInitAt && now.getTime() - o.paymentInitAt.getTime() < staleMs) return false;
       o.paymentInitAt = now;
       return true;
@@ -119,17 +166,26 @@ export function memoryShopRepo(opts: { jitter?: boolean } = {}) {
       return { items: all.slice(q.skip, q.skip + q.limit).map(clone), total: all.length };
     },
 
-    async confirmPayment({ orderId, paymentId, now }): Promise<ConfirmResult> {
+    async confirmPayment({ orderId, paymentId, razorpayOrderId, amountPaise, now }): Promise<ConfirmResult> {
       calls.confirm += 1;
       await jitter();
       const o = orders.get(orderId);
       if (!o) return { kind: 'not_found' };
-      if (o.status === 'pending_payment' && o.stockState === 'reserved') {
+      if (
+        !razorpayOrderId ||
+        !Number.isSafeInteger(amountPaise) ||
+        amountPaise <= 0 ||
+        o.razorpayOrderId !== razorpayOrderId ||
+        o.totalPaise !== amountPaise
+      ) {
+        return { kind: 'association_mismatch' };
+      }
+      if (o.status === 'pending_payment' && o.stockState === 'reserved' && o.paymentStatus !== 'paid') {
         o.status = 'confirmed'; o.paymentStatus = 'paid'; o.stockState = 'committed'; o.razorpayPaymentId = paymentId; o.paidAt = now; o.updatedAt = now;
         o.history.push({ status: 'confirmed', at: now, by: 'payment', note: 'Payment received' });
         return { kind: 'confirmed', order: clone(o) };
       }
-      if (o.paymentStatus === 'paid') return { kind: 'already_paid', order: clone(o) };
+      if (o.paymentStatus === 'paid') return { kind: o.refundRequired && o.razorpayPaymentId === paymentId ? 'late_refund_required' : 'already_paid', order: clone(o) };
       if (o.status === 'expired' && o.stockState === 'released') {
         const enough = o.items.every((it) => (products.get(it.productId)?.stock ?? -1) >= it.quantity);
         if (enough) {
@@ -197,19 +253,83 @@ export function memoryShopRepo(opts: { jitter?: boolean } = {}) {
       return [...orders.values()].filter((o) => o.status === 'pending_payment' && o.stockState === 'reserved' && o.paymentStatus !== 'paid' && o.reservationExpiresAt.getTime() <= now.getTime())
         .sort((a, b) => a.reservationExpiresAt.getTime() - b.reservationExpiresAt.getTime()).slice(0, limit).map((o) => o.id);
     },
-    async releaseReservation({ orderId, reason, now, allowAmbiguous }): Promise<ReleaseResult> {
+    async releaseReservation({ orderId, reason, now, allowAmbiguous, expectedPaymentInitAt, expirySnapshot }): Promise<ReleaseResult> {
       calls.release += 1;
       await jitter();
       const o = orders.get(orderId);
       if (!o) return 'not_found';
       if (!(o.status === 'pending_payment' && o.stockState === 'reserved' && o.paymentStatus !== 'paid')) return 'not_pending';
       if (reason === 'expired' && o.reservationExpiresAt.getTime() > now.getTime()) return 'not_due';
-      if (o.paymentInitAmbiguous && !o.razorpayOrderId && !allowAmbiguous) return 'ambiguous';
+      const snapshotMatches =
+        reason === 'expired' &&
+        expirySnapshot &&
+        expirySnapshot.id === orderId &&
+        !!expirySnapshot.razorpayOrderId &&
+        !expirySnapshot.paymentInitAmbiguous &&
+        expirySnapshot.paymentStatus !== 'paid' &&
+        o.razorpayOrderId === expirySnapshot.razorpayOrderId &&
+        o.paymentStatus === expirySnapshot.paymentStatus &&
+        !o.paymentInitAmbiguous &&
+        (o.paymentInitAt?.getTime() ?? null) ===
+          (expirySnapshot.paymentInitAt?.getTime() ?? null);
+
+      if (!snapshotMatches && (
+        o.razorpayOrderId ||
+        o.paymentInitAmbiguous ||
+        (reason === 'expired' && o.paymentInitAt) ||
+        (reason === 'payment_init_failed' &&
+          (o.paymentInitAt?.getTime() ?? null) !==
+          (expectedPaymentInitAt?.getTime() ?? null))
+      )) return 'ambiguous';
       // all-or-nothing, like the Mongo transaction: every product must exist BEFORE anything changes
       for (const it of o.items) if (!products.has(it.productId)) throw new StockRestoreError(orderId, it.productId);
       for (const it of o.items) { products.get(it.productId)!.stock += it.quantity; calls.restoredUnits += it.quantity; }
       o.status = reason === 'expired' ? 'expired' : 'cancelled'; o.stockState = 'released'; o.updatedAt = now;
       o.history.push({ status: o.status, at: now, by: 'system', note: reason === 'expired' ? 'Reservation expired; stock released' : 'Payment could not be started; stock released' });
+      if (reason === 'payment_init_failed') {
+        const cart = carts.get(o.userId) ?? {
+          userId: o.userId, items: [], version: 0,
+        };
+
+        let omitted = 0;
+
+        for (const item of o.items) {
+          const existing = cart.items.find(
+            line => line.productId === item.productId,
+          );
+
+          if (existing) {
+            const restored = Math.min(
+              item.quantity,
+              Math.max(0, MAX_LINE_QTY - existing.quantity),
+            );
+            existing.quantity += restored;
+            omitted += item.quantity - restored;
+          } else if (cart.items.length < MAX_CART_LINES) {
+            const restored = Math.min(item.quantity, MAX_LINE_QTY);
+            cart.items.push({
+              productId: item.productId,
+              quantity: restored,
+            });
+            omitted += item.quantity - restored;
+          } else {
+            omitted += item.quantity;
+          }
+        }
+
+        cart.version += 1;
+        carts.set(o.userId, cart);
+
+        o.history.push({
+          status: o.status,
+          at: now,
+          by: 'system',
+          note: omitted > 0
+            ? `Cart partially restored; ${omitted} units exceeded cart limits. Review original order.`
+            : 'Original checkout items restored to cart',
+        });
+      }
+
       return 'released';
     },
 
@@ -231,10 +351,10 @@ export function memoryShopRepo(opts: { jitter?: boolean } = {}) {
       o.stockState = 'released'; o.restockStatus = 'restocked'; o.restockApprovedAt = now; o.restockApprovedBy = ownerId; o.restockNote = note; o.updatedAt = now;
       return clone(o);
     },
-    async recordOrderRefund({ orderId, ownerId, reference, note, now }) {
+    async recordOrderRefund({ orderId, ownerId, reference, note, now, expectedPaymentId, expectedAmountPaise }) {
       await jitter();
       const o = orders.get(orderId);
-      if (!o || o.paymentStatus !== 'paid' || !o.refundRequired || o.refundStatus !== 'pending' || !o.razorpayPaymentId) return null;
+      if (!o || o.paymentStatus !== 'paid' || !o.refundRequired || o.refundStatus !== 'pending' || !o.razorpayPaymentId || o.razorpayPaymentId !== expectedPaymentId || o.totalPaise !== expectedAmountPaise) return null;
       o.refundRequired = false; o.refundStatus = 'refunded'; o.refundRecordedAt = now; o.refundRecordedBy = ownerId; o.refundReference = reference; o.refundNote = note; o.updatedAt = now;
       return clone(o);
     },
@@ -272,6 +392,26 @@ export function fakeRazorpay(initial: FakeMode = 'ok') {
         const receipt = u.searchParams.get('receipt');
         return json(200, { entity: 'collection', items: [...orders.values()].filter((o) => !receipt || o.receipt === receipt) });
       }
+      const orderPayments = /^\/orders\/([^/]+)\/payments$/.exec(path);
+
+      if (orderPayments) {
+        const orderId = orderPayments[1];
+
+        if (!orders.has(orderId)) {
+          return json(404, {});
+        }
+
+        const items = [...payments.values()].filter(
+          payment => payment.order_id === orderId,
+        );
+
+        return json(200, {
+          entity: 'collection',
+          count: items.length,
+          items,
+        });
+      }
+
       const mo = /^\/orders\/([^/]+)$/.exec(path);
       if (mo) { const o = orders.get(mo[1]); return o ? json(200, o) : json(404, { error: { code: 'BAD_REQUEST_ERROR' } }); }
       const mp = /^\/payments\/([^/]+)$/.exec(path);
@@ -320,6 +460,8 @@ export async function shopWorld(o: { jitter?: boolean; razorpay?: RazorpayConfig
     const passwordHash = await fastHasher.hash(PASSWORD);
     const r = role === 'owner' ? await a.deps.repo.createOwner({ name: 'Fixture owner', email, passwordHash }) : await a.deps.repo.createCustomer({ name: 'Fixture ' + email.split('@')[0], email, passwordHash });
     if (!r.ok) throw new Error('fixture user not created');
+    // Existing shop-flow fixtures model legacy customers unless a test explicitly opts them into the new gate.
+    if (role === 'customer') { const stored = a.store.users.get(r.user.id); if (stored) stored.contactVerificationRequired = false; }
     const login = await handleLogin(a.provider, new Request(ORIGIN + '/api/auth/login', { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json' }, body: JSON.stringify({ email, password: PASSWORD }) }));
     if (login.status !== 200) throw new Error('fixture login failed');
     return { cookie: cookieFrom(login.headers), csrf: csrfTokenFor(hashSessionToken(tokenFrom(login.headers)), SECRET), id: r.user.id };
@@ -345,6 +487,10 @@ export async function shopWorld(o: { jitter?: boolean; razorpay?: RazorpayConfig
   const advance = (ms: number) => { clock.ms += ms; };
   return { provider, deps, mem, rzp, request, clock, advance, owner, userA, userB, auth: a, now: () => new Date(clock.ms) };
 }
+
+/** The user object checkout() requires. Defaults to an ordinary legacy customer (not enrolled in email verification), matching makeUser() above; pass overrides to model enrolled / unverified / owner cases. */
+export const checkoutUser = (id: string, name: string, email: string, over: Partial<{ role: 'customer' | 'owner'; contactVerificationRequired: boolean; emailVerified: boolean }> = {}) =>
+  ({ id, name, email, role: 'customer' as 'customer' | 'owner', contactVerificationRequired: false, emailVerified: false, ...over });
 
 export const ADDRESS = { line1: '12 Rose Garden Lane', line2: '', city: 'Pune', state: 'Maharashtra', pincode: '411001' };
 export const checkoutBody = (over: Record<string, unknown> = {}) => ({ idempotencyKey: 'idem-key-0123456789abcdef', name: 'Asha Fixture', phone: '9876543210', address: ADDRESS, ...over });

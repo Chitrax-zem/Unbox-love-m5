@@ -12,7 +12,7 @@ const patch = (w: World, id: string, body: unknown, who: Who = 'owner') => h.han
 async function paidOrder(w: World, userId = w.userA.id, qty = 1) {
   const p = w.mem.addProduct({ stock: 9 });
   const o = await placeOrder(w, userId, p.id, qty);
-  await w.mem.repo.confirmPayment({ orderId: o.id, paymentId: 'pay_FixturePay0001', now: w.now() });
+  await w.mem.repo.confirmPayment({ orderId: o.id, razorpayOrderId: o.razorpayOrderId!, amountPaise: o.totalPaise, paymentId: 'pay_FixturePay0001', now: w.now() });
   return { p, o };
 }
 
