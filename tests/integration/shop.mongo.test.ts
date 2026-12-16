@@ -1,3 +1,4 @@
+import { checkoutWithQuote } from '../unit/helpers/shop-quote';
 /**
  * Milestone 5 against a REAL MongoDB: transactional stock reservation, idempotent checkout, atomic payment confirmation,
  * the expiry worker (concurrent runs, duplicate runs, payment-vs-expiry races) and the product-deletion guard.
@@ -26,7 +27,7 @@ import { PaymentIssue } from '../../src/server/models/payment-issue';
 import { Product } from '../../src/server/models/product';
 import { findMissingShopIndexes } from '../../src/server/shop/indexes';
 import { mongoShopRepo as repo } from '../../src/server/shop/mongo-repo';
-import { fakeRazorpay, RZP, checkoutBody, T0 } from '../unit/helpers/shop-fixtures';
+import { fakeRazorpay, RZP, checkoutBody, checkoutUser, T0 } from '../unit/helpers/shop-fixtures';
 import { finishSuite, newTestDbName } from './helpers/test-db';
 
 const uri = process.env.TEST_MONGODB_URI;
@@ -50,7 +51,7 @@ async function mkProduct(stock: number, over: Record<string, unknown> = {}) {
 }
 async function place(userId: string, productId: string, qty = 1) {
   await repo.setCartLine(userId, productId, qty);
-  const r = await checkout(ctx(), { id: userId, name: 'Buyer', email: 'buyer@example.com' }, checkoutBody({ idempotencyKey: `it-${userId}-${seq}-${Math.random().toString(36).slice(2)}`.slice(0, 40) }));
+  const r = await checkoutWithQuote(ctx(), checkoutUser(userId, 'Buyer', 'buyer@example.com'), checkoutBody({ idempotencyKey: `it-${userId}-${seq}-${Math.random().toString(36).slice(2)}`.slice(0, 40) }));
   assert.equal(r.ok, true, JSON.stringify(r));
   return (await repo.findOrder((r as { ok: true; data: { order: { id: string } } }).data.order.id))!;
 }
@@ -114,7 +115,7 @@ describe('shop against a real MongoDB', { skip: uri ? false : 'set TEST_MONGODB_
     const p = await mkProduct(3);
     const users = Array.from({ length: 10 }, newUser);
     await Promise.all(users.map((u) => repo.setCartLine(u, p, 1)));
-    const rs = await Promise.all(users.map((u, i) => checkout(ctx(), { id: u, name: 'B', email: 'b@example.com' }, checkoutBody({ idempotencyKey: `race-${i}-${u}`.slice(0, 40) }))));
+    const rs = await Promise.all(users.map((u, i) => checkoutWithQuote(ctx(), checkoutUser(u, 'B', 'b@example.com'), checkoutBody({ idempotencyKey: `race-${i}-${u}`.slice(0, 40) }))));
     assert.equal(rs.filter((r) => r.ok).length, 3);
     assert.equal(await stockOf(p), 0);
     assert.equal(await Order.countDocuments({ 'items.productId': new Types.ObjectId(p) }), 3);
@@ -125,7 +126,7 @@ describe('shop against a real MongoDB', { skip: uri ? false : 'set TEST_MONGODB_
     await repo.setCartLine(u, p, 1);
     const before = rzp.calls.length;
     const key = `idem-${u}`.slice(0, 40);
-    const rs = await Promise.all(Array.from({ length: 10 }, () => checkout(ctx(), { id: u, name: 'B', email: 'b@example.com' }, checkoutBody({ idempotencyKey: key }))));
+    const rs = await Promise.all(Array.from({ length: 10 }, () => checkoutWithQuote(ctx(), checkoutUser(u, 'B', 'b@example.com'), checkoutBody({ idempotencyKey: key }))));
     assert.equal(await Order.countDocuments({ userId: u }), 1);
     assert.equal(await stockOf(p), 4);
     assert.equal(rzp.calls.length - before, 1);
@@ -135,7 +136,7 @@ describe('shop against a real MongoDB', { skip: uri ? false : 'set TEST_MONGODB_
   it('different keys against the same cart: only one order is created (cart version guard)', async () => {
     const u = newUser(), p = await mkProduct(5);
     await repo.setCartLine(u, p, 2);
-    await Promise.all(Array.from({ length: 6 }, (_, i) => checkout(ctx(), { id: u, name: 'B', email: 'b@example.com' }, checkoutBody({ idempotencyKey: `diff-${i}-${u}`.slice(0, 40) }))));
+    await Promise.all(Array.from({ length: 6 }, (_, i) => checkoutWithQuote(ctx(), checkoutUser(u, 'B', 'b@example.com'), checkoutBody({ idempotencyKey: `diff-${i}-${u}`.slice(0, 40) }))));
     assert.equal(await Order.countDocuments({ userId: u }), 1);
     assert.equal(await stockOf(p), 3);
   });
@@ -159,7 +160,7 @@ describe('shop against a real MongoDB', { skip: uri ? false : 'set TEST_MONGODB_
   it('a paid order is never released, even long after its deadline', async () => {
     const p = await mkProduct(5);
     const o = await place(newUser(), p, 2);
-    assert.equal((await repo.confirmPayment({ orderId: o.id, paymentId: 'pay_ItPaid0001', now: new Date(clock.ms) })).kind, 'confirmed');
+    assert.equal((await repo.confirmPayment({ orderId: o.id, razorpayOrderId: o.razorpayOrderId!, amountPaise: o.totalPaise, paymentId: 'pay_ItPaid0001', now: new Date(clock.ms) })).kind, 'confirmed');
     clock.ms += 10 * 60 * MIN;
     assert.equal((await runExpiry(repo, new Date(clock.ms))).released, 0);
     assert.equal(await repo.releaseReservation({ orderId: o.id, reason: 'expired', now: new Date(clock.ms) }), 'not_pending');
@@ -172,7 +173,7 @@ describe('shop against a real MongoDB', { skip: uri ? false : 'set TEST_MONGODB_
       const o = await place(newUser(), p, 1);
       clock.ms += 30 * MIN;
       const now = new Date(clock.ms);
-      const jobs = [() => repo.confirmPayment({ orderId: o.id, paymentId: 'pay_ItRace0001', now }), () => runExpiry(repo, now)];
+      const jobs = [() => repo.confirmPayment({ orderId: o.id, razorpayOrderId: o.razorpayOrderId!, amountPaise: o.totalPaise, paymentId: 'pay_ItRace0001', now }), () => runExpiry(repo, now)];
       await Promise.all(round % 2 ? jobs.reverse().map((f) => f()) : jobs.map((f) => f()));
       const s = (await repo.findOrder(o.id))!;
       assert.equal(s.paymentStatus, 'paid', `round ${round}`);
@@ -187,7 +188,7 @@ describe('shop against a real MongoDB', { skip: uri ? false : 'set TEST_MONGODB_
     clock.ms += 31 * MIN;
     await runExpiry(repo, new Date(clock.ms));
     assert.equal(await stockOf(p), 1);
-    assert.equal((await repo.confirmPayment({ orderId: o1.id, paymentId: 'pay_ItLate0001', now: new Date(clock.ms) })).kind, 'late_revived');
+    assert.equal((await repo.confirmPayment({ orderId: o1.id, razorpayOrderId: o1.razorpayOrderId!, amountPaise: o1.totalPaise, paymentId: 'pay_ItLate0001', now: new Date(clock.ms) })).kind, 'late_revived');
     assert.equal(await stockOf(p), 0);
 
     const q = await mkProduct(1);
@@ -195,12 +196,12 @@ describe('shop against a real MongoDB', { skip: uri ? false : 'set TEST_MONGODB_
     clock.ms += 31 * MIN;
     await runExpiry(repo, new Date(clock.ms));
     await place(newUser(), q, 1); // someone else takes the unit
-    assert.equal((await repo.confirmPayment({ orderId: o2.id, paymentId: 'pay_ItLate0002', now: new Date(clock.ms) })).kind, 'late_refund_required');
+    assert.equal((await repo.confirmPayment({ orderId: o2.id, razorpayOrderId: o2.razorpayOrderId!, amountPaise: o2.totalPaise, paymentId: 'pay_ItLate0002', now: new Date(clock.ms) })).kind, 'late_refund_required');
     const s = (await repo.findOrder(o2.id))!;
     assert.deepEqual([s.status, s.paymentStatus, s.refundRequired, s.refundStatus], ['expired', 'paid', true, 'pending']);
     assert.equal(await stockOf(q), 0);
     await Order.updateOne({ _id: o2.id }, { $unset: { refundStatus: '' } }); // legacy late-payment record before F3
-    const legacyRefund = await repo.recordOrderRefund({ orderId: o2.id, ownerId: newUser(), reference: 'rfnd_late_legacy', note: 'verified in Razorpay', now: new Date(clock.ms) });
+    const legacyRefund = await repo.recordOrderRefund({ orderId: o2.id, ownerId: newUser(), expectedPaymentId: 'pay_ItLate0002', expectedAmountPaise: o2.totalPaise, reference: 'rfnd_late_legacy', note: 'verified in Razorpay', now: new Date(clock.ms) });
     assert.ok(legacyRefund);
     assert.equal(legacyRefund!.refundStatus, 'refunded');
   });
@@ -233,7 +234,7 @@ describe('shop against a real MongoDB', { skip: uri ? false : 'set TEST_MONGODB_
     const a = await mkProduct(5), b = await mkProduct(5);
     const u = newUser();
     await repo.setCartLine(u, a, 2); await repo.setCartLine(u, b, 3);
-    const r = await checkout(ctx(), { id: u, name: 'Buyer', email: 'buyer@example.com' }, checkoutBody({ idempotencyKey: `it-restore-${seq}-${Math.random().toString(36).slice(2)}`.slice(0, 40) }));
+    const r = await checkoutWithQuote(ctx(), checkoutUser(u, 'Buyer', 'buyer@example.com'), checkoutBody({ idempotencyKey: `it-restore-${seq}-${Math.random().toString(36).slice(2)}`.slice(0, 40) }));
     assert.equal(r.ok, true);
     const orderId = (r as { ok: true; data: { order: { id: string } } }).data.order.id;
     const saved = (await Product.findById(b).lean())!;
@@ -265,9 +266,9 @@ describe('shop against a real MongoDB', { skip: uri ? false : 'set TEST_MONGODB_
       await repo.setCartLine(userId, productId, 1);
       rzp.setMode('timeout_after_create');
 
-      const result = await checkout(
+      const result = await checkoutWithQuote(
         ctx(),
-        { id: userId, name: 'Buyer', email: 'buyer@example.com' },
+        checkoutUser(userId, 'Buyer', 'buyer@example.com'),
         checkoutBody({ idempotencyKey })
       );
 
@@ -330,9 +331,16 @@ describe('shop against a real MongoDB', { skip: uri ? false : 'set TEST_MONGODB_
       // originally had an ambiguous outcome.
       const q = await mkProduct(5);
       const paid = await placeAmbiguous(q);
+      const providerId = 'order_ItPaidAssociation01';
+      assert.equal(
+        await repo.attachRazorpayOrder(paid.id, providerId),
+        true
+      );
 
       const confirmation = await repo.confirmPayment({
         orderId: paid.id,
+        razorpayOrderId: providerId,
+        amountPaise: paid.totalPaise,
         paymentId: 'pay_ItPaid000001',
         now: new Date(clock.ms),
       });
@@ -409,7 +417,7 @@ describe('shop against a real MongoDB', { skip: uri ? false : 'set TEST_MONGODB_
   it('owner transitions are conditional: of two conflicting changes exactly one wins', async () => {
     const p = await mkProduct(5);
     const o = await place(newUser(), p, 1);
-    await repo.confirmPayment({ orderId: o.id, paymentId: 'pay_ItOwner001', now: new Date(clock.ms) });
+    await repo.confirmPayment({ orderId: o.id, razorpayOrderId: o.razorpayOrderId!, amountPaise: o.totalPaise, paymentId: 'pay_ItOwner001', now: new Date(clock.ms) });
     const rs = await Promise.all([
       repo.transitionOrder({ orderId: o.id, from: ['confirmed'], to: 'processing', note: '', now: new Date(clock.ms) }),
       repo.transitionOrder({ orderId: o.id, from: ['confirmed'], to: 'cancelled', note: '', now: new Date(clock.ms) }),
@@ -421,7 +429,7 @@ describe('shop against a real MongoDB', { skip: uri ? false : 'set TEST_MONGODB_
   it('paid cancellation waits for explicit restock approval; approval restores stock exactly once', async () => {
     const p = await mkProduct(8);
     const o = await place(newUser(), p, 2);
-    await repo.confirmPayment({ orderId: o.id, paymentId: 'pay_ItCancelRestock01', now: new Date(clock.ms) });
+    await repo.confirmPayment({ orderId: o.id, razorpayOrderId: o.razorpayOrderId!, amountPaise: o.totalPaise, paymentId: 'pay_ItCancelRestock01', now: new Date(clock.ms) });
     const cancelled = await repo.transitionOrder({ orderId: o.id, from: ['confirmed'], to: 'cancelled', note: 'customer cancellation', now: new Date(clock.ms) });
     assert.ok(cancelled);
     assert.deepEqual([await stockOf(p), cancelled!.restockStatus, cancelled!.refundStatus], [6, 'pending_approval', 'pending']);
@@ -437,7 +445,7 @@ describe('shop against a real MongoDB', { skip: uri ? false : 'set TEST_MONGODB_
   it('concurrent MongoDB restock approvals restore stock exactly once', async () => {
     const p = await mkProduct(8);
     const o = await place(newUser(), p, 2);
-    await repo.confirmPayment({ orderId: o.id, paymentId: 'pay_ItCancelRestock03', now: new Date(clock.ms) });
+    await repo.confirmPayment({ orderId: o.id, razorpayOrderId: o.razorpayOrderId!, amountPaise: o.totalPaise, paymentId: 'pay_ItCancelRestock03', now: new Date(clock.ms) });
     await repo.transitionOrder({ orderId: o.id, from: ['confirmed'], to: 'cancelled', note: '', now: new Date(clock.ms) });
     const ownerA = newUser(), ownerB = newUser();
     const results = await Promise.all([
@@ -452,7 +460,7 @@ describe('shop against a real MongoDB', { skip: uri ? false : 'set TEST_MONGODB_
   it('restock transaction rolls back order state when an order product is missing', async () => {
     const p = await mkProduct(8);
     const o = await place(newUser(), p, 2);
-    await repo.confirmPayment({ orderId: o.id, paymentId: 'pay_ItCancelRestock02', now: new Date(clock.ms) });
+    await repo.confirmPayment({ orderId: o.id, razorpayOrderId: o.razorpayOrderId!, amountPaise: o.totalPaise, paymentId: 'pay_ItCancelRestock02', now: new Date(clock.ms) });
     await repo.transitionOrder({ orderId: o.id, from: ['confirmed'], to: 'cancelled', note: '', now: new Date(clock.ms) });
     await Product.deleteOne({ _id: p });
     await assert.rejects(() => repo.approveOrderRestock({ orderId: o.id, ownerId: newUser(), note: '', now: new Date(clock.ms) }), StockRestoreError);
@@ -463,15 +471,15 @@ describe('shop against a real MongoDB', { skip: uri ? false : 'set TEST_MONGODB_
   it('refund completion is an explicit owner record and remains independent from stock approval', async () => {
     const p = await mkProduct(8);
     const o = await place(newUser(), p, 1);
-    await repo.confirmPayment({ orderId: o.id, paymentId: 'pay_ItRefundRecord01', now: new Date(clock.ms) });
+    await repo.confirmPayment({ orderId: o.id, razorpayOrderId: o.razorpayOrderId!, amountPaise: o.totalPaise, paymentId: 'pay_ItRefundRecord01', now: new Date(clock.ms) });
     await repo.transitionOrder({ orderId: o.id, from: ['confirmed'], to: 'cancelled', note: '', now: new Date(clock.ms) });
     const ownerId = newUser();
-    const recorded = await repo.recordOrderRefund({ orderId: o.id, ownerId, reference: 'rfnd_it_123456', note: 'verified in Razorpay', now: new Date(clock.ms) });
+    const recorded = await repo.recordOrderRefund({ orderId: o.id, ownerId, expectedPaymentId: 'pay_ItRefundRecord01', expectedAmountPaise: o.totalPaise, reference: 'rfnd_it_123456', note: 'verified in Razorpay', now: new Date(clock.ms) });
     assert.ok(recorded);
     assert.deepEqual([recorded!.refundRequired, recorded!.refundStatus, recorded!.refundReference, recorded!.refundRecordedBy], [false, 'refunded', 'rfnd_it_123456', ownerId]);
     assert.equal(recorded!.restockStatus, 'pending_approval');
     assert.equal(await stockOf(p), 7);
-    assert.equal(await repo.recordOrderRefund({ orderId: o.id, ownerId, reference: 'rfnd_duplicate', note: '', now: new Date(clock.ms) }), null);
+    assert.equal(await repo.recordOrderRefund({ orderId: o.id, ownerId, expectedPaymentId: 'pay_ItRefundRecord01', expectedAmountPaise: o.totalPaise, reference: 'rfnd_duplicate', note: '', now: new Date(clock.ms) }), null);
     // Completed refund FIRST, restock afterwards: approving the restock must neither reopen nor overwrite the refund.
     const refundAt = recorded!.refundRecordedAt!.getTime();
     const restocked = await repo.approveOrderRestock({ orderId: o.id, ownerId: newUser(), note: 'returned to shelf', now: new Date(clock.ms + MIN) });
@@ -484,14 +492,14 @@ describe('shop against a real MongoDB', { skip: uri ? false : 'set TEST_MONGODB_
     assert.deepEqual([stored.refundRequired, stored.refundStatus, stored.refundReference], [false, 'refunded', 'rfnd_it_123456']);
     assert.equal(await repo.approveOrderRestock({ orderId: o.id, ownerId: newUser(), note: 'again', now: new Date(clock.ms + 2 * MIN) }), null);
     assert.equal(await stockOf(p), 8, 'a second approval restores nothing: stock is restored exactly once');
-    assert.equal(await repo.recordOrderRefund({ orderId: o.id, ownerId, reference: 'rfnd_after_restock', note: '', now: new Date(clock.ms) }), null);
+    assert.equal(await repo.recordOrderRefund({ orderId: o.id, ownerId, expectedPaymentId: 'pay_ItRefundRecord01', expectedAmountPaise: o.totalPaise, reference: 'rfnd_after_restock', note: '', now: new Date(clock.ms) }), null);
     assert.equal((await repo.findOrder(o.id))!.refundReference, 'rfnd_it_123456', 'a completed refund can never be reopened or replaced');
   });
 
   it('legacy paid cancellations without F3 fields remain actionable after deployment', async () => {
     const p = await mkProduct(5);
     const o = await place(newUser(), p, 1);
-    await repo.confirmPayment({ orderId: o.id, paymentId: 'pay_ItLegacyF301', now: new Date(clock.ms) });
+    await repo.confirmPayment({ orderId: o.id, razorpayOrderId: o.razorpayOrderId!, amountPaise: o.totalPaise, paymentId: 'pay_ItLegacyF301', now: new Date(clock.ms) });
     await repo.transitionOrder({ orderId: o.id, from: ['confirmed'], to: 'cancelled', note: '', now: new Date(clock.ms) });
     await Order.updateOne({ _id: o.id }, { $unset: { restockStatus: '', refundStatus: '' }, $set: { refundRequired: false } });
     const legacy = (await repo.findOrder(o.id))!;
@@ -500,7 +508,7 @@ describe('shop against a real MongoDB', { skip: uri ? false : 'set TEST_MONGODB_
     const restocked = await repo.approveOrderRestock({ orderId: o.id, ownerId, note: 'legacy return', now: new Date(clock.ms) });
     assert.ok(restocked);
     assert.deepEqual([restocked!.refundRequired, restocked!.refundStatus], [true, 'pending'], 'legacy refund stays actionable after restock');
-    const refunded = await repo.recordOrderRefund({ orderId: o.id, ownerId, reference: 'rfnd_legacy_123', note: 'manual refund done', now: new Date(clock.ms) });
+    const refunded = await repo.recordOrderRefund({ orderId: o.id, ownerId, expectedPaymentId: 'pay_ItLegacyF301', expectedAmountPaise: o.totalPaise, reference: 'rfnd_legacy_123', note: 'manual refund done', now: new Date(clock.ms) });
     assert.ok(refunded);
     assert.equal(refunded!.refundStatus, 'refunded');
     assert.equal(await stockOf(p), 5);

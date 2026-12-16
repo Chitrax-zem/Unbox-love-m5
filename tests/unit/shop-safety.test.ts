@@ -1,3 +1,4 @@
+import { checkoutWithQuote } from './helpers/shop-quote';
 /**
  * M5 production-safety patch: server-side payment verification, ambiguous Razorpay recovery, webhook leases,
  * all-or-nothing stock restoration, strict index definitions, and persisted payment issues for the owner.
@@ -14,7 +15,7 @@ import * as h from '../../src/lib/shop/handlers';
 import { checkCollection, checkIndex, PAYMENT_EVENT_TTL_SECONDS, SHOP_INDEX_SPECS, type IndexInfo } from '../../src/lib/shop/index-spec';
 import { fetchRazorpayOrder, fetchRazorpayPayment, PAYMENT_ID_RE, RazorpayError, type PaymentFacts } from '../../src/lib/shop/razorpay';
 import { expiryReconciler, judgePayment } from '../../src/lib/shop/reconcile';
-import { RZP, checkoutBody, shopWorld } from './helpers/shop-fixtures';
+import { RZP, checkoutBody, checkoutUser, shopWorld } from './helpers/shop-fixtures';
 import { checkoutCtx, placeOrder, signedCheckout, webhookRequest, type World } from './helpers/shop-flow';
 
 const MIN = 60_000;
@@ -26,13 +27,13 @@ const quiet = async <T>(f: () => Promise<T>) => { const q = console.error; conso
 const verify = (w: World, body: unknown) => h.handleVerifyPayment(w.provider, w.request('/api/payments/verify', { body }));
 const hook = (w: World, req: Request) => h.handleWebhook(w.provider, req);
 const issues = (w: World, kind?: string) => [...w.mem.issues.values()].filter((i) => !kind || i.kind === kind);
-const user = (w: World) => ({ id: w.userA.id, name: 'Asha', email: 'asha@example.com' });
+const user = (w: World) => checkoutUser(w.userA.id, 'Asha', 'asha@example.com');
 const KEY = 'idem-key-0123456789abcdef';
 const reconciler = (w: World) => expiryReconciler({ repo: w.mem.repo, razorpay: RZP, now: w.now, fetchImpl: w.rzp.fetchImpl });
 const startCheckout = async (w: World, key = KEY, qty = 1) => {
   const p = w.mem.addProduct({ stock: 5 });
   await w.mem.repo.setCartLine(w.userA.id, p.id, qty);
-  return { p, r: await checkout(checkoutCtx(w), user(w), checkoutBody({ idempotencyKey: key })) };
+  return { p, r: await checkoutWithQuote(checkoutCtx(w), user(w), checkoutBody({ idempotencyKey: key })) };
 };
 const only = <T>(m: Map<string, T>) => [...m.values()][0];
 
@@ -144,6 +145,72 @@ describe('payment verification: the server asks Razorpay; a signature alone neve
     assert.equal(issues(w, 'refund_required').length, 1);
     assert.equal(w.mem.stockOf(p.id), 0);
   });
+
+  it('PAY03: additional payment remains separate from an existing refund requirement', async () => {
+    const w = await shopWorld();
+    const p = w.mem.addProduct({ stock: 1 });
+    const o = await placeOrder(w, w.userA.id, p.id, 1);
+
+    w.advance(31 * MIN);
+    await runExpiry(w.mem.repo, w.now());
+    await placeOrder(w, w.userB.id, p.id, 1);
+
+    const first = await verify(w, signedCheckout(o, undefined, w));
+    assert.equal(first.status, 409);
+
+    await verify(w, signedCheckout(o, 'pay_Pay03Second001', w));
+
+    const refunds = issues(w, 'refund_required');
+    const duplicates = issues(w, 'duplicate_payment');
+
+    assert.equal(refunds.length, 1);
+    assert.equal(duplicates.length, 1);
+    assert.equal(refunds[0].razorpayPaymentId, 'pay_FixturePay0001');
+    assert.equal(duplicates[0].razorpayPaymentId, 'pay_Pay03Second001');
+
+    const stored = (await w.mem.repo.findOrder(o.id))!;
+    assert.equal(stored.razorpayPaymentId, 'pay_FixturePay0001');
+    assert.equal(stored.refundRequired, true);
+    assert.equal(stored.stockState, 'released');
+    assert.equal(w.mem.stockOf(p.id), 0);
+  });
+
+  it('PAY03: repeated additional payments create one issue per payment', async () => {
+    const w = await shopWorld();
+    const p = w.mem.addProduct({ stock: 5 });
+    const o = await placeOrder(w, w.userA.id, p.id, 1);
+
+    assert.equal(
+      (await verify(w, signedCheckout(o, undefined, w))).status,
+      200
+    );
+
+    const second = signedCheckout(o, 'pay_Pay03Second002', w);
+    const third = signedCheckout(o, 'pay_Pay03Third003', w);
+
+    await Promise.all([
+      verify(w, second),
+      verify(w, second),
+      verify(w, third),
+      verify(w, third),
+    ]);
+
+    const duplicates = issues(w, 'duplicate_payment');
+
+    assert.equal(duplicates.length, 2);
+    assert.deepEqual(
+      duplicates.map(x => x.razorpayPaymentId).sort(),
+      ['pay_Pay03Second002', 'pay_Pay03Third003']
+    );
+
+    assert.equal(
+      (await w.mem.repo.findOrder(o.id))!.razorpayPaymentId,
+      'pay_FixturePay0001'
+    );
+
+    assert.equal(w.mem.stockOf(p.id), 4);
+  });
+
   it('the key secret check, ownership and CSRF are unchanged: a bad signature never reaches Razorpay', async () => {
     const w = await shopWorld();
     const p = w.mem.addProduct({ stock: 5 });
@@ -207,7 +274,7 @@ describe('Razorpay order creation: ambiguous outcomes never release stock and ne
 
     w.rzp.setMode('ok');
     w.advance(61_000); // the lost attempt's claim is stale now
-    const again = await checkout(checkoutCtx(w), user(w), checkoutBody({ idempotencyKey: KEY }));
+    const again = await checkoutWithQuote(checkoutCtx(w), user(w), checkoutBody({ idempotencyKey: KEY }));
     assert.ok(again.ok);
     if (again.ok) { assert.equal(again.data.created, false); assert.equal(again.data.payment?.razorpayOrderId, created.id); }
     assert.equal(w.rzp.orders.size, 1, 'no duplicate Razorpay order');
@@ -222,7 +289,7 @@ describe('Razorpay order creation: ambiguous outcomes never release stock and ne
       assert.equal(!r.ok && r.code, 'payment_setup_pending', mode);
       assert.equal(w.mem.stockOf(p.id), 4, mode);
       w.rzp.setMode('ok'); w.advance(61_000);
-      const again = await checkout(checkoutCtx(w), user(w), checkoutBody({ idempotencyKey: KEY }));
+      const again = await checkoutWithQuote(checkoutCtx(w), user(w), checkoutBody({ idempotencyKey: KEY }));
       assert.ok(again.ok, mode);
       assert.equal(w.rzp.orders.size, 1, mode);
       assert.equal(w.rzp.calls.length, 2, mode); // the failed attempt + one real creation
@@ -234,7 +301,7 @@ describe('Razorpay order creation: ambiguous outcomes never release stock and ne
     await startCheckout(w);
     w.rzp.setMode('ok');
     const calls = w.rzp.calls.length, reads = w.rzp.reads.length;
-    const again = await checkout(checkoutCtx(w), user(w), checkoutBody({ idempotencyKey: KEY }));
+    const again = await checkoutWithQuote(checkoutCtx(w), user(w), checkoutBody({ idempotencyKey: KEY }));
     assert.ok(again.ok && again.data.payment === null);
     assert.equal(w.rzp.calls.length, calls); assert.equal(w.rzp.reads.length, reads);
   });
@@ -242,7 +309,7 @@ describe('Razorpay order creation: ambiguous outcomes never release stock and ne
     const w = await shopWorld({ rzpMode: 'timeout_after_create', jitter: true });
     await startCheckout(w);
     w.rzp.setMode('ok'); w.advance(61_000);
-    const rs = await Promise.all(Array.from({ length: 8 }, () => checkout(checkoutCtx(w), user(w), checkoutBody({ idempotencyKey: KEY }))));
+    const rs = await Promise.all(Array.from({ length: 8 }, () => checkoutWithQuote(checkoutCtx(w), user(w), checkoutBody({ idempotencyKey: KEY }))));
     assert.ok(rs.every((r) => r.ok));
     assert.equal(w.rzp.orders.size, 1);
     assert.equal(w.mem.orders.size, 1);
@@ -253,12 +320,12 @@ describe('Razorpay order creation: ambiguous outcomes never release stock and ne
     const w = await shopWorld({ rzpMode: 'timeout_after_create' });
     const { p } = await startCheckout(w);
     w.rzp.setMode('ok'); w.advance(61_000); w.rzp.state.readFailure = 'network';
-    const again = await checkout(checkoutCtx(w), user(w), checkoutBody({ idempotencyKey: KEY }));
+    const again = await checkoutWithQuote(checkoutCtx(w), user(w), checkoutBody({ idempotencyKey: KEY }));
     assert.equal(!again.ok && again.code, 'payment_setup_pending');
     assert.equal(w.rzp.calls.length, 1); assert.equal(w.mem.stockOf(p.id), 4);
     assert.equal(only(w.mem.orders).status, 'pending_payment');
     w.rzp.state.readFailure = false; w.advance(61_000);
-    assert.ok((await checkout(checkoutCtx(w), user(w), checkoutBody({ idempotencyKey: KEY }))).ok);
+    assert.ok((await checkoutWithQuote(checkoutCtx(w), user(w), checkoutBody({ idempotencyKey: KEY }))).ok);
     assert.equal(w.rzp.orders.size, 1);
   });
   it('two Razorpay orders share the receipt (or one has another amount): nothing is guessed - issue stored, no new order, stock held', async () => {
@@ -267,19 +334,20 @@ describe('Razorpay order creation: ambiguous outcomes never release stock and ne
     const o = only(w.mem.orders);
     w.rzp.orders.set('order_Duplicate0001', { id: 'order_Duplicate0001', amount: o.totalPaise, currency: 'INR', receipt: o.orderNumber });
     w.rzp.setMode('ok'); w.advance(61_000);
-    const again = await checkout(checkoutCtx(w), user(w), checkoutBody({ idempotencyKey: KEY }));
+    const again = await checkoutWithQuote(checkoutCtx(w), user(w), checkoutBody({ idempotencyKey: KEY }));
     assert.equal(!again.ok && again.code, 'payment_setup_pending');
     assert.equal(issues(w, 'payment_order_conflict').length, 1);
     assert.equal(w.rzp.calls.length, 1); assert.equal(w.mem.stockOf(p.id), 4);
   });
-  it('a DEFINITE rejection after a successful reconciliation ("nothing there") still releases at once', async () => {
+  it('a definite rejection after an earlier ambiguous attempt does not release uncertain inventory', async () => {
     const w = await shopWorld({ rzpMode: 'network' });
     const { p } = await startCheckout(w);
     w.rzp.setMode('rejected'); w.advance(61_000);
-    const again = await checkout(checkoutCtx(w), user(w), checkoutBody({ idempotencyKey: KEY }));
-    assert.equal(!again.ok && again.code, 'payment_unavailable');
-    assert.equal(w.mem.stockOf(p.id), 5);
-    assert.equal(only(w.mem.orders).status, 'cancelled');
+    const again = await checkoutWithQuote(checkoutCtx(w), user(w), checkoutBody({ idempotencyKey: KEY }));
+    assert.equal(again.ok, false);
+    assert.equal(w.mem.stockOf(p.id), 4);
+    assert.equal(only(w.mem.orders).status, 'pending_payment');
+    assert.equal(only(w.mem.orders).stockState, 'reserved');
   });
   it('POST /api/orders/:id/payment drives the same recovery (a customer who comes back later gets the adopted order)', async () => {
     const w = await shopWorld({ rzpMode: 'timeout_after_create' });
@@ -347,10 +415,13 @@ describe('expiry never releases an order whose Razorpay order may exist, unless 
     assert.equal((await runExpiry(w.mem.repo, w.now(), { reconcile: reconciler(w) })).released, 0);
     assert.equal(w.mem.stockOf(p.id), 5);
   });
-  it('nothing exists at Razorpay: reconciled as "none" and released', async () => {
-    const { w, p } = await ambiguousOrder('network');
-    assert.equal((await runExpiry(w.mem.repo, w.now(), { reconcile: reconciler(w) })).released, 1);
-    assert.equal(w.mem.stockOf(p.id), 5);
+  it('empty receipt lookup cannot prove an ambiguous initialization is safe to release', async () => {
+    const { w, p, o } = await ambiguousOrder('network');
+    const report = await runExpiry(w.mem.repo, w.now(), { reconcile: reconciler(w) });
+    assert.equal(report.released, 0);
+    assert.equal(report.deferred, 1);
+    assert.equal(w.mem.stockOf(p.id), 4);
+    assert.equal((await w.mem.repo.findOrder(o.id))!.stockState, 'reserved');
   });
   it('an order created at Razorpay whose payment arrives after the release is still honoured (revived or flagged for refund)', async () => {
     const { w, p, o } = await ambiguousOrder('timeout_after_create');
@@ -364,7 +435,25 @@ describe('expiry never releases an order whose Razorpay order may exist, unless 
     const w = await shopWorld({ rzpMode: 'timeout_after_create' });
     const { p } = await startCheckout(w);
     const o = only(w.mem.orders);
-    await w.mem.repo.confirmPayment({ orderId: o.id, paymentId: 'pay_Paid000001', now: w.now() });
+    const providerOrder = only(w.rzp.orders);
+    assert.equal(
+      await w.mem.repo.attachRazorpayOrder(o.id, providerOrder.id),
+      true
+    );
+
+    const confirmation = await w.mem.repo.confirmPayment({
+      orderId: o.id,
+      razorpayOrderId: providerOrder.id,
+      amountPaise: o.totalPaise,
+      paymentId: 'pay_Paid000001',
+      now: w.now(),
+    });
+
+    assert.equal(confirmation.kind, 'confirmed');
+    assert.equal(
+      (await w.mem.repo.findOrder(o.id))?.paymentStatus,
+      'paid'
+    );
     w.advance(31 * MIN);
     assert.equal(await w.mem.repo.releaseReservation({ orderId: o.id, reason: 'expired', now: w.now(), allowAmbiguous: true }), 'not_pending');
     assert.equal(w.mem.stockOf(p.id), 4);
@@ -449,7 +538,7 @@ describe('stock restoration is all-or-nothing', () => {
     const w = await shopWorld();
     const a = w.mem.addProduct({ stock: 5 }), b = w.mem.addProduct({ stock: 5 });
     await w.mem.repo.setCartLine(w.userA.id, a.id, 2); await w.mem.repo.setCartLine(w.userA.id, b.id, 3);
-    const r = await checkout(checkoutCtx(w), user(w), checkoutBody());
+    const r = await checkoutWithQuote(checkoutCtx(w), user(w), checkoutBody());
     assert.ok(r.ok);
     return { w, a, b, o: only(w.mem.orders) };
   };
@@ -458,7 +547,10 @@ describe('stock restoration is all-or-nothing', () => {
     assert.equal(w.mem.stockOf(a.id), 3); assert.equal(w.mem.stockOf(b.id), 2);
     w.mem.products.delete(b.id); // the second product disappeared
     w.advance(31 * MIN);
-    await assert.rejects(() => w.mem.repo.releaseReservation({ orderId: o.id, reason: 'expired', now: w.now() }), (e: unknown) => e instanceof StockRestoreError && e.productId === b.id);
+    const decision = await reconciler(w)(o);
+    if (decision.kind !== 'release') throw new Error('Expected release evidence');
+    const expirySnapshot = decision.snapshot;
+    await assert.rejects(() => w.mem.repo.releaseReservation({ orderId: o.id, reason: 'expired', now: w.now(), expirySnapshot }), (e: unknown) => e instanceof StockRestoreError && e.productId === b.id);
     assert.equal(w.mem.stockOf(a.id), 3, 'the first product was NOT credited');
     const s = (await w.mem.repo.findOrder(o.id))!;
     assert.deepEqual([s.status, s.stockState], ['pending_payment', 'reserved']);
@@ -468,22 +560,25 @@ describe('stock restoration is all-or-nothing', () => {
     const saved = w.mem.products.get(b.id)!;
     w.mem.products.delete(b.id);
     w.advance(31 * MIN);
-    const first = await quiet(() => runExpiry(w.mem.repo, w.now()));
+    const first = await quiet(() => runExpiry(w.mem.repo, w.now(), { reconcile: reconciler(w) }));
     assert.deepEqual([first.released, first.errors], [0, 1]);
-    await quiet(() => runExpiry(w.mem.repo, w.now()));
+    await quiet(() => runExpiry(w.mem.repo, w.now(), { reconcile: reconciler(w) }));
     const list = issues(w, 'stock_restore_failed');
     assert.equal(list.length, 1); assert.equal(list[0].occurrences, 2); assert.equal(list[0].orderId, o.id); assert.equal(list[0].status, 'open');
     w.mem.products.set(b.id, saved); // the product is restored
-    const third = await runExpiry(w.mem.repo, w.now());
+    const third = await runExpiry(w.mem.repo, w.now(), { reconcile: reconciler(w) });
     assert.equal(third.released, 1);
     assert.equal(w.mem.stockOf(a.id), 5); assert.equal(w.mem.stockOf(b.id), 5);
-    assert.equal((await runExpiry(w.mem.repo, w.now())).released, 0); // idempotent: no double restore
+    assert.equal((await runExpiry(w.mem.repo, w.now(), { reconcile: reconciler(w) })).released, 0); // idempotent: no double restore
     assert.equal(w.mem.stockOf(a.id), 5);
   });
   it('concurrent workers still return each unit exactly once', async () => {
     const { w, a, b, o } = await twoProductOrder();
     w.advance(31 * MIN);
-    const rs = await Promise.all(Array.from({ length: 6 }, () => w.mem.repo.releaseReservation({ orderId: o.id, reason: 'expired', now: w.now() })));
+    const decision = await reconciler(w)(o);
+    if (decision.kind !== 'release') throw new Error('Expected release evidence');
+    const expirySnapshot = decision.snapshot;
+    const rs = await Promise.all(Array.from({ length: 6 }, () => w.mem.repo.releaseReservation({ orderId: o.id, reason: 'expired', now: w.now(), expirySnapshot })));
     assert.equal(rs.filter((x) => x === 'released').length, 1);
     assert.equal(w.mem.stockOf(a.id), 5); assert.equal(w.mem.stockOf(b.id), 5);
   });
@@ -704,7 +799,7 @@ describe('Razorpay HTTP errors are classified by meaning: only a genuine 404 is 
       const p = w.mem.addProduct({ stock: 5 });
       await w.mem.repo.setCartLine(w.userA.id, p.id, 1);
       const ctx = { ...checkoutCtx(w), fetchImpl: async (url: string, init?: RequestInit) => (init?.method === 'POST' ? new Response('{}', { status }) : base(url, init)) };
-      const r = await checkout(ctx, user(w), checkoutBody({ idempotencyKey: KEY }));
+      const r = await checkoutWithQuote(ctx, user(w), checkoutBody({ idempotencyKey: KEY }));
       assert.equal(!r.ok && r.code, 'payment_unavailable', String(status));
       assert.equal(w.mem.stockOf(p.id), 5, String(status));
     }

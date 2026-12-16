@@ -122,7 +122,7 @@ describe('expiry vs payment races', () => {
     const w = await shopWorld();
     const p = w.mem.addProduct({ stock: 5 });
     const o = await placeOrder(w, uid(1), p.id, 2);
-    await w.mem.repo.confirmPayment({ orderId: o.id, paymentId: 'pay_FixturePay0001', now: w.now() });
+    await w.mem.repo.confirmPayment({ orderId: o.id, razorpayOrderId: o.razorpayOrderId!, amountPaise: o.totalPaise, paymentId: 'pay_FixturePay0001', now: w.now() });
     w.advance(5 * 60 * MIN);
     assert.deepEqual(await w.mem.repo.findExpiredOrderIds(w.now(), 10), []);
     assert.equal(await w.mem.repo.releaseReservation({ orderId: o.id, reason: 'expired', now: w.now() }), 'not_pending');
@@ -134,7 +134,7 @@ describe('expiry vs payment races', () => {
     const p = w.mem.addProduct({ stock: 5 });
     const o = await placeOrder(w, uid(1), p.id, 1);
     w.advance(30 * MIN - 1);
-    assert.equal((await w.mem.repo.confirmPayment({ orderId: o.id, paymentId: 'pay_FixturePay0001', now: w.now() })).kind, 'confirmed');
+    assert.equal((await w.mem.repo.confirmPayment({ orderId: o.id, razorpayOrderId: o.razorpayOrderId!, amountPaise: o.totalPaise, paymentId: 'pay_FixturePay0001', now: w.now() })).kind, 'confirmed');
     w.advance(1);
     assert.equal((await runExpiry(w.mem.repo, w.now())).released, 0);
     assert.equal(w.mem.stockOf(p.id), 4);
@@ -146,7 +146,7 @@ describe('expiry vs payment races', () => {
     w.advance(30 * MIN + 5_000);
     const a = await w.mem.repo.findOrder(o.id);
     assert.equal(a!.stockState, 'reserved');
-    assert.equal((await w.mem.repo.confirmPayment({ orderId: o.id, paymentId: 'pay_FixturePay0001', now: w.now() })).kind, 'confirmed');
+    assert.equal((await w.mem.repo.confirmPayment({ orderId: o.id, razorpayOrderId: o.razorpayOrderId!, amountPaise: o.totalPaise, paymentId: 'pay_FixturePay0001', now: w.now() })).kind, 'confirmed');
     assert.equal((await runExpiry(w.mem.repo, w.now())).released, 0); assert.equal(w.mem.stockOf(p.id), 4);
   });
   it('expiry wins, stock still available: a late payment RE-RESERVES the stock and confirms the order', async () => {
@@ -156,7 +156,7 @@ describe('expiry vs payment races', () => {
     w.advance(31 * MIN);
     await runExpiry(w.mem.repo, w.now());
     assert.equal(w.mem.stockOf(p.id), 5);
-    const c = await w.mem.repo.confirmPayment({ orderId: o.id, paymentId: 'pay_FixturePay0001', now: w.now() });
+    const c = await w.mem.repo.confirmPayment({ orderId: o.id, razorpayOrderId: o.razorpayOrderId!, amountPaise: o.totalPaise, paymentId: 'pay_FixturePay0001', now: w.now() });
     assert.equal(c.kind, 'late_revived');
     const s = (await w.mem.repo.findOrder(o.id))!;
     assert.deepEqual([s.status, s.paymentStatus, s.stockState, s.refundRequired], ['confirmed', 'paid', 'committed', false]);
@@ -170,7 +170,7 @@ describe('expiry vs payment races', () => {
     await runExpiry(w.mem.repo, w.now());
     const other = await placeOrder(w, uid(2), p.id, 2); // takes all the stock
     assert.equal(w.mem.stockOf(p.id), 0);
-    const c = await w.mem.repo.confirmPayment({ orderId: o.id, paymentId: 'pay_FixturePay0001', now: w.now() });
+    const c = await w.mem.repo.confirmPayment({ orderId: o.id, razorpayOrderId: o.razorpayOrderId!, amountPaise: o.totalPaise, paymentId: 'pay_FixturePay0001', now: w.now() });
     assert.equal(c.kind, 'late_refund_required');
     const s = (await w.mem.repo.findOrder(o.id))!;
     assert.deepEqual([s.status, s.paymentStatus, s.refundRequired, s.stockState], ['expired', 'paid', true, 'released']);
@@ -201,8 +201,8 @@ describe('expiry vs payment races', () => {
       const p = w.mem.addProduct({ stock: 4 });
       const o = await placeOrder(w, uid(1), p.id, 1);
       w.advance(30 * MIN); // exactly due
-      const order = round % 2 ? [() => w.mem.repo.confirmPayment({ orderId: o.id, paymentId: 'pay_FixturePay0001', now: w.now() }), () => runExpiry(w.mem.repo, w.now())]
-        : [() => runExpiry(w.mem.repo, w.now()), () => w.mem.repo.confirmPayment({ orderId: o.id, paymentId: 'pay_FixturePay0001', now: w.now() })];
+      const order = round % 2 ? [() => w.mem.repo.confirmPayment({ orderId: o.id, razorpayOrderId: o.razorpayOrderId!, amountPaise: o.totalPaise, paymentId: 'pay_FixturePay0001', now: w.now() }), () => runExpiry(w.mem.repo, w.now())]
+        : [() => runExpiry(w.mem.repo, w.now()), () => w.mem.repo.confirmPayment({ orderId: o.id, razorpayOrderId: o.razorpayOrderId!, amountPaise: o.totalPaise, paymentId: 'pay_FixturePay0001', now: w.now() })];
       await Promise.all(order.map((f) => f()));
       const s = (await w.mem.repo.findOrder(o.id))!;
       assert.equal(s.paymentStatus, 'paid', `round ${round}: money was received`);
@@ -222,7 +222,7 @@ describe('expiry vs payment races', () => {
       w.advance(30 * MIN);
       await w.mem.repo.setCartLine(uid(2), p.id, 1);
       await Promise.all([
-        w.mem.repo.confirmPayment({ orderId: o.id, paymentId: 'pay_FixturePay0001', now: w.now() }),
+        w.mem.repo.confirmPayment({ orderId: o.id, razorpayOrderId: o.razorpayOrderId!, amountPaise: o.totalPaise, paymentId: 'pay_FixturePay0001', now: w.now() }),
         runExpiry(w.mem.repo, w.now()).then(() => placeOrder(w, uid(2), p.id, 1).catch(() => null)),
       ]);
       const s = (await w.mem.repo.findOrder(o.id))!;
