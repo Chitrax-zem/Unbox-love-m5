@@ -197,8 +197,12 @@ describe('shop against a real MongoDB', { skip: uri ? false : 'set TEST_MONGODB_
     await place(newUser(), q, 1); // someone else takes the unit
     assert.equal((await repo.confirmPayment({ orderId: o2.id, paymentId: 'pay_ItLate0002', now: new Date(clock.ms) })).kind, 'late_refund_required');
     const s = (await repo.findOrder(o2.id))!;
-    assert.deepEqual([s.status, s.paymentStatus, s.refundRequired], ['expired', 'paid', true]);
+    assert.deepEqual([s.status, s.paymentStatus, s.refundRequired, s.refundStatus], ['expired', 'paid', true, 'pending']);
     assert.equal(await stockOf(q), 0);
+    await Order.updateOne({ _id: o2.id }, { $unset: { refundStatus: '' } }); // legacy late-payment record before F3
+    const legacyRefund = await repo.recordOrderRefund({ orderId: o2.id, ownerId: newUser(), reference: 'rfnd_late_legacy', note: 'verified in Razorpay', now: new Date(clock.ms) });
+    assert.ok(legacyRefund);
+    assert.equal(legacyRefund!.refundStatus, 'refunded');
   });
 
   it('webhook leases: of 10 simultaneous claims exactly one wins; in-progress, takeover after the lease, stale tokens, processed events', async () => {
@@ -412,6 +416,94 @@ describe('shop against a real MongoDB', { skip: uri ? false : 'set TEST_MONGODB_
     ]);
     assert.equal(rs.filter(Boolean).length, 1);
     assert.equal((await repo.findOrder(o.id))!.history.length, 3);
+  });
+
+  it('paid cancellation waits for explicit restock approval; approval restores stock exactly once', async () => {
+    const p = await mkProduct(8);
+    const o = await place(newUser(), p, 2);
+    await repo.confirmPayment({ orderId: o.id, paymentId: 'pay_ItCancelRestock01', now: new Date(clock.ms) });
+    const cancelled = await repo.transitionOrder({ orderId: o.id, from: ['confirmed'], to: 'cancelled', note: 'customer cancellation', now: new Date(clock.ms) });
+    assert.ok(cancelled);
+    assert.deepEqual([await stockOf(p), cancelled!.restockStatus, cancelled!.refundStatus], [6, 'pending_approval', 'pending']);
+    const approved = await repo.approveOrderRestock({ orderId: o.id, ownerId: newUser(), note: 'return checked', now: new Date(clock.ms) });
+    assert.ok(approved);
+    assert.deepEqual([await stockOf(p), approved!.stockState, approved!.restockStatus], [8, 'released', 'restocked']);
+    assert.equal(approved!.restockNote, 'return checked');
+    assert.deepEqual([approved!.refundRequired, approved!.refundStatus], [true, 'pending'], 'restocking does not complete or alter the pending refund');
+    assert.equal(await repo.approveOrderRestock({ orderId: o.id, ownerId: newUser(), note: '', now: new Date(clock.ms) }), null);
+    assert.equal(await stockOf(p), 8);
+  });
+
+  it('concurrent MongoDB restock approvals restore stock exactly once', async () => {
+    const p = await mkProduct(8);
+    const o = await place(newUser(), p, 2);
+    await repo.confirmPayment({ orderId: o.id, paymentId: 'pay_ItCancelRestock03', now: new Date(clock.ms) });
+    await repo.transitionOrder({ orderId: o.id, from: ['confirmed'], to: 'cancelled', note: '', now: new Date(clock.ms) });
+    const ownerA = newUser(), ownerB = newUser();
+    const results = await Promise.all([
+      repo.approveOrderRestock({ orderId: o.id, ownerId: ownerA, note: 'A', now: new Date(clock.ms) }),
+      repo.approveOrderRestock({ orderId: o.id, ownerId: ownerB, note: 'B', now: new Date(clock.ms) }),
+    ]);
+    assert.equal(results.filter(Boolean).length, 1);
+    assert.equal(await stockOf(p), 8);
+    assert.equal((await repo.findOrder(o.id))!.restockStatus, 'restocked');
+  });
+
+  it('restock transaction rolls back order state when an order product is missing', async () => {
+    const p = await mkProduct(8);
+    const o = await place(newUser(), p, 2);
+    await repo.confirmPayment({ orderId: o.id, paymentId: 'pay_ItCancelRestock02', now: new Date(clock.ms) });
+    await repo.transitionOrder({ orderId: o.id, from: ['confirmed'], to: 'cancelled', note: '', now: new Date(clock.ms) });
+    await Product.deleteOne({ _id: p });
+    await assert.rejects(() => repo.approveOrderRestock({ orderId: o.id, ownerId: newUser(), note: '', now: new Date(clock.ms) }), StockRestoreError);
+    const unchanged = (await repo.findOrder(o.id))!;
+    assert.deepEqual([unchanged.stockState, unchanged.restockStatus], ['committed', 'pending_approval']);
+  });
+
+  it('refund completion is an explicit owner record and remains independent from stock approval', async () => {
+    const p = await mkProduct(8);
+    const o = await place(newUser(), p, 1);
+    await repo.confirmPayment({ orderId: o.id, paymentId: 'pay_ItRefundRecord01', now: new Date(clock.ms) });
+    await repo.transitionOrder({ orderId: o.id, from: ['confirmed'], to: 'cancelled', note: '', now: new Date(clock.ms) });
+    const ownerId = newUser();
+    const recorded = await repo.recordOrderRefund({ orderId: o.id, ownerId, reference: 'rfnd_it_123456', note: 'verified in Razorpay', now: new Date(clock.ms) });
+    assert.ok(recorded);
+    assert.deepEqual([recorded!.refundRequired, recorded!.refundStatus, recorded!.refundReference, recorded!.refundRecordedBy], [false, 'refunded', 'rfnd_it_123456', ownerId]);
+    assert.equal(recorded!.restockStatus, 'pending_approval');
+    assert.equal(await stockOf(p), 7);
+    assert.equal(await repo.recordOrderRefund({ orderId: o.id, ownerId, reference: 'rfnd_duplicate', note: '', now: new Date(clock.ms) }), null);
+    // Completed refund FIRST, restock afterwards: approving the restock must neither reopen nor overwrite the refund.
+    const refundAt = recorded!.refundRecordedAt!.getTime();
+    const restocked = await repo.approveOrderRestock({ orderId: o.id, ownerId: newUser(), note: 'returned to shelf', now: new Date(clock.ms + MIN) });
+    assert.ok(restocked);
+    assert.deepEqual([restocked!.refundRequired, restocked!.refundStatus, restocked!.refundReference, restocked!.refundRecordedBy, restocked!.refundNote], [false, 'refunded', 'rfnd_it_123456', ownerId, 'verified in Razorpay']);
+    assert.equal(restocked!.refundRecordedAt!.getTime(), refundAt, 'refund audit timestamp unchanged');
+    assert.deepEqual([restocked!.stockState, restocked!.restockStatus, restocked!.restockNote], ['released', 'restocked', 'returned to shelf']);
+    assert.equal(await stockOf(p), 8, 'stock restored');
+    const stored = (await Order.findById(o.id).lean()) as unknown as Record<string, unknown>; // the stored document, not just the returned record
+    assert.deepEqual([stored.refundRequired, stored.refundStatus, stored.refundReference], [false, 'refunded', 'rfnd_it_123456']);
+    assert.equal(await repo.approveOrderRestock({ orderId: o.id, ownerId: newUser(), note: 'again', now: new Date(clock.ms + 2 * MIN) }), null);
+    assert.equal(await stockOf(p), 8, 'a second approval restores nothing: stock is restored exactly once');
+    assert.equal(await repo.recordOrderRefund({ orderId: o.id, ownerId, reference: 'rfnd_after_restock', note: '', now: new Date(clock.ms) }), null);
+    assert.equal((await repo.findOrder(o.id))!.refundReference, 'rfnd_it_123456', 'a completed refund can never be reopened or replaced');
+  });
+
+  it('legacy paid cancellations without F3 fields remain actionable after deployment', async () => {
+    const p = await mkProduct(5);
+    const o = await place(newUser(), p, 1);
+    await repo.confirmPayment({ orderId: o.id, paymentId: 'pay_ItLegacyF301', now: new Date(clock.ms) });
+    await repo.transitionOrder({ orderId: o.id, from: ['confirmed'], to: 'cancelled', note: '', now: new Date(clock.ms) });
+    await Order.updateOne({ _id: o.id }, { $unset: { restockStatus: '', refundStatus: '' }, $set: { refundRequired: false } });
+    const legacy = (await repo.findOrder(o.id))!;
+    assert.deepEqual([legacy.restockStatus, legacy.refundStatus, legacy.refundRequired], ['pending_approval', 'pending', true]);
+    const ownerId = newUser();
+    const restocked = await repo.approveOrderRestock({ orderId: o.id, ownerId, note: 'legacy return', now: new Date(clock.ms) });
+    assert.ok(restocked);
+    assert.deepEqual([restocked!.refundRequired, restocked!.refundStatus], [true, 'pending'], 'legacy refund stays actionable after restock');
+    const refunded = await repo.recordOrderRefund({ orderId: o.id, ownerId, reference: 'rfnd_legacy_123', note: 'manual refund done', now: new Date(clock.ms) });
+    assert.ok(refunded);
+    assert.equal(refunded!.refundStatus, 'refunded');
+    assert.equal(await stockOf(p), 5);
   });
 
   it('a unique Razorpay order id cannot be attached to two orders', async () => {

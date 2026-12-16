@@ -18,10 +18,18 @@ const userSchema = new Schema(
     email: { type: String, required: true, trim: true, lowercase: true, maxlength: EMAIL_MAX },
     passwordHash: { type: String, required: true, select: false },
     role: { type: String, enum: ROLES, default: 'customer', required: true, immutable: true },
+    emailVerified: { type: Boolean, required: true, default: false },
+    emailVerifiedAt: { type: Date, default: null },
+    // Only newly registered customers are explicitly enrolled; legacy missing fields remain false.
+    contactVerificationRequired: { type: Boolean, default: false },
+    emailVerificationTokenHash: { type: String, default: null, select: false },
+    emailVerificationExpiresAt: { type: Date, default: null, select: false },
+    emailVerificationSentAt: { type: Date, default: null, select: false },
   },
   { timestamps: true },
 );
 userSchema.index({ email: 1 }, { unique: true, name: 'email_unique' });
+userSchema.index({ emailVerificationTokenHash: 1 }, { partialFilterExpression: { emailVerificationTokenHash: { $type: 'string' } }, name: 'email_verification_token_hash' });
 userSchema.index({ role: 1 }, { unique: true, partialFilterExpression: { role: 'owner' }, name: 'one_owner' });
 
 export type UserDoc = InferSchemaType<typeof userSchema>;

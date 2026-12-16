@@ -55,6 +55,15 @@ const orderSchema = new Schema(
     paymentInitAmbiguous: { type: Boolean, default: false },
     paidAt: { type: Date, default: null },
     refundRequired: { type: Boolean, default: false },
+    restockStatus: { type: String, enum: ['not_required', 'pending_approval', 'restocked'], default: 'not_required', required: true },
+    refundStatus: { type: String, enum: ['not_required', 'pending', 'refunded'], default: 'not_required', required: true },
+    restockApprovedAt: { type: Date, default: null },
+    restockApprovedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    restockNote: { type: String, default: '' },
+    refundRecordedAt: { type: Date, default: null },
+    refundRecordedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    refundReference: { type: String, default: null, maxlength: 100 },
+    refundNote: { type: String, default: '' },
     history: {
       type: [new Schema({
         status: { type: String, enum: ORDER_STATUSES, required: true },

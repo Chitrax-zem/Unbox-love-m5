@@ -9,6 +9,7 @@ export const PAYMENT_INIT_STALE_MS = 60_000;
 
 export const MAX_LINE_QTY = 10;
 export const MAX_CART_LINES = 20;
+export const MAX_UNPAID_RESERVATIONS = 3;
 
 export const ORDER_STATUSES = ['pending_payment', 'confirmed', 'processing', 'shipped', 'delivered', 'cancelled', 'expired'] as const;
 export type OrderStatus = (typeof ORDER_STATUSES)[number];

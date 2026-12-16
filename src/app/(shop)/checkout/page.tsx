@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { viewCart } from '@/lib/shop/cart';
 import { requireUserPage } from '@/server/shop/guard';
 import { CheckoutForm } from './CheckoutForm';
+import { EmailVerificationNotice } from './EmailVerificationNotice';
 import { Empty } from '../_components/ui';
 
 export const dynamic = 'force-dynamic';
@@ -20,6 +21,7 @@ export default async function CheckoutPage() {
   return (
     <>
       <h1>Checkout</h1>
+      {g.user.role === 'customer' && g.user.contactVerificationRequired && !g.user.emailVerified ? <EmailVerificationNotice csrf={g.csrfToken} /> : null}
       <CheckoutForm csrf={g.csrfToken} cart={cart} email={g.user.email} paymentsEnabled={g.deps.razorpay !== null} />
     </>
   );

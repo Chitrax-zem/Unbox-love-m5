@@ -76,7 +76,8 @@ export function memoryShopRepo(opts: { jitter?: boolean } = {}) {
         id: hex24(0xb000 + seq), orderNumber: d.orderNumber, userId: d.userId, idempotencyKey: d.idempotencyKey, items: clone(d.items),
         subtotalPaise: d.subtotalPaise, shippingPaise: d.shippingPaise, totalPaise: d.totalPaise, customer: { ...d.customer }, address: { ...d.address },
         status: 'pending_payment', paymentStatus: 'pending', stockState: 'reserved', reservationExpiresAt: d.reservationExpiresAt,
-        razorpayOrderId: null, razorpayPaymentId: null, paymentInitAt: d.now, paymentInitAmbiguous: false, paidAt: null, refundRequired: false,
+        razorpayOrderId: null, razorpayPaymentId: null, paymentInitAt: d.now, paymentInitAmbiguous: false, paidAt: null, refundRequired: false, restockStatus: 'not_required', refundStatus: 'not_required',
+        restockApprovedAt: null, restockApprovedBy: null, restockNote: '', refundRecordedAt: null, refundRecordedBy: null, refundReference: null, refundNote: '',
         history: [{ status: 'pending_payment', at: d.now, by: 'customer', note: 'Order placed' }], createdAt: d.now, updatedAt: d.now,
       };
       orders.set(o.id, o);
@@ -138,7 +139,7 @@ export function memoryShopRepo(opts: { jitter?: boolean } = {}) {
           return { kind: 'late_revived', order: clone(o) };
         }
       }
-      o.paymentStatus = 'paid'; o.razorpayPaymentId = paymentId; o.paidAt = now; o.refundRequired = true; o.updatedAt = now;
+      o.paymentStatus = 'paid'; o.razorpayPaymentId = paymentId; o.paidAt = now; o.refundRequired = true; o.refundStatus = 'pending'; o.updatedAt = now;
       o.history.push({ status: o.status, at: now, by: 'payment', note: 'Payment received but the order cannot be fulfilled: refund required' });
       return { kind: 'late_refund_required', order: clone(o) };
     },
@@ -217,7 +218,24 @@ export function memoryShopRepo(opts: { jitter?: boolean } = {}) {
       const o = orders.get(orderId);
       if (!o || !from.includes(o.status)) return null;
       o.status = to as OrderStatus; o.updatedAt = now;
+      if (to === 'cancelled' && o.paymentStatus === 'paid') { o.refundRequired = true; o.refundStatus = 'pending'; o.restockStatus = 'pending_approval'; }
       o.history.push({ status: to, at: now, by: 'owner', note });
+      return clone(o);
+    },
+    async approveOrderRestock({ orderId, ownerId, note, now }) {
+      await jitter();
+      const o = orders.get(orderId);
+      if (!o || o.status !== 'cancelled' || o.paymentStatus !== 'paid' || o.stockState !== 'committed' || o.restockStatus !== 'pending_approval') return null;
+      for (const it of o.items) if (!products.has(it.productId)) throw new StockRestoreError(orderId, it.productId);
+      for (const it of o.items) { products.get(it.productId)!.stock += it.quantity; calls.restoredUnits += it.quantity; }
+      o.stockState = 'released'; o.restockStatus = 'restocked'; o.restockApprovedAt = now; o.restockApprovedBy = ownerId; o.restockNote = note; o.updatedAt = now;
+      return clone(o);
+    },
+    async recordOrderRefund({ orderId, ownerId, reference, note, now }) {
+      await jitter();
+      const o = orders.get(orderId);
+      if (!o || o.paymentStatus !== 'paid' || !o.refundRequired || o.refundStatus !== 'pending' || !o.razorpayPaymentId) return null;
+      o.refundRequired = false; o.refundStatus = 'refunded'; o.refundRecordedAt = now; o.refundRecordedBy = ownerId; o.refundReference = reference; o.refundNote = note; o.updatedAt = now;
       return clone(o);
     },
   };

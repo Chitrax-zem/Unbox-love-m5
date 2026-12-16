@@ -21,7 +21,7 @@ import { MAX_SHOP_BODY_BYTES, MAX_WEBHOOK_BODY_BYTES, SHOP_RATE_RULES } from './
 import { runExpiry } from './expiry';
 import { listIssues, resolveIssue } from './issues';
 import { expiryReconciler } from './reconcile';
-import { getAnyOrder, getMyOrder, listAllOrders, listMyOrders, updateOrderStatus } from './orders';
+import { getAnyOrder, getMyOrder, listAllOrders, listMyOrders, updateOrderStatus, approveOrderRestock, recordOrderRefund } from './orders';
 import { processWebhook, verifyCheckoutPayment } from './payments';
 import type { Result } from './result';
 import type { ShopDeps } from './types';
@@ -64,7 +64,7 @@ const asOwner = (g: ShopProvider, r: Request, fn: (d: ShopDeps, a: AuthSuccess) 
 
 const uid = (a: AuthSuccess) => a.ctx.user.id;
 const cartCtx = (d: ShopDeps) => ({ repo: d.repo, shippingFeePaise: d.shippingFeePaise });
-const ordersCtx = (d: ShopDeps) => ({ repo: d.repo, now: () => nowOf(d) });
+const ordersCtx = (d: ShopDeps) => ({ repo: d.repo, now: () => nowOf(d), refundEvidenceReader: d.refundEvidenceReader });
 const checkoutCtx = (d: ShopDeps): CheckoutCtx => ({
   repo: d.repo, razorpay: d.razorpay, shippingFeePaise: d.shippingFeePaise, now: () => nowOf(d), fetchImpl: d.fetchImpl,
   newOrderNumber: d.newOrderNumber ?? defaultOrderNumber,
@@ -100,7 +100,7 @@ export const handleCheckout = (g: ShopProvider, r: Request) => asUser(g, r, asyn
   if (limit) return limit;
   const body = await readJsonBody(r, MAX_SHOP_BODY_BYTES);
   if (!body.ok) return body.result;
-  const res = await checkout(checkoutCtx(d), { id: uid(a), name: a.ctx.user.name, email: a.ctx.user.email }, body.data);
+  const res = await checkout(checkoutCtx(d), { id: uid(a), name: a.ctx.user.name, email: a.ctx.user.email, role: a.ctx.user.role, contactVerificationRequired: a.ctx.user.contactVerificationRequired, emailVerified: a.ctx.user.emailVerified }, body.data);
   return res.ok ? json(res.data.created ? 201 : 200, { order: res.data.order, payment: res.data.payment }) : fromResult(res);
 });
 export const handleOrderPayment = (g: ShopProvider, r: Request, orderId: string) => asUser(g, r, async (d, a) => {
@@ -127,6 +127,14 @@ export const handleAdminGetOrder = (g: ShopProvider, r: Request, id: string) => 
 export const handleAdminUpdateOrder = (g: ShopProvider, r: Request, id: string) => asOwner(g, r, async (d) => {
   const body = await readJsonBody(r, MAX_SHOP_BODY_BYTES);
   return body.ok ? fromResult(await updateOrderStatus(ordersCtx(d), id, body.data)) : body.result;
+});
+export const handleAdminApproveRestock = (g: ShopProvider, r: Request, id: string) => asOwner(g, r, async (d, a) => {
+  const body = await readJsonBody(r, MAX_SHOP_BODY_BYTES);
+  return body.ok ? fromResult(await approveOrderRestock(ordersCtx(d), id, a.ctx.user.id, body.data)) : body.result;
+});
+export const handleAdminRecordRefund = (g: ShopProvider, r: Request, id: string) => asOwner(g, r, async (d, a) => {
+  const body = await readJsonBody(r, MAX_SHOP_BODY_BYTES);
+  return body.ok ? fromResult(await recordOrderRefund(ordersCtx(d), id, a.ctx.user.id, body.data)) : body.result;
 });
 
 // ------------------------------------------------------------------ owner: payment issues
@@ -186,7 +194,8 @@ export async function handleExpireReservations(getDeps: ShopProvider, request: R
   if (!bearerMatches(request.headers.get('authorization'), deps.cronSecret)) return fail(401, 'unauthenticated', 'Authentication required.');
   try {
     const reconcile = deps.razorpay ? expiryReconciler({ repo: deps.repo, razorpay: deps.razorpay, now: () => nowOf(deps), fetchImpl: deps.fetchImpl }) : undefined;
-    return json(200, { report: await runExpiry(deps.repo, nowOf(deps), { reconcile }) });
+    const report = await runExpiry(deps.repo, nowOf(deps), { reconcile });
+    return json(report.errors > 0 ? 503 : 200, { report });
   } catch (err) {
     logFailure('expiry', err);
     return fail(500, 'server_error', 'Something went wrong.');

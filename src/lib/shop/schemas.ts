@@ -37,6 +37,7 @@ export const checkoutSchema = z.object({
   name: text('name', 2, 80),
   phone,
   address: addressSchema,
+  reviewedQuote: z.unknown().optional(),
 }).strict();
 export type CheckoutInput = z.infer<typeof checkoutSchema>;
 export const parseCheckoutInput = (d: unknown) => run(checkoutSchema, d);
@@ -89,6 +90,15 @@ export function parseOrderListQuery(params: URLSearchParams, admin: boolean): Pa
 }
 
 export const normaliseOrderId = (id: string): string | null => (isObjectIdString(id) ? id.toLowerCase() : null);
+
+export const parseRestockApproval = (d: unknown) => run(z.object({
+  note: text('note', 0, 200).optional().default(''),
+}).strict(), d);
+
+export const parseRefundRecord = (d: unknown) => run(z.object({
+  reference: text('reference', 1, 100),
+  note: text('note', 0, 200).optional().default(''),
+}).strict(), d);
 
 export const parseIssueResolution = (d: unknown) => run(z.object({
   note: text('note', 1, 300),

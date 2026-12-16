@@ -80,13 +80,13 @@ export function ProductForm({ csrfToken, categories, cloudinaryConfigured, produ
     if (!p.ok) local.pricePaise = p.reason;
     let comparePaise: number | null = null;
     if (compare.trim() !== '') { const c = rupeesToPaise(compare); if (c.ok) comparePaise = c.paise; else local.comparePricePaise = c.reason; }
-    if (!/^\d{1,4}$/.test(stock.trim())) local.stock = 'must be a whole number from 0 to 9999';
+    if (!editing && !/^\d{1,4}$/.test(stock.trim())) local.stock = 'must be a whole number from 0 to 9999';
     if (!categoryId) local.categoryId = 'choose a category';
     if (Object.keys(local).length) { setErrors(local); notify('error', 'Please fix the highlighted fields.'); return; }
 
     const payload = {
       name, slug, sku, description, categoryId, occasions,
-      pricePaise: p.ok ? p.paise : 0, comparePricePaise: comparePaise, stock: Number(stock.trim()), status,
+      pricePaise: p.ok ? p.paise : 0, comparePricePaise: comparePaise, ...(!editing ? { stock: Number(stock.trim()) } : {}), status,
       featured, isNewArrival, customizable,
       images: images.map((i) => ({ url: i.url, alt: i.alt, ...(i.publicId ? { publicId: i.publicId } : {}) })),
     };
@@ -137,7 +137,7 @@ export function ProductForm({ csrfToken, categories, cloudinaryConfigured, produ
         <div className="adm-grid3">
           <label className="adm-field"><span>Selling price (₹)</span><input inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="499" required {...fieldProps('pricePaise')} /><Err f="pricePaise" /></label>
           <label className="adm-field"><span>Compare-at price (₹)</span><input inputMode="decimal" value={compare} onChange={(e) => setCompare(e.target.value)} placeholder="Optional, higher than the selling price" {...fieldProps('comparePricePaise')} /><Err f="comparePricePaise" /></label>
-          <label className="adm-field"><span>Stock</span><input inputMode="numeric" value={stock} onChange={(e) => setStock(e.target.value)} required {...fieldProps('stock')} /><Err f="stock" /></label>
+          {editing ? <p className="adm-hint">Manage available stock on the <a href="/admin/inventory">Inventory page</a>.</p> : <label className="adm-field"><span>Stock</span><input inputMode="numeric" value={stock} onChange={(e) => setStock(e.target.value)} required {...fieldProps('stock')} /><Err f="stock" /></label>}
         </div>
         <p className="adm-hint">Prices are stored as whole paise (₹499.50 = 49950); no decimals are ever calculated with floating point.</p>
       </section>

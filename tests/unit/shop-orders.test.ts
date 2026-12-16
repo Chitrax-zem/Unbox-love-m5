@@ -30,6 +30,8 @@ describe('every shop endpoint: authentication, CSRF and no-store', () => {
     { name: 'GET admin orders', who: 'owner', call: (w, o) => h.handleAdminListOrders(w.provider, w.request('/api/admin/orders', o), new URLSearchParams()) },
     { name: 'GET admin order', who: 'owner', call: (w, o) => h.handleAdminGetOrder(w.provider, w.request('/api/admin/orders/x', o), 'a'.repeat(24)) },
     { name: 'PATCH admin order', who: 'owner', call: (w, o) => h.handleAdminUpdateOrder(w.provider, w.request('/api/admin/orders/x', { ...o, method: 'PATCH', body: {} }), 'a'.repeat(24)) },
+    { name: 'POST admin restock approval', who: 'owner', call: (w, o) => h.handleAdminApproveRestock(w.provider, w.request('/api/admin/orders/x/restock', { ...o, method: 'POST', body: {} }), 'a'.repeat(24)) },
+    { name: 'POST admin refund record', who: 'owner', call: (w, o) => h.handleAdminRecordRefund(w.provider, w.request('/api/admin/orders/x/refund', { ...o, method: 'POST', body: { reference: 'rfnd_fixture01' } }), 'a'.repeat(24)) },
   ];
   it('anonymous and forged sessions are 401 everywhere; customers are 403 on owner endpoints', async () => {
     const w = await shopWorld();
@@ -145,6 +147,7 @@ describe('owner order management', () => {
         const p = w2.mem.addProduct({ stock: 9 });
         const o = await placeOrder(w2, w2.userA.id, p.id, 1);
         w2.mem.orders.get(o.id)!.status = from;
+        if (['confirmed', 'processing', 'shipped', 'delivered', 'cancelled'].includes(from)) { w2.mem.orders.get(o.id)!.paymentStatus = 'paid'; w2.mem.orders.get(o.id)!.stockState = 'committed'; }
         const ok = (ADMIN_TRANSITIONS[from] as readonly string[]).includes(to);
         const r = await patch(w2, o.id, { status: to });
         assert.equal(r.status, ok ? 200 : 409, `${from} -> ${to}`);
@@ -153,6 +156,17 @@ describe('owner order management', () => {
     }
     void w;
   });
+  it('refuses cancellation unless the order is paid', async () => {
+    const w = await shopWorld();
+    const p = w.mem.addProduct();
+    const o = await placeOrder(w, w.userA.id, p.id, 1);
+    w.mem.orders.get(o.id)!.status = 'confirmed'; // corrupt/inconsistent fixture: confirmed but still unpaid
+    const r = await patch(w, o.id, { status: 'cancelled' });
+    assert.equal(r.status, 409);
+    assert.equal(code(r.body), 'paid_order_required');
+    assert.equal((await w.mem.repo.findOrder(o.id))!.status, 'confirmed');
+  });
+
   it('the owner can never mark an order paid/expired/pending_payment, and unknown statuses or extra fields are 400', async () => {
     const w = await shopWorld();
     const { o } = await paidOrder(w);
@@ -171,12 +185,14 @@ describe('owner order management', () => {
       assert.equal(((await w.mem.repo.findOrder(o.id))!.history.length), 3);
     }
   });
-  it('cancelling a PAID order does NOT return stock (no automatic restock, no refund in this milestone)', async () => {
+  it('cancelling a PAID order creates separate pending restock and refund actions without moving stock', async () => {
     const w = await shopWorld();
     const { p, o } = await paidOrder(w, w.userA.id, 2);
     assert.equal(w.mem.stockOf(p.id), 7);
     assert.equal((await patch(w, o.id, { status: 'cancelled', note: 'customer asked' })).status, 200);
-    assert.equal(w.mem.stockOf(p.id), 7); assert.equal((await w.mem.repo.findOrder(o.id))!.paymentStatus, 'paid');
+    assert.equal(w.mem.stockOf(p.id), 7);
+    const cancelled = (await w.mem.repo.findOrder(o.id))!;
+    assert.deepEqual([cancelled.paymentStatus, cancelled.restockStatus, cancelled.refundStatus, cancelled.refundRequired], ['paid', 'pending_approval', 'pending', true]);
   });
   it('a customer cannot change any order status, even their own (403, nothing changes)', async () => {
     const w = await shopWorld();
@@ -188,8 +204,71 @@ describe('owner order management', () => {
     const w = await shopWorld();
     const { o } = await paidOrder(w);
     const r = (await h.handleAdminGetOrder(w.provider, w.request('/x', { who: 'owner' }), o.id)).body as { order: Record<string, unknown> };
-    for (const k of ['razorpayOrderId', 'razorpayPaymentId', 'stockState', 'refundRequired', 'allowedTransitions', 'customer']) assert.ok(k in r.order, k);
+    for (const k of ['razorpayOrderId', 'razorpayPaymentId', 'stockState', 'refundRequired', 'restockStatus', 'refundStatus', 'restockApprovedAt', 'refundRecordedAt', 'allowedTransitions', 'customer']) assert.ok(k in r.order, k);
     assert.equal((await h.handleAdminGetOrder(w.provider, w.request('/x', { who: 'owner' }), 'e'.repeat(24))).status, 404);
+  });
+});
+
+describe('paid cancellation resolution workflow', () => {
+  it('restock approval restores inventory exactly once and records owner audit metadata', async () => {
+    const w = await shopWorld();
+    const { p, o } = await paidOrder(w, w.userA.id, 2);
+    await patch(w, o.id, { status: 'cancelled', note: 'cancelled by request' });
+    assert.equal(w.mem.stockOf(p.id), 7);
+    const request = () => h.handleAdminApproveRestock(w.provider, w.request(`/api/admin/orders/${o.id}/restock`, { who: 'owner', method: 'POST', body: { note: 'sealed package returned' } }), o.id);
+    const first = await request();
+    assert.equal(first.status, 200);
+    assert.equal(w.mem.stockOf(p.id), 9);
+    const saved = (await w.mem.repo.findOrder(o.id))!;
+    assert.deepEqual([saved.restockStatus, saved.stockState, saved.restockApprovedBy, saved.restockNote], ['restocked', 'released', w.owner.id, 'sealed package returned']);
+    assert.ok(saved.restockApprovedAt);
+    assert.equal((await request()).status, 409);
+    assert.equal(w.mem.stockOf(p.id), 9);
+  });
+
+  it('restock failure with a missing product leaves order state and every remaining product stock unchanged', async () => {
+    const w = await shopWorld();
+    const { p, o } = await paidOrder(w);
+    await patch(w, o.id, { status: 'cancelled' });
+    w.mem.products.delete(p.id);
+    await assert.rejects(() => w.mem.repo.approveOrderRestock({ orderId: o.id, ownerId: w.owner.id, note: '', now: w.now() }));
+    const saved = (await w.mem.repo.findOrder(o.id))!;
+    assert.deepEqual([saved.stockState, saved.restockStatus], ['committed', 'pending_approval']);
+  });
+
+  it('refund recording is independent from restocking and requires a Razorpay refund reference', async () => {
+    const w = await shopWorld();
+    const { p, o } = await paidOrder(w);
+    await patch(w, o.id, { status: 'cancelled' });
+    const missingRef = await h.handleAdminRecordRefund(w.provider, w.request(`/api/admin/orders/${o.id}/refund`, { who: 'owner', method: 'POST', body: {} }), o.id);
+    assert.equal(missingRef.status, 400);
+    const r = await h.handleAdminRecordRefund(w.provider, w.request(`/api/admin/orders/${o.id}/refund`, { who: 'owner', method: 'POST', body: { reference: 'rfnd_fixture_123', note: 'Refund confirmed in Razorpay' } }), o.id);
+    assert.equal(r.status, 200);
+    const saved = (await w.mem.repo.findOrder(o.id))!;
+    assert.deepEqual([saved.refundStatus, saved.refundRequired, saved.refundReference, saved.refundRecordedBy, saved.refundNote], ['refunded', false, 'rfnd_fixture_123', w.owner.id, 'Refund confirmed in Razorpay']);
+    assert.equal(saved.restockStatus, 'pending_approval');
+    assert.equal(w.mem.stockOf(p.id), 8);
+    assert.equal((await h.handleAdminRecordRefund(w.provider, w.request(`/api/admin/orders/${o.id}/refund`, { who: 'owner', method: 'POST', body: { reference: 'rfnd_duplicate' } }), o.id)).status, 409);
+  });
+
+  it('customers cannot approve restock or record refunds', async () => {
+    const w = await shopWorld();
+    const { o } = await paidOrder(w);
+    await patch(w, o.id, { status: 'cancelled' });
+    const restock = await h.handleAdminApproveRestock(w.provider, w.request('/x', { who: 'a', method: 'POST', body: {} }), o.id);
+    const refund = await h.handleAdminRecordRefund(w.provider, w.request('/x', { who: 'a', method: 'POST', body: { reference: 'rfnd_nope' } }), o.id);
+    assert.deepEqual([restock.status, refund.status], [403, 403]);
+    assert.equal((await w.mem.repo.findOrder(o.id))!.restockStatus, 'pending_approval');
+  });
+
+  it('concurrent restock approvals cannot double the stock increment', async () => {
+    const w = await shopWorld({ jitter: true });
+    const { p, o } = await paidOrder(w, w.userA.id, 2);
+    await patch(w, o.id, { status: 'cancelled' });
+    const approve = () => h.handleAdminApproveRestock(w.provider, w.request('/x', { who: 'owner', method: 'POST', body: {} }), o.id);
+    const rs = await Promise.all([approve(), approve()]);
+    assert.deepEqual(rs.map((x) => x.status).sort(), [200, 409]);
+    assert.equal(w.mem.stockOf(p.id), 9);
   });
 });
 

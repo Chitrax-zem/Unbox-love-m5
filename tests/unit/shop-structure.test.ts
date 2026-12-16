@@ -21,6 +21,7 @@ describe('every shop API route is a thin wrapper around a guarded handler', () =
   it('finds exactly the expected routes', () => {
     const found = [...routes(SHOP_ROUTE_DIRS), ...routes(['admin']).filter((f) => /[\\/]admin[\\/](orders|payment-issues)[\\/]/.test(f))].map(norm).sort();
     assert.deepEqual(found, [
+      'src/app/api/admin/orders/[id]/refund/route.ts', 'src/app/api/admin/orders/[id]/restock/route.ts',
       'src/app/api/admin/orders/[id]/route.ts', 'src/app/api/admin/orders/route.ts',
       'src/app/api/admin/payment-issues/[id]/route.ts', 'src/app/api/admin/payment-issues/route.ts',
       'src/app/api/cart/items/[productId]/route.ts', 'src/app/api/cart/items/route.ts', 'src/app/api/cart/route.ts', 'src/app/api/checkout/route.ts',

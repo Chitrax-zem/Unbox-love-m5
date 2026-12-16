@@ -74,7 +74,7 @@ export default async function AdminOrdersPage({ searchParams }: { searchParams: 
                   <td data-label="Customer">{o.customer.name}<br /><span className="adm-muted adm-small">{o.customer.email}</span></td>
                   <td data-label="Items" className="num">{o.items.reduce((n, i) => n + i.quantity, 0)}</td>
                   <td data-label="Total" className="num">{formatPaise(o.totalPaise)}</td>
-                  <td data-label="Payment"><span className="adm-badge">{o.paymentStatus}</span>{o.refundRequired ? <> <span className="adm-badge adm-badge--out_of_stock">refund needed</span></> : null}</td>
+                  <td data-label="Payment"><span className="adm-badge">{o.paymentStatus}</span>{o.refundRequired ? <> <span className="adm-badge adm-badge--out_of_stock">refund pending</span></> : o.refundStatus === 'refunded' ? <> <span className="adm-badge">refunded</span></> : null}{o.restockStatus === 'pending_approval' ? <> <span className="adm-badge adm-badge--out_of_stock">restock approval</span></> : o.restockStatus === 'restocked' ? <> <span className="adm-badge">restocked</span></> : null}</td>
                   <td data-label="Status"><span className="adm-badge">{label(o.status)}</span></td>
                 </tr>
               ))}

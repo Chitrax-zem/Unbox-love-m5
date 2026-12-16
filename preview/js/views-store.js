@@ -141,7 +141,7 @@
       <section class="section" aria-labelledby="cats-h">
         <div class="container">
           ${sectionHead('Shop by category', '<span id="cats-h">Find the perfect little something</span>')}
-          <div class="grid-cats">${cats.map((c, i) => `<a class="cat-tile reveal" style="--d:${i * 70}ms" href="#/shop?cat=${e(c.slug)}"><div class="cat-art">${UL.artFor({ art: c.art, name: c.name })}</div><span class="cat-name">${e(c.name)}</span></a>`).join('')}</div>
+          <div class="grid-cats">${cats.map((c, i) => `<a class="cat-tile reveal" style="--d:${i * 70}ms" href="#/shop?cat=${e(c.slug)}"><div class="cat-art">${UL.artFor({ art: c.art, name: c.name, images: UL.categoryImages(c.slug) })}</div><span class="cat-name">${e(c.name)}</span></a>`).join('')}</div>
         </div>
       </section>
 
@@ -162,7 +162,7 @@
       <section class="section tint" aria-labelledby="occ-h">
         <div class="container">
           ${sectionHead('Gift by occasion', '<span id="occ-h">What are we celebrating?</span>')}
-          <div class="grid-occ">${UL.db.occasions.map((o, i) => `<a class="occ-card reveal" style="--d:${i * 70}ms" href="#/shop?occ=${e(o.slug)}"><span class="occ-emoji" aria-hidden="true">${o.emoji}</span><strong>${e(o.name)}</strong><small>${e(o.blurb)}</small></a>`).join('')}</div>
+          <div class="grid-occ">${UL.occasionCalendar.cards().map((o, i) => `<a class="occ-card reveal" style="--d:${i * 70}ms" href="${e(UL.occasionCalendar.href(o))}"><span class="occ-emoji" aria-hidden="true">${e(o.emoji)}</span><strong>${e(o.name)}</strong><small>${e(o.blurb)}</small></a>`).join('')}</div>
         </div>
       </section>
 
@@ -213,7 +213,7 @@
           <div class="faq reveal">
             <details><summary>Do you deliver across India?</summary><p>Yes — Unbox Love delivers ${e(UL.config.shipping.coverage)}. Delivery timelines will be confirmed by the owner before launch; the shipping charge is shown in your cart.</p></details>
             <details><summary>Can I customise a hamper?</summary><p>Yes! Send an enquiry from the <a href="#/customize">customise page</a> with the occasion, budget and ideas. An enquiry isn’t an order — we’ll reply with options and pricing first, and you only pay once you agree.</p></details>
-            <details><summary>How do I pay?</summary><p>Pay securely online through Razorpay. We never see or store your card details. Right now payments run in Razorpay’s test mode, so no real money is taken.</p></details>
+            <details><summary>How do I pay?</summary><p>Online payment availability depends on the current store configuration. This preview is for testing only.</p></details>
             <details><summary>What if something arrives damaged or wrong?</summary><p>Tell us — damaged, defective, incorrect, misdescribed or delayed orders are always looked at. See the <a href="#/policy/refunds">cancellation, return &amp; refund policy</a> (draft, awaiting owner review).</p></details>
             <details><summary>Need help with an order?</summary><p>Message <a href="${e(UL.config.brand.instagramUrl)}" target="_blank" rel="noopener noreferrer">@${e(handle)}</a> on Instagram.</p></details>
           </div>
@@ -223,6 +223,103 @@
   };
 
   /* ---------- SHOP ---------- */
+  V.favourites = async () => {
+    const user = UL.auth.user();
+    let content;
+
+    if (!user) {
+      content = P.state({
+        emoji: '♡',
+        title: 'Sign in to view favourites',
+        text: 'Your saved gifts are linked to your account.',
+        actions: '<a class="btn btn-primary" href="#/login?next=favourites">Sign in</a>',
+      });
+    } else if (user.role !== 'customer') {
+      content = P.state({
+        emoji: '♡',
+        title: 'Customer account required',
+        text: 'Favourites are available to customers.',
+      });
+    } else if (UL.wish.error) {
+      content = P.state({
+        emoji: '!',
+        error: true,
+        title: 'Could not load favourites',
+        text: 'Please refresh the page to try again.',
+      });
+    } else if (!UL.wish.ready) {
+      content = '<p>Loading your favourites...</p>';
+    } else {
+      const products = [];
+      const missing = [];
+      let failed = false;
+      const ids = [...UL.wish.ids];
+
+      for (const id of ids) {
+        if (UL.auth.user()?.id !== user.id) break;
+
+        try {
+          const product = UL.db.products.find(
+            p => p._id === id && p.status === 'published'
+          ) || await UL.api.getProduct(id);
+
+          if (product) products.push(product);
+          else missing.push(id);
+        } catch {
+          failed = true;
+        }
+      }
+
+      if (UL.auth.user()?.id !== user.id) {
+        content = '<p>Account changed. Please refresh.</p>';
+      } else {
+        content = products.length
+          ? `<div class="grid-products">${products.map(P.productCard).join('')}</div>`
+          : '';
+
+        if (!ids.length) {
+          content = P.state({
+            emoji: '♡',
+            title: 'No favourites yet',
+            text: 'Tap a heart on a gift to save it here.',
+            actions: '<a class="btn btn-primary" href="#/shop">Explore gifts</a>',
+          });
+        }
+
+        if (failed) {
+          content += P.state({
+            emoji: '!',
+            error: true,
+            title: 'Some gifts could not be loaded',
+            text: 'Your favourites have not been removed.',
+            actions: '<button class="btn btn-primary" type="button" data-action="reload-route">Try again</button>',
+          });
+        }
+
+        if (missing.length) {
+          content += `<div style="margin-top:2rem">
+            <h2>Unavailable gifts</h2>
+            ${missing.map(id => `<p>Gift currently unavailable
+              <button class="btn btn-ghost btn-sm" type="button"
+                data-action="wish" data-id="${e(id)}">Remove</button>
+            </p>`).join('')}
+          </div>`;
+        }
+      }
+    }
+
+    return {
+      title: 'My favourites - Unbox Love',
+      html: `<div class="page-head"><div class="container">
+        <h1>My favourites</h1>
+        <p>Your favourite gifts, saved in one place.</p>
+      </div></div>
+      <section class="section"><div class="container">
+        ${content}
+      </div></section>`,
+    };
+  };
+
   V.shop = (ctx) => {
     const st = { q: ctx.query.q || '', cat: ctx.query.cat || '', occ: ctx.query.occ || '', sort: ctx.query.sort || 'featured' };
     const cats = UL.db.categories.filter((c) => c.visible).sort((a, b) => a.order - b.order);
@@ -257,6 +354,7 @@
         let reqId = 0;
 
         const syncUrl = () => {
+          if (!out.isConnected) return;
           const qs = new URLSearchParams();
           Object.entries(st).forEach(([k, v]) => { if (v && !(k === 'sort' && v === 'featured')) qs.set(k, v); });
           history.replaceState(null, '', '#/shop' + (qs.toString() ? '?' + qs : ''));
@@ -268,12 +366,13 @@
         };
 
         async function load() {
+          if (!out.isConnected) return;
           const id = ++reqId;
           out.innerHTML = P.skeletonGrid(8);
           meta.textContent = 'Finding gifts…';
           try {
             const list = await UL.api.listProducts(st);
-            if (id !== reqId) return;
+            if (id !== reqId || !out.isConnected) return;
             if (!list.length) {
               meta.textContent = '0 gifts found';
               out.innerHTML = P.state({ emoji: '🔍', title: 'No gifts match that yet', text: st.q ? `We couldn’t find anything for “${st.q}”. Try another word, or clear the filters.` : 'Try a different category or occasion.', actions: '<button class="btn btn-primary btn-sm" type="button" data-filter-clear>Clear filters</button><a class="btn btn-ghost btn-sm" href="#/customize">Ask for something custom</a>' });
@@ -283,7 +382,7 @@
             out.innerHTML = `<div class="grid-products">${list.map(P.productCard).join('')}</div>`;
             UL.initReveal(out);
           } catch (err) {
-            if (id !== reqId) return;
+            if (id !== reqId || !out.isConnected) return;
             meta.textContent = '';
             out.innerHTML = P.state({ error: true, emoji: '😿', title: 'Couldn’t load the gifts', text: 'Something went wrong while fetching products. ' + err.message, actions: '<button class="btn btn-primary btn-sm" type="button" data-retry>Try again</button>' });
           }
@@ -332,7 +431,7 @@
         ${p.customizable ? `<div class="buy-row" style="margin-top:-.4rem"><a class="btn btn-soft btn-sm" href="#/customize?product=${e(p.slug)}">💌 Ask for customisation</a>${wa ? `<a class="btn btn-ghost btn-sm" href="${e(wa)}" target="_blank" rel="noopener noreferrer">${UL.icon('chat')} WhatsApp us</a>` : '<button class="btn btn-ghost btn-sm" type="button" disabled title="The owner hasn’t supplied a WhatsApp number yet">WhatsApp — not set up yet</button>'}</div>` : ''}
         <ul class="info-list">
           <li>${UL.icon('truck')}<span><strong>${e(UL.config.shipping.coverage)} delivery.</strong> Shipping is shown in your cart. Dispatch time: <em>to be confirmed by the owner</em>.</span></li>
-          <li>${UL.icon('shield')}<span>Secure checkout with Razorpay <em>(test mode — no real money is taken)</em>.</span></li>
+          <li>${UL.icon('shield')}<span>Online payment availability is subject to store configuration.</span></li>
         </ul>
         <div class="note-box policy"><strong>Before you buy:</strong> change-of-mind cancellations, returns and refunds aren’t offered after purchase. This doesn’t limit your rights under Indian consumer law — damaged, defective, wrong, misdescribed or late orders are always reviewed. <a href="#/policy/refunds">Read the policy</a> <em>(draft)</em>.</div>
         ${rows.length ? `<details open><summary>Product details</summary><dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${e(v)}</dd>`).join('')}</dl></details>` : ''}
@@ -348,6 +447,7 @@
       const box = root.querySelector('#pdp-root');
       try {
         const p = await UL.api.getProduct(ctx.params.slug);
+        if (!box.isConnected) return;
         if (!p) {
           box.innerHTML = P.state({ emoji: '🫥', title: 'We couldn’t find that gift', text: 'It may have been unpublished or the link might be old.', actions: '<a class="btn btn-primary btn-sm" href="#/shop">Browse all gifts</a>' });
           root.querySelector('#crumb-name').textContent = 'Not found';
@@ -363,6 +463,7 @@
           UL.initReveal(root);
         }
       } catch (err) {
+        if (!box.isConnected) return;
         box.innerHTML = P.state({ error: true, emoji: '😿', title: 'Couldn’t load this gift', text: err.message, actions: '<button class="btn btn-primary btn-sm" type="button" data-action="reload-route">Try again</button>' });
       }
     },
@@ -403,7 +504,16 @@
       html: `<div class="page-head"><div class="container"><h1>Checkout</h1><p>Almost there — just a few details.</p></div></div>
       <div class="container"><div class="checkout-layout">
         <form class="form-card" data-form="checkout" novalidate>
-          <div class="note-box">Placing the order holds your items for a limited time. You’ll pay on the next page (Razorpay test mode — no real money is taken).</div>
+          <input type="hidden" name="reviewedQuote" value="${e(JSON.stringify({
+            items: lines.map(l => ({
+              productId: l.productId,
+              quantity: l.qty,
+              unitPricePaise: l.unitPaise,
+            })),
+            shippingPaise: t.shippingPaise,
+            totalPaise: t.totalPaise,
+          }))}">
+          <div class="note-box">This preview is for testing only. Review your items and total before continuing.</div>
           ${unavailable ? '<div class="mock-banner" style="background:#FDECEF;border-color:#F0B9C3;color:#7A1F31" role="alert">Some items in your box need attention. Please fix them in your <a href="#/cart">cart</a>.</div>' : ''}
           <h2 style="font-size:1.35rem">Contact</h2>
           <div class="form-grid">
@@ -430,7 +540,7 @@
           <div class="sum-row" style="border-top:1px solid var(--line);margin-top:.6rem"><span>Subtotal</span><strong>${UL.formatINR(t.subtotalPaise)}</strong></div>
           <div class="sum-row"><span>Shipping</span><strong>${t.shippingPaise === 0 ? 'Free' : UL.formatINR(t.shippingPaise)}</strong></div>
           <div class="sum-row total"><span>Total</span><span>${UL.formatINR(t.totalPaise)}</span></div>
-          <p class="hint">The server recalculates the final total when you place the order.</p>
+          <p class="hint">If your cart or prices change, you must review the updated total before continuing.</p>
         </aside>
       </div></div>`,
     };

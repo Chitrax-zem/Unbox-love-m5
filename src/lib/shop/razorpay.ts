@@ -123,5 +123,54 @@ export async function fetchRazorpayOrder(cfg: Pick<RazorpayConfig, 'keyId' | 'ke
 export async function listRazorpayOrdersByReceipt(cfg: Pick<RazorpayConfig, 'keyId' | 'keySecret'>, receipt: string, fetchImpl: FetchLike = fetch): Promise<RazorpayOrderFacts[]> {
   const r = (await call(cfg, 'GET', `${RAZORPAY_API}?receipt=${encodeURIComponent(receipt)}&count=10`, undefined, fetchImpl)) as { items?: unknown };
   if (!Array.isArray(r?.items)) throw new RazorpayError('bad_response');
+  if (r.items.length >= 10) {
+    throw new RazorpayError('bad_response');
+  }
   return r.items.map((i) => parseOrder(i as Record<string, unknown>));
+}
+
+export async function listRazorpayOrderPaymentIds(
+  cfg: Pick<RazorpayConfig, 'keyId' | 'keySecret'>,
+  orderId: string,
+  fetchImpl: FetchLike = fetch,
+): Promise<string[]> {
+  if (!ORDER_ID_RE.test(orderId)) {
+    throw new RazorpayError('rejected');
+  }
+
+  const response = await call(
+    cfg,
+    'GET',
+    `${RAZORPAY_API}/${orderId}/payments?count=100`,
+    undefined,
+    fetchImpl,
+  ) as { items?: unknown };
+
+  if (
+    !Array.isArray(response?.items) ||
+    response.items.length >= 100
+  ) {
+    throw new RazorpayError('bad_response');
+  }
+
+  const ids: string[] = [];
+
+  for (const item of response.items) {
+    if (
+      !item ||
+      typeof item.id !== 'string' ||
+      !PAYMENT_ID_RE.test(item.id) ||
+      item.order_id !== orderId
+    ) {
+      throw new RazorpayError('bad_response');
+    }
+
+    ids.push(item.id);
+  }
+
+  if (new Set(ids).size !== ids.length) {
+    throw new RazorpayError('bad_response');
+  }
+
+  return ids;
 }

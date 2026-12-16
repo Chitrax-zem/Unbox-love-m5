@@ -16,7 +16,7 @@ else
   TOOLS="${NODE_TOOLS:-/opt/npm-tools/node_modules}"
   WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
   mkdir -p "$WORK/src" "$WORK/tests" "$WORK/public"
-  cp -r "$ROOT/src/lib" "$WORK/src/lib"; cp -r "$ROOT/tests/unit" "$WORK/tests/unit"; cp -r "$ROOT/tests/frontend" "$WORK/tests/frontend"
+  cp -r "$ROOT/src/lib" "$WORK/src/lib"; cp -r "$ROOT/tests/unit" "$WORK/tests/unit"; cp -r "$ROOT/tests/helpers" "$WORK/tests/helpers"; cp -r "$ROOT/tests/frontend" "$WORK/tests/frontend"
   cp -r "$ROOT/public/preview" "$WORK/public/preview"; ln -s "$TOOLS" "$WORK/node_modules"
   TSX="$(command -v tsx || echo "$TOOLS/.bin/tsx")"
 fi

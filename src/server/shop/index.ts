@@ -34,7 +34,7 @@ export async function getShopDeps(): Promise<ShopDeps> {
   const ship = parseShippingFee(process.env);
   if (!ship.ok) { console.error('[shop] configuration problem:', ship.problems.map((p) => `${p.name} ${p.reason}`).join('; ')); throw new Error('shipping fee invalid'); }
   const rzp = resolveRazorpay(process.env);
-  if (!rzp.config) console.error('[shop] payments not configured:', rzp.problems.map((p) => `${p.name} ${p.reason}`).join('; ')); // names + fixed reasons only, never values
+  if (!rzp.config) console.warn('[shop] payments not configured:', rzp.problems.map((p) => `${p.name} ${p.reason}`).join('; ')); // names + fixed reasons only, never values
   const cron = parseCronSecret(process.env);
   return { auth, repo: mongoShopRepo, razorpay: rzp.config, cronSecret: cron.ok ? cron.secret : null, shippingFeePaise: ship.paise };
 }

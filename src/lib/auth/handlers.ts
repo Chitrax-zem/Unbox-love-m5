@@ -17,6 +17,7 @@ import { checkLimits } from './rate-limit';
 import { safeRedirectPath } from './redirect';
 import { loginSchema, problemsFrom, registerSchema, type Problem } from './schemas';
 import { loginUser, registerCustomer, revokeToken } from './service';
+import { confirmEmailVerification, sendEmailVerification } from './verification/service';
 import type { AuthDeps } from './types';
 
 export type ApiResult = { status: number; body: unknown; headers: Record<string, string> };
@@ -123,8 +124,46 @@ export function handleRegister(getDeps: DepsProvider, request: Request): Promise
       // Registration necessarily reveals that an email is taken (409 is the documented trade-off); it is rate limited.
       return fail(409, 'email_taken', 'An account with this email may already exist. Try signing in instead.');
     }
+    // Email delivery is deliberately non-blocking for account creation. Missing provider or delivery failure
+    // leaves the account pending; it never marks the address verified or claims that mail was sent.
+    const emailResult = await sendEmailVerification(deps, result.user.id).catch(() => ({ ok: false as const, reason: 'delivery_failed' as const }));
     await revokeToken(deps, sessionTokenFrom(deps, request)); // rotate: never keep an older session alive
-    return json(201, { user: toSafeUser(result.user) }, { 'Set-Cookie': sessionCookie(deps, result.token) });
+    return json(201, { user: toSafeUser(result.user), emailVerification: { required: result.user.contactVerificationRequired, emailSent: emailResult.ok === true } }, { 'Set-Cookie': sessionCookie(deps, result.token) });
+  });
+}
+
+
+// ---------------------------------------------------------------- email verification resend
+export function handleResendEmailVerification(getDeps: DepsProvider, request: Request): Promise<ApiResult> {
+  return run(getDeps, async (deps) => {
+    const auth = await requireUser(deps, request);
+    if (!auth.ok) return unauthenticated();
+    if (requireCsrf(deps, request, auth)) return csrfFailed();
+    const ip = clientIp(request.headers, deps.config.trustProxy);
+    const limit = await limited(deps, [
+      { rule: RATE_RULES.emailVerifyResendIp, value: ip },
+      { rule: RATE_RULES.emailVerifyResendUser, value: auth.ctx.user.id },
+    ]);
+    if (limit) return limit;
+    const result = await sendEmailVerification(deps, auth.ctx.user.id);
+    if (!result.ok && result.reason === 'unavailable') return unavailable();
+    // Same response for unknown/already-verified/cooldown accounts prevents account-state disclosure.
+    return json(202, { accepted: true, message: 'If your account needs verification, instructions will be sent when delivery is available.' }, result.ok ? { 'Retry-After': String(result.resendAfterSec) } : {});
+  });
+}
+
+// ---------------------------------------------------------------- email verification confirmation (token is supplied in POST body, never URL query/logs)
+export function handleConfirmEmailVerification(getDeps: DepsProvider, request: Request): Promise<ApiResult> {
+  return run(getDeps, async (deps) => {
+    if (!checkRequestOrigin(request.headers, allowedOriginsOf(deps.config))) return csrfFailed();
+    const ip = clientIp(request.headers, deps.config.trustProxy);
+    const limit = await limited(deps, [{ rule: RATE_RULES.emailVerifyConfirmIp, value: ip }]);
+    if (limit) return limit;
+    const body = await readJsonBody(request);
+    if (!body.ok) return body.result;
+    const token = (body.data as { token?: unknown } | null)?.token;
+    if (await confirmEmailVerification(deps, token)) return json(200, { verified: true });
+    return fail(400, 'invalid_or_expired', 'This verification link is invalid or has expired.');
   });
 }
 

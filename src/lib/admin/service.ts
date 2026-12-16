@@ -137,7 +137,10 @@ export async function setStock(repo: AdminRepo, rawId: string, body: unknown): P
   if (!id) return badId();
   const parsed = parseStockUpdate(body);
   if (!parsed.ok) return invalid(parsed.problems);
-  const p = await repo.setStock(id, parsed.stock);
+  const p = await repo.setStock(id, parsed.stock, parsed.expectedStock);
+  if (!p && await repo.findProduct(id)) {
+    return conflict("stock_changed", "Available stock changed. Reload Inventory before updating.");
+  }
   if (!p) return notFound('Product');
   const cat = await repo.findCategory(p.categoryId);
   return done({ product: toAdminProduct(p, cat?.name ?? null) });

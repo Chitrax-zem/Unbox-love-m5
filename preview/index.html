@@ -46,7 +46,7 @@
   </div>
   <div class="preview-note" id="preview-note" hidden>
     <div class="container">
-      <span><strong>Test mode.</strong> Orders and payments use Razorpay’s test environment — no real money is taken.</span>
+      <span><strong>Testing preview.</strong> Online payment availability depends on store configuration.</span>
       <button type="button" data-action="dismiss-note" aria-label="Dismiss notice">×</button>
     </div>
   </div>
@@ -64,6 +64,7 @@
       </nav>
       <div class="header-actions">
         <a class="icon-btn hide-xs" href="#/shop?focus=1" aria-label="Search gifts"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg></a>
+        <a class="icon-btn" href="#/favourites" aria-label="My favourites"><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg></a>
         <a class="icon-btn" href="#/account" id="account-link" aria-label="Account"><svg class="icon" aria-hidden="true"><use href="#i-user"/></svg></a>
         <button class="icon-btn" id="cart-btn" type="button" data-action="drawer-open" aria-label="Open your gift box (cart)" aria-haspopup="dialog">
           <svg class="cart-svg" viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
@@ -84,6 +85,7 @@
       <a href="#/track">Track order</a>
       <a href="#/about">Our story</a>
       <a href="#/contact">Contact</a>
+      <a href="#/favourites">My favourites</a>
       <a href="#/account" id="account-link-m">Login / Register</a>
     </nav>
   </header>
@@ -99,6 +101,7 @@
 
   <script src="js/config.js"></script>
   <script src="js/taxonomy.js"></script>
+  <script src="js/occasion-calendar.js"></script>
   <script src="js/art.js"></script>
   <script src="js/ui.js"></script>
   <script src="js/api.js"></script>

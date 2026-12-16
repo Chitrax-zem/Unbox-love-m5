@@ -21,7 +21,7 @@ mkdir -p "$WORK/src" "$WORK/tests"
 cp -r "$ROOT/src/lib" "$WORK/src/lib"
 # read-only copies: structural tests scan these files (they are never executed or type-checked here)
 cp -r "$ROOT/src/app" "$WORK/src/app"; cp -r "$ROOT/src/server" "$WORK/src/server"; cp -r "$ROOT/scripts" "$WORK/scripts"
-cp -r "$ROOT/tests/unit" "$WORK/tests/unit"; cp -r "$ROOT/tests/frontend" "$WORK/tests/frontend"
+cp -r "$ROOT/tests/unit" "$WORK/tests/unit"; cp -r "$ROOT/tests/helpers" "$WORK/tests/helpers"; cp -r "$ROOT/tests/frontend" "$WORK/tests/frontend"
 cp "$ROOT/.env.example" "$WORK/.env.example"; cp "$ROOT/next.config.ts" "$WORK/next.config.ts"
 ln -s "$TOOLS" "$WORK/node_modules"
 # the project's own compiler options, minus the Next.js plugin, limited to the pure files

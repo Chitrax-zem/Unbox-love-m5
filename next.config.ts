@@ -1,5 +1,33 @@
 import type { NextConfig } from 'next';
 
+// CSP is Report-Only: violations are reported in the browser console but nothing is blocked. Enforce it only after a clean soak.
+// 'unsafe-eval' is needed only by React's development tooling, so it is added solely when !isProd (never in production).
+const isProd = process.env.NODE_ENV === 'production';
+
+const csp = [
+  "default-src 'self'",
+  // Next.js emits inline bootstrap scripts; without a per-request nonce they need 'unsafe-inline'. Tighten to a nonce when enforcing.
+  `script-src 'self' 'unsafe-inline' https://checkout.razorpay.com${isProd ? '' : " 'unsafe-eval'"}`,
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: https://res.cloudinary.com https://*.razorpay.com",
+  "font-src 'self' data:",
+  "connect-src 'self' https://*.razorpay.com",
+  "frame-src 'self' https://*.razorpay.com",
+  "form-action 'self' https://*.razorpay.com",
+  "base-uri 'self'",
+  "frame-ancestors 'none'",
+  "object-src 'none'",
+].join('; ');
+
+const baselineHeaders = [
+  { key: 'X-Content-Type-Options', value: 'nosniff' },
+  { key: 'X-Frame-Options', value: 'DENY' },
+  { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+  { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },
+  { key: 'Strict-Transport-Security', value: 'max-age=15552000' }, // 180 days; no includeSubDomains / preload until the domain is ready for it
+  { key: 'Content-Security-Policy-Report-Only', value: csp },
+];
+
 const config: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false, // don't advertise the framework
@@ -15,6 +43,8 @@ const config: NextConfig = {
       { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
     ];
     return [
+      // Must stay first: applies to every path. Route-specific rules below add Cache-Control / X-Robots-Tag (different keys, so no conflict).
+      { source: '/:path*', headers: baselineHeaders },
       { source: '/admin', headers: privateHeaders },
       { source: '/admin/:path*', headers: privateHeaders },
       { source: '/api/admin/:path*', headers: privateHeaders },
@@ -31,7 +61,7 @@ const config: NextConfig = {
       { source: '/api/cron/:path*', headers: privateHeaders },
     ];
   },
-  // Other security headers and CSP are added in Milestone 8; image domains are not needed (the dashboard uses plain <img>).
+  // Image domains are not needed in next.config (the app uses plain <img>); Cloudinary is allowed in the CSP img-src instead.
 };
 
 export default config;

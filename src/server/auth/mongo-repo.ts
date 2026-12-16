@@ -12,7 +12,15 @@ import { User } from '../models/user';
 
 type Lean = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
-const toUser = (d: Lean): UserRecord => ({ id: String(d._id), name: d.name, email: d.email, role: d.role, createdAt: d.createdAt });
+const toUser = (d: Lean): UserRecord => ({
+  id: String(d._id),
+  name: d.name,
+  email: d.email,
+  role: d.role,
+  emailVerified: d.emailVerified === true,
+  contactVerificationRequired: d.role === 'customer' && d.contactVerificationRequired === true,
+  createdAt: d.createdAt,
+});
 const toUserWithHash = (d: Lean): UserWithHash => ({ ...toUser(d), passwordHash: d.passwordHash });
 const toSession = (d: Lean): SessionRecord => ({
   id: String(d._id), userId: String(d.userId), tokenHash: d.tokenHash, createdAt: d.createdAt,
@@ -33,7 +41,15 @@ function duplicateOf(err: unknown): 'email' | 'role' | 'other' | null {
 export const mongoAuthRepo: AuthRepo = {
   async createCustomer({ name, email, passwordHash }) {
     try {
-      const doc = await User.create({ name, email, passwordHash, role: 'customer' });
+      const doc = await User.create({
+        name,
+        email,
+        passwordHash,
+        role: 'customer',
+        emailVerified: false,
+        emailVerifiedAt: null,
+        contactVerificationRequired: true,
+      });
       return { ok: true, user: toUser(doc.toObject() as Lean) };
     } catch (err) {
       if (duplicateOf(err)) return { ok: false, reason: 'email_taken' };
@@ -43,7 +59,15 @@ export const mongoAuthRepo: AuthRepo = {
 
   async createOwner({ name, email, passwordHash }) {
     try {
-      const doc = await User.create({ name, email, passwordHash, role: 'owner' });
+      const doc = await User.create({
+        name,
+        email,
+        passwordHash,
+        role: 'owner',
+        emailVerified: false,
+        emailVerifiedAt: null,
+        contactVerificationRequired: false,
+      });
       return { ok: true, user: toUser(doc.toObject() as Lean) };
     } catch (err) {
       const dup = duplicateOf(err);

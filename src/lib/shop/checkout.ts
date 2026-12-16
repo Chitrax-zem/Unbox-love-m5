@@ -16,7 +16,9 @@ import { createRazorpayOrder, RazorpayError, type FetchLike } from './razorpay';
 import { expiryReconciler, reconcileRazorpayOrder } from './reconcile';
 import { conflict, done, invalid, unavailable, upstream, type Result } from './result';
 import { parseCheckoutInput } from './schemas';
+import { matchesCheckoutQuote } from './checkout-quote';
 import type { OrderRecord, ShopRepo } from './types';
+import { needsEmailVerification } from '../auth/verification/state';
 
 export type CheckoutCtx = {
   repo: ShopRepo; razorpay: RazorpayConfig | null; shippingFeePaise: number;
@@ -27,7 +29,7 @@ export type CheckoutOutput = { created: boolean; order: CustomerOrder; payment: 
 
 const NOT_CONFIGURED = unavailable('payments_not_configured', 'Online payment is not available right now. Please try again later.');
 const PAY_SETUP_PENDING = upstream('payment_setup_pending', 'We are still setting up your payment with our payment provider. Your items are held for you. Please try again in a minute - you will not be charged twice.');
-const PAY_DOWN = upstream('payment_unavailable', 'We could not start the payment. Nothing was charged and your cart is unchanged. Please try again.');
+const PAY_DOWN = upstream('payment_unavailable', 'We could not start the payment. Your items have been restored where cart limits permit. Review your cart and original order for any missing quantities before starting another checkout.');
 
 function paymentParams(cfg: RazorpayConfig, o: OrderRecord): PaymentParams | null {
   return o.razorpayOrderId ? { keyId: cfg.keyId, razorpayOrderId: o.razorpayOrderId, amountPaise: o.totalPaise, currency: 'INR' } : null;
@@ -40,7 +42,18 @@ function paymentParams(cfg: RazorpayConfig, o: OrderRecord): PaymentParams | nul
  *    released; the order is flagged and the next attempt first LOOKS for an order with our receipt (our order number) and adopts it
  *    instead of creating a second one.
  */
-async function startPayment(ctx: CheckoutCtx, cfg: RazorpayConfig, order: OrderRecord): Promise<Result<OrderRecord>> {
+async function startPayment(ctx: CheckoutCtx, cfg: RazorpayConfig, order: OrderRecord, claimAt: Date): Promise<Result<OrderRecord>> {
+  const claimedOrder = await ctx.repo.findOrder(order.id);
+
+  if (
+    !claimedOrder ||
+    claimedOrder.status !== 'pending_payment' ||
+    claimedOrder.stockState !== 'reserved' ||
+    claimedOrder.paymentStatus === 'paid' ||
+    claimedOrder.razorpayOrderId ||
+    !claimedOrder.paymentInitAt || claimedOrder.paymentInitAt.getTime() !== claimAt.getTime()
+  ) return PAY_SETUP_PENDING;
+
   const pctx = { repo: ctx.repo, razorpay: cfg, now: ctx.now, fetchImpl: ctx.fetchImpl };
   if (order.paymentInitAmbiguous) {
     try {
@@ -66,7 +79,8 @@ async function startPayment(ctx: CheckoutCtx, cfg: RazorpayConfig, order: OrderR
       await ctx.repo.markPaymentInitAmbiguous(order.id);
       return PAY_SETUP_PENDING;
     }
-    await ctx.repo.releaseReservation({ orderId: order.id, reason: 'payment_init_failed', now: ctx.now(), allowAmbiguous: order.paymentInitAmbiguous });
+    const released = await ctx.repo.releaseReservation({ orderId: order.id, reason: 'payment_init_failed', now: ctx.now(), allowAmbiguous: order.paymentInitAmbiguous, expectedPaymentInitAt: claimAt });
+    if (released !== 'released') return PAY_SETUP_PENDING;
     return PAY_DOWN;
   }
 }
@@ -77,7 +91,7 @@ async function resume(ctx: CheckoutCtx, cfg: RazorpayConfig, order: OrderRecord)
   if (current.status === 'pending_payment' && current.stockState === 'reserved' && !current.razorpayOrderId && current.reservationExpiresAt.getTime() > now.getTime()) {
     // Only ONE concurrent request may create the Razorpay order; the others report "payment is being set up" (payment: null).
     if (await ctx.repo.claimPaymentStart({ orderId: current.id, now, staleMs: PAYMENT_INIT_STALE_MS })) {
-      const started = await startPayment(ctx, cfg, current);
+      const started = await startPayment(ctx, cfg, current, now);
       if (!started.ok) return started;
       current = started.data;
     } else {
@@ -85,32 +99,91 @@ async function resume(ctx: CheckoutCtx, cfg: RazorpayConfig, order: OrderRecord)
       if (fresh) current = fresh;
     }
   }
+  if (current.status === 'cancelled' && current.stockState === 'released' && current.paymentStatus !== 'paid') {
+    return conflict('checkout_attempt_closed', 'This checkout attempt has ended. Review your cart and original order for any missing quantities before starting a new checkout.');
+  }
   return done({ created: false, order: toCustomerOrder(current, now), payment: isPayable(current, now) ? paymentParams(cfg, current) : null });
 }
 
-export async function checkout(ctx: CheckoutCtx, user: { id: string; name: string; email: string }, input: unknown): Promise<Result<CheckoutOutput>> {
+/** Compare normalized submitted details with the immutable order snapshot. */
+function matchesCheckout(
+  order: OrderRecord,
+  name: string,
+  phone: string,
+  address: OrderRecord['address'],
+): boolean {
+  return order.customer.name === name &&
+    order.customer.phone === phone &&
+    order.address.line1 === address.line1 &&
+    (order.address.line2 ?? '') === (address.line2 ?? '') &&
+    order.address.city === address.city &&
+    order.address.state === address.state &&
+    order.address.pincode === address.pincode;
+}
+
+export async function checkout(ctx: CheckoutCtx, user: { id: string; name: string; email: string; role: 'customer' | 'owner'; contactVerificationRequired: boolean; emailVerified: boolean }, input: unknown): Promise<Result<CheckoutOutput>> {
   const cfg = ctx.razorpay;
   if (!cfg) return NOT_CONFIGURED;
   const p = parseCheckoutInput(input);
   if (!p.ok) return invalid(p.problems);
   const { idempotencyKey, name, phone, address } = p.value;
 
-  // Free stock from abandoned reservations first (best effort; the scheduled worker is the reliable path).
-  await runExpiry(ctx.repo, ctx.now(), { batch: 20, maxBatches: 1, reconcile: expiryReconciler({ repo: ctx.repo, razorpay: cfg, now: ctx.now, fetchImpl: ctx.fetchImpl }) }).catch(() => undefined);
-
   const existing = await ctx.repo.findOrderByIdempotency(user.id, idempotencyKey);
-  if (existing) return resume(ctx, cfg, existing);
+  if (existing) {
+    if (!matchesCheckout(existing, name, phone, address)) {
+      return conflict('idempotency_conflict', 'This checkout attempt belongs to an order with different details. Review your existing order before trying again.');
+    }
+    return resume(ctx, cfg, existing);
+  }
 
-  const cart = await ctx.repo.getCart(user.id);
+  // Only a genuinely new order is gated. Existing idempotent orders and payment resumes remain accessible.
+  if (needsEmailVerification({ role: user.role, contactVerificationRequired: user.contactVerificationRequired, emailVerified: user.emailVerified })) {
+    return conflict('email_verification_required', 'Please verify your email address before placing a new order.');
+  }
+
+
+  let cart = await ctx.repo.getCart(user.id);
   if (!cart || !cart.items.length) return conflict('cart_empty', 'Your cart is empty.');
-  const products = await ctx.repo.findProducts(cart.items.map((i) => i.productId));
-  const lines = priceLines(cart.items, products);
-  const bad = lines.filter((l) => l.issue !== null);
+  let products = await ctx.repo.findProducts(cart.items.map((i) => i.productId));
+  let lines = priceLines(cart.items, products);
+      // Avoid expiry scans when the current cart has sufficient stock.
+    // Reconcile only when stock is the sole blocking issue.
+    if (
+      lines.some(l => l.issue === 'insufficient_stock') &&
+      lines.every(l => l.issue === null || l.issue === 'insufficient_stock')
+    ) {
+      await runExpiry(ctx.repo, ctx.now(), { batch: 20, maxBatches: 1, reconcile: expiryReconciler({ repo: ctx.repo, razorpay: cfg, now: ctx.now, fetchImpl: ctx.fetchImpl }) }).catch(() => undefined);
+
+      cart = await ctx.repo.getCart(user.id);
+      if (!cart || !cart.items.length) {
+        return conflict('cart_empty', 'Your cart is empty.');
+      }
+
+      products = await ctx.repo.findProducts(cart.items.map(i => i.productId));
+      lines = priceLines(cart.items, products);
+    }
+
+    const bad = lines.filter((l) => l.issue !== null);
   if (bad.length) {
     const problems: Problem[] = bad.map((l) => ({ field: l.productId, reason: l.issue === 'unavailable' ? 'is no longer available' : l.issue === 'quantity_limit' ? 'quantity is above the per-order limit' : `only ${l.stock} in stock` }));
     return conflict('cart_has_issues', 'Some items in your cart are no longer available in the quantity you chose. Please review your cart.', problems);
   }
   const totals = totalsOf(lines, ctx.shippingFeePaise);
+
+  if (!matchesCheckoutQuote(p.value.reviewedQuote, {
+        items: lines.map(l => ({
+          productId: l.productId,
+          quantity: l.quantity,
+          unitPricePaise: l.unitPricePaise,
+        })),
+        shippingPaise: totals.shippingPaise,
+        totalPaise: totals.totalPaise,
+      })) {
+    return conflict(
+      'checkout_quote_changed',
+      'Your cart or prices have changed. Return to your cart and review the updated total before continuing.'
+    );
+  }
   const now = ctx.now();
 
   for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -120,11 +193,26 @@ export async function checkout(ctx: CheckoutCtx, user: { id: string; name: strin
       reservationExpiresAt: new Date(now.getTime() + RESERVATION_MS), now,
     });
     if (r.kind === 'number_taken') continue;
-    if (r.kind === 'existing') return resume(ctx, cfg, r.order);
+    if (r.kind === 'existing') {
+      if (!matchesCheckout(r.order, name, phone, address)) {
+        return conflict('idempotency_conflict', 'This checkout attempt belongs to an order with different details. Review your existing order before trying again.');
+      }
+      return resume(ctx, cfg, r.order);
+    }
     if (r.kind === 'insufficient') return conflict('insufficient_stock', 'Some items just sold out. Please review your cart.', [{ field: r.productId, reason: 'is no longer available in that quantity' }]);
     if (r.kind === 'unavailable') return conflict('product_unavailable', 'A product in your cart changed or is no longer available. Please review your cart.', [{ field: r.productId, reason: 'changed or is unavailable' }]);
     if (r.kind === 'cart_changed') return conflict('cart_changed', 'Your cart changed while you were checking out. Please review it and try again.');
-    const started = await startPayment(ctx, cfg, r.order);
+
+    if (r.kind === 'reservation_limit') {
+      return conflict(
+        'reservation_limit',
+        'You have reached the maximum number of unpaid orders. Please review your pending orders before starting another checkout.'
+      );
+    }
+    const claimAt = r.order.paymentInitAt;
+    if (!claimAt) return PAY_SETUP_PENDING;
+
+    const started = await startPayment(ctx, cfg, r.order, claimAt);
     if (!started.ok) return started;
     return done({ created: true, order: toCustomerOrder(started.data, now), payment: paymentParams(cfg, started.data) });
   }

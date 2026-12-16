@@ -7,7 +7,7 @@
  */
 import type { RazorpayConfig } from './env';
 import {
-  fetchRazorpayPayment, listRazorpayOrdersByReceipt, type FetchLike, type PaymentFacts,
+  fetchRazorpayOrder, fetchRazorpayPayment, listRazorpayOrdersByReceipt, listRazorpayOrderPaymentIds, type FetchLike, type PaymentFacts,
 } from './razorpay';
 import type { ConfirmResult, OrderRecord, PaymentIssueInput, PaymentIssueSource, ShopRepo } from './types';
 
@@ -59,14 +59,31 @@ export async function confirmVerifiedPayment(ctx: PayCtx, order: OrderRecord, pa
   }
   if (verdict.kind === 'not_captured') return verdict;
 
-  const c: ConfirmResult = await ctx.repo.confirmPayment({ orderId: order.id, paymentId, now });
+  const c: ConfirmResult = await ctx.repo.confirmPayment({ orderId: order.id, paymentId, razorpayOrderId, amountPaise: facts.amountPaise, now });
   if (c.kind === 'not_found') return c;
+  if (c.kind === 'association_mismatch') {
+    await ctx.repo.recordPaymentIssue(newIssue({
+      kind: 'payment_mismatch',
+      source, now,
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      razorpayOrderId,
+      razorpayPaymentId: paymentId,
+      expectedAmountPaise: order.totalPaise,
+      actualAmountPaise: facts.amountPaise,
+      currency: facts.currency,
+      detail: 'Stored payment association changed before confirmation',
+    }, issueKey('payment_mismatch', order.id, paymentId)));
+    return { kind: 'mismatch' };
+  }
   const base = { source, now, orderId: order.id, orderNumber: order.orderNumber, razorpayOrderId, razorpayPaymentId: paymentId, expectedAmountPaise: order.totalPaise, actualAmountPaise: facts.amountPaise, currency: 'INR' };
+  if (c.order.razorpayPaymentId !== null && c.order.razorpayPaymentId !== paymentId) {
+    await ctx.repo.recordPaymentIssue(newIssue({ ...base, kind: 'duplicate_payment', detail: 'an additional captured payment exists for an already-paid order: review this payment for refund' }, issueKey('duplicate_payment', order.id, paymentId)));
+    return { kind: 'already_paid', order: c.order };
+  }
+
   if (c.kind === 'late_refund_required') {
     await ctx.repo.recordPaymentIssue(newIssue({ ...base, kind: 'refund_required', detail: 'paid after the reservation expired and the stock is gone: refund the customer' }, issueKey('refund_required', order.id)));
-  } else if (c.kind === 'already_paid' && c.order.razorpayPaymentId !== null && c.order.razorpayPaymentId !== paymentId) {
-    // The order was paid by a DIFFERENT payment already: this money is a second payment for one order.
-    await ctx.repo.recordPaymentIssue(newIssue({ ...base, kind: 'duplicate_payment', detail: 'a second captured payment exists for an order that is already paid: refund one' }, issueKey('duplicate_payment', order.id, paymentId)));
   }
   return { kind: c.kind, order: c.order };
 }
@@ -85,7 +102,32 @@ export async function reconcileRazorpayOrder(ctx: PayCtx, order: OrderRecord, so
   if (found.length === 1 && good.length === 1) {
     await ctx.repo.attachRazorpayOrder(order.id, good[0].id); // conditional; false when already attached (then the stored id wins)
     const stored = await ctx.repo.findOrder(order.id);
-    return { kind: 'attached', razorpayOrderId: stored?.razorpayOrderId ?? good[0].id };
+    if (
+      !stored ||
+      stored.razorpayOrderId !== good[0].id ||
+      stored.totalPaise !== good[0].amountPaise ||
+      stored.orderNumber !== good[0].receipt
+    ) {
+      await ctx.repo.recordPaymentIssue(newIssue({
+        kind: 'payment_order_conflict',
+        source,
+        now: ctx.now(),
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        razorpayOrderId: good[0].id,
+        expectedAmountPaise: order.totalPaise,
+        actualAmountPaise: good[0].amountPaise,
+        currency: good[0].currency,
+        detail: 'Provider order attachment could not be verified',
+      }, issueKey('payment_order_conflict', order.id)));
+
+      return { kind: 'conflict' };
+    }
+
+    return {
+      kind: 'attached',
+      razorpayOrderId: stored.razorpayOrderId,
+    };
   }
   await ctx.repo.recordPaymentIssue(newIssue({
     kind: 'payment_order_conflict', source, now: ctx.now(), orderId: order.id, orderNumber: order.orderNumber,
@@ -99,6 +141,116 @@ export async function reconcileRazorpayOrder(ctx: PayCtx, order: OrderRecord, so
  * For the expiry worker: before an order with an ambiguous Razorpay order creation may be released, ask Razorpay what exists for its
  * receipt. Resolves when it is now safe to release; THROWS (RazorpayError) when Razorpay cannot be asked, and then the order is kept.
  */
+export type ExpiryDecision =
+  | { kind: 'release'; snapshot: OrderRecord }
+  | { kind: 'retain' };
+
+async function reconcileAttachedPayment(
+  ctx: PayCtx,
+  order: OrderRecord,
+): Promise<ExpiryDecision> {
+  const snapshot: OrderRecord = {
+    ...order,
+    paymentInitAt: order.paymentInitAt
+      ? new Date(order.paymentInitAt.getTime())
+      : null,
+  };
+
+  const providerOrderId = snapshot.razorpayOrderId;
+
+  if (!providerOrderId) {
+    return { kind: 'retain' };
+  }
+
+  const facts = await fetchRazorpayOrder(
+    ctx.razorpay,
+    providerOrderId,
+    ctx.fetchImpl,
+  );
+
+  if (
+    facts.id !== providerOrderId ||
+    facts.amountPaise !== order.totalPaise ||
+    facts.currency !== 'INR' ||
+    facts.receipt !== order.orderNumber
+  ) {
+    await ctx.repo.recordPaymentIssue(newIssue({
+      kind: 'payment_order_conflict',
+      source: 'expiry',
+      now: ctx.now(),
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      razorpayOrderId: providerOrderId,
+      expectedAmountPaise: order.totalPaise,
+      actualAmountPaise: facts.amountPaise,
+      currency: facts.currency,
+      detail: 'Provider order association failed expiry validation',
+    }, issueKey('payment_order_conflict', order.id)));
+
+    return { kind: 'retain' };
+  }
+
+  const paymentIds = await listRazorpayOrderPaymentIds(
+    ctx.razorpay,
+    providerOrderId,
+    ctx.fetchImpl,
+  );
+
+  let retain = false;
+
+  for (const paymentId of paymentIds) {
+    const result = await confirmVerifiedPayment(
+      ctx,
+      order,
+      paymentId,
+      providerOrderId,
+      'expiry',
+    );
+
+    if (
+      result.kind !== 'not_captured' ||
+      result.status !== 'failed'
+    ) {
+      retain = true;
+    }
+  }
+
+  if (retain) return { kind: 'retain' };
+
+  return { kind: 'release', snapshot };
+}
+
 export function expiryReconciler(ctx: PayCtx) {
-  return async (order: OrderRecord): Promise<void> => { await reconcileRazorpayOrder(ctx, order, 'expiry'); };
+  return async (order: OrderRecord): Promise<ExpiryDecision> => {
+    if (order.razorpayOrderId) {
+      return reconcileAttachedPayment(ctx, order);
+    }
+
+    const result = await reconcileRazorpayOrder(
+      ctx, order, 'expiry',
+    );
+
+    if (result.kind === 'attached') {
+      const stored = await ctx.repo.findOrder(order.id);
+
+      if (
+        !stored ||
+        stored.razorpayOrderId !== result.razorpayOrderId
+      ) {
+        return { kind: 'retain' };
+      }
+
+      return reconcileAttachedPayment(ctx, stored);
+    }
+
+    if (
+      result.kind === 'none' &&
+      !order.paymentInitAt &&
+      !order.paymentInitAmbiguous
+    ) {
+      return { kind: 'release', snapshot: order };
+    }
+
+    return { kind: 'retain' };
+  };
 }

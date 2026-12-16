@@ -19,9 +19,9 @@ Each order item stores `productId, name, sku, image, quantity, unitPricePaise, l
 `status`: `pending_payment → confirmed → processing → shipped → delivered`, plus `cancelled` and `expired`.
 `paymentStatus`: `pending | paid | failed`. `stockState`: `reserved | committed | released`.
 
-Owner transitions (`PATCH /api/admin/orders/:id`): `confirmed→processing|cancelled`, `processing→shipped|cancelled`, `shipped→delivered`. Everything else is `409 invalid_transition`. `pending_payment` and `expired` are system-managed and can never be set by the owner. Every change is appended to the history with a timestamp, the actor and an optional note, and is applied conditionally on the status that was validated (two simultaneous changes: one wins, the other gets `409 order_changed`).
+Owner transitions (`PATCH /api/admin/orders/:id`): `confirmed→processing|cancelled`, `processing→shipped|cancelled`, `shipped→delivered`. Everything else is `409 invalid_transition`. `pending_payment` and `expired` are system-managed and can never be set by the owner. Every status change is appended to the history with a timestamp, the actor and an optional note, and is applied conditionally on the status that was validated (two simultaneous changes: one wins, the other gets `409 order_changed`).
 
-**Cancelling a paid order does not restock and does not refund** (refunds are outside this milestone).
+Cancelling a paid order does not move stock or money automatically. It creates separate pending owner actions for restocking and refund completion; see section 13 (F3).
 
 ## 5. Stock reservation, expiry and races (the important part)
 1. Checkout, inside **one MongoDB transaction**: same idempotency key → return the existing order; verify the cart version; verify each product is published, in a visible category and still at the priced amount; deduct stock with the guard `stock >= quantity` (so stock can never go below zero, even with many simultaneous buyers); consume the cart; create the order (`pending_payment`, `reserved`, expires in **30 minutes**). Any failure rolls back every deduction.
@@ -112,4 +112,19 @@ Run `npm run db:indexes` (creates `carts`, `orders`, `paymentevents`, `paymentis
 - Expiry report `deferred > 0` for a long time means Razorpay could not be asked (or its keys are missing in the scheduler's environment).
 
 ## 12. Known limitations
-No refunds (flagged for manual refund; resolving an issue does not clear the order's `refundRequired` flag), no order e-mails/notifications, no shipping rates beyond the flat fee, no coupons, no customer-side cancel, no guest cart, no per-variant stock. A payment whose amount, currency, payment id or Razorpay order id does not match the order is never confirmed automatically; it is persisted as a `payment_mismatch` issue (see 6b) for the owner to investigate, and is not merely logged. The minimal `/shop` page is a functional listing, not the redesigned storefront (the preview storefront still has its own mock cart). No CSP yet (M8): Razorpay's script is loaded from `checkout.razorpay.com`.
+No automatic refunds (refunds are handled manually in Razorpay and then recorded by the owner; resolving a payment issue does not clear the order's `refundRequired` flag), no order e-mails/notifications, no shipping rates beyond the flat fee, no coupons, no customer-side cancel, no guest cart, no per-variant stock. A payment whose amount, currency, payment id or Razorpay order id does not match the order is never confirmed automatically; it is persisted as a `payment_mismatch` issue (see 6b) for the owner to investigate, and is not merely logged. The minimal `/shop` page is a functional listing, not the redesigned storefront (the preview storefront still has its own mock cart). No CSP yet (M8): Razorpay's script is loaded from `checkout.razorpay.com`.
+
+
+## 13. Paid-order cancellation resolution (F3)
+
+When an owner cancels a paid order, the order status changes to `cancelled`, but inventory and money are not changed by that status update. The order is marked with `restockStatus=pending_approval` and `refundStatus=pending`.
+
+- **Restock approval is separate.** The owner approves it explicitly. The order and all product stock increments are committed in one MongoDB transaction. A conditional order-state claim prevents duplicate or concurrent approvals from restoring stock twice. If any order product is missing, the transaction rolls back completely.
+- **Refund completion is separate.** The owner completes the refund manually in the Razorpay dashboard, then records the Razorpay refund reference in the admin order page. The application does not call Razorpay's refund API. The order is marked refunded only after that owner action succeeds.
+- Each restock/refund action records its owner id, timestamp and note in dedicated order metadata; refund completion also records the supplied Razorpay refund reference.
+- A payment received after an expired reservation that cannot be fulfilled remains a refund task (`refundStatus=pending`) but does not create a restock task, because its stock was already released.
+- **The two tasks never overwrite each other, in either order.** Approving a restock after a refund was recorded leaves `refundStatus`, `refundReference`, `refundRecordedBy`, `refundRecordedAt` and `refundNote` exactly as they were; recording a refund after a restock leaves the restock record unchanged. A completed refund can never be reopened or replaced (`409 refund_not_pending`).
+- **Older paid cancellations** (cancelled before F3, so without the `restockStatus` / `refundStatus` fields) are shown as restock `pending_approval` and refund `pending`. Approving their restock stores the pending refund explicitly (only when no refund status exists yet), so the refund task does not disappear when the stock is released.
+- **If an order's product no longer exists**, the restock approval is rolled back completely (no unit is credited, the order is unchanged) and the owner gets `409 restock_product_missing`. Restore or recreate the product and approve again.
+
+The owner-only POST endpoints are `/api/admin/orders/:id/restock` and `/api/admin/orders/:id/refund`. Both require the existing session, owner-role and CSRF protections.

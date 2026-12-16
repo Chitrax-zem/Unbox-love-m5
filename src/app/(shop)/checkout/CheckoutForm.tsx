@@ -24,6 +24,15 @@ export function CheckoutForm({ csrf, cart, email, paymentsEnabled }: { csrf: str
     setBusy(true); setError(''); setFields({});
     const r = await api<Out>('POST', '/api/checkout', csrf, {
       idempotencyKey: key.current, name: v('name'), phone: v('phone'),
+      reviewedQuote: {
+        items: cart.lines.map(l => ({
+          productId: l.productId,
+          quantity: l.quantity,
+          unitPricePaise: l.unitPricePaise,
+        })),
+        shippingPaise: cart.shippingPaise,
+        totalPaise: cart.totalPaise,
+      },
       address: { line1: v('line1'), line2: v('line2'), city: v('city'), state: v('state'), pincode: v('pincode') },
     });
     if (!r.ok) { setBusy(false); setFields(problemMap(r.problems)); setError(r.status === 429 ? 'Too many attempts. Please wait a few minutes.' : r.message); return; }

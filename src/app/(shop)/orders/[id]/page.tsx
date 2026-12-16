@@ -35,7 +35,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
       {result ? <p className={`sh-alert sh-alert--${result.kind}`} role="status">{result.text}</p> : null}
       <div className="sh-card">
         <p><Badge value={o.status} /> <Badge value={o.paymentStatus} /> <span className="sh-muted sh-small">Placed {when(o.createdAt)}</span></p>
-        {o.canPay && o.reservationExpiresAt ? <><p className="sh-alert sh-alert--warn">Your items are held until {when(o.reservationExpiresAt)}. Pay before then to keep them.</p><PayNow csrf={g.csrfToken} orderId={o.id} orderNumber={o.orderNumber} prefill={{ name: o.customer.name, contact: o.customer.phone, email: g.user.email }} /></> : null}
+        {o.canResumePayment && o.reservationExpiresAt ? <><p className="sh-alert sh-alert--warn">Your items are held until {when(o.reservationExpiresAt)}. {o.canPay ? "Pay before then to keep them." : "Payment setup is pending. Continue payment to retry safely."}</p><PayNow recovery={!o.canPay} csrf={g.csrfToken} orderId={o.id} orderNumber={o.orderNumber} prefill={{ name: o.customer.name, contact: o.customer.phone, email: g.user.email }} /></> : null}
         <ul className="sh-lines">
           {o.items.map((i) => (
             <li key={i.productId + i.sku} className="sh-line">
@@ -56,6 +56,22 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
         <h2>Delivery</h2>
         <p>{o.customer.name} · {o.customer.phone}<br />{o.address.line1}{o.address.line2 ? `, ${o.address.line2}` : ''}<br />{o.address.city}, {o.address.state} {o.address.pincode}</p>
       </div>
+      {o.refund.status !== 'not_required' ? (
+        <section className="sh-card" aria-label="Refund information">
+          <h2>Refund information</h2>
+          {o.refund.status === 'pending' ? (
+            <p>Refund pending. A refund has not yet been recorded.</p>
+          ) : o.refund.status === 'recorded' ? (
+            <>
+              <p><strong>Refund recorded</strong></p>
+              {o.refund.recordedAt ? <p>Recorded on {when(o.refund.recordedAt)}</p> : null}
+              <p className="sh-muted">This record does not confirm that funds have reached your bank account.</p>
+            </>
+          ) : (
+            <p>Refund information requires review. Please contact us about this order.</p>
+          )}
+        </section>
+      ) : null}
       <div className="sh-card">
         <h2>Progress</h2>
         <ul className="sh-lines">{o.history.map((h, n) => <li key={n} className="sh-line" style={{ gridTemplateColumns: '1fr auto' }}><Badge value={h.status} /><span className="sh-muted sh-small">{when(h.at)}</span></li>)}</ul>
