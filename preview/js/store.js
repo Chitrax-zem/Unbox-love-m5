@@ -6,7 +6,7 @@
  *   UL.auth                                           ->  /api/auth/register | login | logout | me (HTTP-only cookie)
  *
  * STILL LOCAL (no backend exists for these yet):
- *   Wishlist (favourites) -> this browser only (UL.wish in cart.js). There is no enquiry API either,
+ *   Favourites use the server API (UL.wish in cart.js). There is no enquiry API,
  *   so the customise form does not pretend to send anything (see forms.js).
  *   The old sample admin screens were removed; the real admin is the Next.js /admin.
  *
@@ -16,7 +16,7 @@
   const UL = window.UL;
 
   const KEYS = {
-    wish: 'ul_wish_v1',
+    // Favourites are stored on the server.
   };
   UL.KEYS = KEYS;
 
@@ -50,44 +50,93 @@
   };
 
   /* ---------- catalogue (REAL: public GET /api/products, /api/categories) ---------- */
-  const catArt = (slug) => clone(UL.taxonomy.categoryArt[slug] || UL.taxonomy.defaultArt);
+  const catArt = (slug, name) => clone(UL.taxonomy.artFor(slug, name));
 
   /** Maps a backend PublicProduct onto the shape the storefront views already render. */
   UL.mapProduct = (p) => {
-    const stock = p.availability === 'sold_out' ? 0 : p.availability === 'low_stock' ? (p.stockLeft == null ? 1 : p.stockLeft) : UL.config.maxQtyPerLine;
+    const stock = p.availability === 'in_stock' ? UL.config.maxQtyPerLine : p.availability === 'low_stock' && Number.isInteger(p.stockLeft) && p.stockLeft > 0 ? Math.min(p.stockLeft, UL.config.maxQtyPerLine) : 0;
     return {
       _id: p.id, slug: p.slug, name: p.name, description: p.description,
       categorySlug: p.category.slug, categoryName: p.category.name, occasions: p.occasions || [],
       pricePaise: p.pricePaise, comparePricePaise: p.comparePricePaise || null,
       stock, // exact stock is private; the server enforces the real limit on every cart write
       status: 'published', featured: !!p.featured, isNew: !!p.isNew, customizable: !!p.customizable,
-      variants: p.variants || [], details: p.details || {}, images: p.images || [], art: catArt(p.category.slug),
+      variants: p.variants || [], details: p.details || {}, images: p.images || [], art: catArt(p.category.slug, p.category.name),
     };
   };
 
   const cache = new Map(); // id -> mapped product (display data only; prices are re-read from the server cart)
-  const remember = (p) => { const m = UL.mapProduct(p); cache.set(m._id, m); return m; };
+  let sequence = 0;
+  let pending = null;
+  const versions = new Map();
+  const remember = (p, seq) => {
+    const m = UL.mapProduct(p);
+    if ((versions.get(m._id) || 0) > seq) return cache.get(m._id) || null;
+    versions.set(m._id, seq);
+    cache.set(m._id, m);
+    const i = UL.db.products.findIndex(x => x._id === m._id);
+    if (i >= 0) UL.db.products[i] = m;
+    return m;
+  };
+  const forget = (key, seq) => {
+    for (const [id, p] of cache) {
+      if ((id === key || p.slug === key) && (versions.get(id) || 0) <= seq) {
+        versions.set(id, seq); cache.delete(id);
+        UL.db.products = UL.db.products.filter(x => x._id !== id);
+      }
+    }
+  };
 
   UL.catalogue = {
     error: null,
     loaded: false,
-    async load() {
+    loadedAt: null,
+    refreshError: null,
+    async refresh(maxAge = 5000) {
+      if (pending) return pending;
+      if (this.loadedAt !== null && Date.now() - this.loadedAt < maxAge) return true;
+      return this.load();
+    },
+    load() {
+      if (pending) return pending;
+      pending = this.read().catch(() => {
+        this.refreshError = "Could not refresh catalogue.";
+        if (!this.loaded) this.error = this.refreshError;
+        return false;
+      }).finally(() => { pending = null; });
+      return pending;
+    },
+    async read() {
+      const seq = ++sequence;
       const cats = await UL.net.get('/api/categories');
-      if (!cats.ok) { UL.catalogue.error = cats.error.message; return false; }
-      UL.db.categories = cats.data.items.map((c) => ({ ...c, _id: c.slug, visible: true, art: catArt(c.slug) }));
+      if (!cats.ok) { UL.catalogue.refreshError = cats.error.message; if (!UL.catalogue.loaded) UL.catalogue.error = cats.error.message; return false; }
+      const categories = cats.data.items.map((c) => ({ ...c, _id: c.slug, visible: true, art: catArt(c.slug, c.name) }));
       const all = [];
       for (let page = 1; page <= 20; page++) {
         const r = await UL.net.get('/api/products?limit=48&page=' + page);
-        if (!r.ok) { UL.catalogue.error = r.error.message; return false; }
+        if (!r.ok) { UL.catalogue.refreshError = r.error.message; if (!UL.catalogue.loaded) UL.catalogue.error = r.error.message; return false; }
         all.push(...r.data.items);
         const pg = r.data.pagination || {};
         if (!pg.totalPages || page >= pg.totalPages) break;
       }
-      UL.db.products = all.map(remember);
-      UL.catalogue.error = null; UL.catalogue.loaded = true;
+      const fresh = all.map(p => remember(p, seq)).filter(Boolean);
+      // Absence is not proof of deletion when the existing pagination cap is reached.
+      UL.db.categories = categories;
+      UL.db.products = [...new Map(fresh.map(p => [p._id, p])).values()];
+      UL.catalogue.error = null; UL.catalogue.refreshError = null; UL.catalogue.loaded = true; UL.catalogue.loadedAt = Date.now();
       UL.emit('catalogue');
       return true;
     },
+  };
+
+  // Select a published product photo from this category only.
+  UL.categoryImages = (slug) => {
+    for (const p of UL.db.products) {
+      if (p.status !== 'published' || p.categorySlug !== slug) continue;
+      const image = (p.images || []).find((i) => i && typeof i.url === 'string' && /^https?:\/\//i.test(i.url.trim()));
+      if (image) return [image];
+    }
+    return [];
   };
 
   UL.catBySlug = (slug) => UL.db.categories.find((c) => c.slug === slug) || { name: 'Gifts', slug: 'gifts', art: { kind: 'hamper' } };
@@ -95,26 +144,27 @@
   UL.isPurchasable = (p) => !!p && p.status === 'published' && p.stock > 0;
   /** Product details for an id that may not be in the loaded list (e.g. a cart line); null if the server no longer lists it. */
   UL.fetchProduct = async (id) => {
-    const r = await UL.net.get('/api/products/' + encodeURIComponent(id));
-    return r.ok ? remember(r.data.product) : null;
+    try { return await UL.api.getProduct(id); } catch (_) { return null; }
   };
 
   UL.api = {
     async listProducts({ q = '', cat = '', occ = '', sort = 'featured' } = {}) {
+      const seq = ++sequence;
       const qs = new URLSearchParams({ limit: '48', sort });
       if (q.trim()) qs.set('q', q.trim());
       if (cat) qs.set('category', cat);
       if (occ) qs.set('occasion', occ);
       const r = await UL.net.get('/api/products?' + qs);
       if (!r.ok) throw new Error(r.error.message);
-      return r.data.items.map(remember);
+      return r.data.items.map(p => remember(p, seq)).filter(Boolean);
     },
 
     async getProduct(slug) {
+      const seq = ++sequence;
       const r = await UL.net.get('/api/products/' + encodeURIComponent(slug));
-      if (r.status === 404) return null;
+      if (r.status === 404) { forget(slug, seq); return null; }
       if (!r.ok) throw new Error(r.error.message);
-      return remember(r.data.product);
+      return remember(r.data.product, seq);
     },
   };
 

@@ -25,9 +25,24 @@ export default async function AdminOrderPage({ params }: { params: Promise<{ id:
   }
   if (!res.ok) notFound();
   const o = res.data.order;
+
+  const overdueReservation =
+    o.status === 'pending_payment' &&
+    o.stockState === 'reserved' &&
+    o.paymentStatus !== 'paid' &&
+    o.reservationExpiresAt !== null &&
+    new Date(o.reservationExpiresAt).getTime() <= Date.now();
   return (
     <>
       <PageHeader title={`Order ${o.orderNumber}`} subtitle={`Placed ${when(o.createdAt)} · ${o.customer.name} · ${o.customer.email} · ${o.customer.phone}`} />
+      {overdueReservation ? (
+        <p className="adm-alert adm-alert--error" role="alert">
+          <strong>Overdue inventory reservation.</strong>
+          {' '}Stock remains reserved pending safe payment reconciliation.
+          Review payment issues and the current order status.
+          Do not manually increase available stock to compensate.
+        </p>
+      ) : null}
       {o.refundRequired ? <p className="adm-alert adm-alert--error" role="alert"><strong>Refund required.</strong> Complete the refund manually in Razorpay (payment {o.razorpayPaymentId}) before recording it below.</p> : null}
       <div className="adm-card">
         <p><span className="adm-badge">{o.status.replace(/_/g, ' ')}</span> <span className="adm-badge">{o.paymentStatus}</span> <span className="adm-muted adm-small">stock: {o.stockState}</span></p>

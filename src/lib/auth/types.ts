@@ -4,7 +4,16 @@ import type { Role } from './constants';
 import type { PasswordHasher } from './password';
 import type { RateLimiter } from './rate-limit';
 
-export type UserRecord = { id: string; name: string; email: string; role: Role; createdAt: Date };
+export type UserRecord = {
+  id: string;
+  name: string;
+  email: string;
+  role: Role;
+  emailVerified: boolean;
+  /** Explicit opt-in for the new-customer checkout verification gate; absent legacy values are false. */
+  contactVerificationRequired: boolean;
+  createdAt: Date;
+};
 export type UserWithHash = UserRecord & { passwordHash: string };
 
 export type SessionRecord = {
@@ -46,4 +55,5 @@ export type AuthDeps = {
   config: AuthConfig;
   now: () => Date;
   newToken: () => string;
+  verification?: import("./verification/types").EmailVerificationDeps;
 };

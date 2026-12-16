@@ -37,6 +37,7 @@ export const checkoutSchema = z.object({
   name: text('name', 2, 80),
   phone,
   address: addressSchema,
+  reviewedQuote: z.unknown().optional(),
 }).strict();
 export type CheckoutInput = z.infer<typeof checkoutSchema>;
 export const parseCheckoutInput = (d: unknown) => run(checkoutSchema, d);

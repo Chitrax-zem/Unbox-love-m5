@@ -13,7 +13,7 @@
   /* ---------- routes ---------- */
   const ROUTES = [
     ['/', 'home'], ['/shop', 'shop'], ['/product/:slug', 'product'], ['/cart', 'cart'], ['/checkout', 'checkout'],
-    ['/login', 'login'], ['/register', 'register'], ['/forgot-password', 'forgot'], ['/account', 'account'],
+    ['/login', 'login'], ['/register', 'register'], ['/forgot-password', 'forgot'], ['/account', 'account'], ['/favourites', 'favourites'],
     ['/track', 'track'], ['/customize', 'customize'], ['/about', 'about'], ['/contact', 'contact'], ['/policy/:slug', 'policy'],
     ['/order/:id', 'order'],
   ].map(([pattern, view]) => {
@@ -75,7 +75,28 @@
     firstRender = false;
   }
 
-  UL.router = { refresh: () => render({ keepScroll: true }), go: (h) => { location.hash = h; } };
+  const catalogueViews = new Set(['home', 'shop', 'product', 'favourites']);
+  let availabilityRefresh = null;
+  async function refreshAvailability(force = false) {
+    if (!current || !catalogueViews.has(current.viewName)) return false;
+    if (!force && (document.hidden || UL.modal.isOpen() || UL.drawer.isOpen() ||
+        document.activeElement?.matches('input, textarea, select, [contenteditable="true"]'))) return false;
+    if (availabilityRefresh) return availabilityRefresh;
+    const route = location.hash;
+    const started = token;
+    availabilityRefresh = (async () => {
+      const ok = await UL.catalogue.refresh(force ? 0 : 5000);
+      if (route !== location.hash || started !== token) return false;
+      if (!ok) { UL.toast('Could not refresh availability. Please try again.', 'error'); return false; }
+      if (!force && (document.hidden || UL.modal.isOpen() || UL.drawer.isOpen() ||
+          document.activeElement?.matches('input, textarea, select, [contenteditable="true"]'))) return false;
+      await render({ keepScroll: true });
+      return true;
+    })().finally(() => { availabilityRefresh = null; });
+    return availabilityRefresh;
+  }
+
+  UL.router = { refreshAvailability, refresh: () => render({ keepScroll: true }), go: (h) => { location.hash = h; } };
 
   /* ---------- header / footer ---------- */
   function renderLogo() {
@@ -101,9 +122,9 @@
           <a href="${e(b.instagramUrl)}" target="_blank" rel="noopener noreferrer">${UL.icon('insta')} @${e(b.instagramHandle)}</a></div>
         <div><h3>Shop</h3><ul><li><a href="#/shop">All gifts</a></li>${UL.db.categories.filter((c) => c.visible).map((c) => `<li><a href="#/shop?cat=${e(c.slug)}">${e(c.name)}</a></li>`).join('')}</ul></div>
         <div><h3>Help</h3><ul><li><a href="#/customize">Customise a hamper</a></li><li><a href="#/track">Track order</a></li><li><a href="#/account">My account</a></li><li><a href="#/contact">Contact</a></li><li><a href="#/about">Our story</a></li></ul></div>
-        <div><h3>Policies</h3><ul><li><a href="#/policy/shipping">Shipping</a></li><li><a href="#/policy/refunds">Cancellation, returns &amp; refunds</a></li><li><a href="#/policy/privacy">Privacy</a></li><li><a href="#/policy/terms">Terms</a></li><li><a href="#/admin">Admin (preview)</a></li></ul></div>
+        <div><h3>Policies</h3><ul><li><a href="#/policy/shipping">Shipping</a></li><li><a href="#/policy/refunds">Cancellation, returns &amp; refunds</a></li><li><a href="#/policy/privacy">Privacy</a></li><li><a href="#/policy/terms">Terms</a></li></ul></div>
       </div>
-      <div class="footer-bottom"><span>© ${new Date().getFullYear()} Unbox Love</span><a class="link-btn" style="color:#FFE3EA" href="/admin">Owner login</a></div>
+      <div class="footer-bottom"><span>© ${new Date().getFullYear()} Unbox Love</span></div>
     </div>`;
   }
 
@@ -176,15 +197,48 @@
       el.disabled = true;
       const res = await UL.cart.add(id, qty);
       el.disabled = false;
-      if (!res.ok) { UL.toast(res.reason, 'error'); return; }
+      if (!res.ok) {
+        UL.toast(res.reason, 'error');
+        if (res.code === 'insufficient_stock' || res.code === 'product_unavailable') {
+          try { await UL.api.getProduct(id); } catch (_) { /* catalogue refresh retries */ }
+          await refreshAvailability(true);
+        }
+        return;
+      }
       UL.toast(`Added “${p ? p.name : 'item'}” to your box`);
       UL.flyToCart(el);
     },
-    wish(el) {
-      const on = UL.wish.toggle(el.dataset.id);
-      el.classList.toggle('on', on);
-      el.setAttribute('aria-pressed', String(on));
-      if (on) { const r = el.getBoundingClientRect(); UL.burst(r.left + r.width / 2, r.top + r.height / 2, ['💗', '💖']); UL.toast('Saved to favourites'); }
+    async wish(el) {
+      const user = UL.auth.user();
+
+      if (!user) {
+        UL.toast('Please sign in to save favourites');
+        location.hash = '#/login?next=favourites';
+        return;
+      }
+
+      if (user.role !== 'customer') {
+        UL.toast('Customer account required', 'error');
+        return;
+      }
+
+      el.disabled = true;
+
+      try {
+        const r = await UL.wish.toggle(el.dataset.id);
+
+        if (r.stale) return;
+
+        if (!r.ok) {
+          UL.toast(r.reason, 'error');
+          return;
+        }
+
+        UL.toast(r.on ? 'Saved to favourites' : 'Removed from favourites');
+        UL.router.refresh();
+      } finally {
+        el.disabled = false;
+      }
     },
     async 'qty-inc'(el) { const r = await UL.cart.setQty(el.dataset.key, UL.cart.qtyOf(el.dataset.key) + 1); if (!r.ok) UL.toast(r.reason, 'error'); },
     async 'qty-dec'(el) { const r = await UL.cart.setQty(el.dataset.key, UL.cart.qtyOf(el.dataset.key) - 1); if (!r.ok) UL.toast(r.reason, 'error'); },
@@ -254,10 +308,34 @@
     UL.drawer.render();
     if (current && current.viewName === 'cart') UL.router.refresh();
   });
-  UL.on('auth', () => { updateChrome(); UL.drawer.render(); UL.router.refresh(); });
+  UL.on('auth', async () => {
+    UL.cart.reset({ silent: true });
+    const loading = Promise.all([UL.wish.load(), UL.cart.load({ silent: true })]);
+    updateChrome();
+    UL.drawer.render();
+    UL.router.refresh();
+    await loading;
+    updateChrome();
+    UL.drawer.render();
+    UL.router.refresh();
+  });
   UL.on('catalogue', () => { renderFooter(); });
 
-  window.addEventListener('hashchange', () => render());
+  window.addEventListener('hashchange', async () => {
+    const route = location.hash;
+    const path = parseHash().path;
+    if (path === '/' || path === '/shop' || path === '/favourites' || path.startsWith('/product/')) {
+      await UL.catalogue.refresh();
+    }
+    if (path === '/cart' || path === '/checkout') {
+      const result = await UL.cart.load({ silent: true });
+      if (!result.ok && !result.stale) UL.toast(result.reason, 'error');
+      updateChrome(); UL.drawer.render();
+    }
+    if (route === location.hash) render();
+  });
+  window.addEventListener('focus', () => { void refreshAvailability(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) void refreshAvailability(); });
 
   /* ---------- boot ---------- */
   function initSplash() {
@@ -278,7 +356,7 @@
   // real catalogue and this customer's cart, then draw the first page.
   (async () => {
     await UL.auth.load();
-    await Promise.all([UL.catalogue.load(), UL.cart.load()]);
+    await Promise.all([UL.catalogue.load(), UL.cart.load(), UL.wish.load()]);
     updateChrome();
     render();
   })();

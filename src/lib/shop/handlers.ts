@@ -64,7 +64,7 @@ const asOwner = (g: ShopProvider, r: Request, fn: (d: ShopDeps, a: AuthSuccess) 
 
 const uid = (a: AuthSuccess) => a.ctx.user.id;
 const cartCtx = (d: ShopDeps) => ({ repo: d.repo, shippingFeePaise: d.shippingFeePaise });
-const ordersCtx = (d: ShopDeps) => ({ repo: d.repo, now: () => nowOf(d) });
+const ordersCtx = (d: ShopDeps) => ({ repo: d.repo, now: () => nowOf(d), refundEvidenceReader: d.refundEvidenceReader });
 const checkoutCtx = (d: ShopDeps): CheckoutCtx => ({
   repo: d.repo, razorpay: d.razorpay, shippingFeePaise: d.shippingFeePaise, now: () => nowOf(d), fetchImpl: d.fetchImpl,
   newOrderNumber: d.newOrderNumber ?? defaultOrderNumber,
@@ -100,7 +100,7 @@ export const handleCheckout = (g: ShopProvider, r: Request) => asUser(g, r, asyn
   if (limit) return limit;
   const body = await readJsonBody(r, MAX_SHOP_BODY_BYTES);
   if (!body.ok) return body.result;
-  const res = await checkout(checkoutCtx(d), { id: uid(a), name: a.ctx.user.name, email: a.ctx.user.email }, body.data);
+  const res = await checkout(checkoutCtx(d), { id: uid(a), name: a.ctx.user.name, email: a.ctx.user.email, role: a.ctx.user.role, contactVerificationRequired: a.ctx.user.contactVerificationRequired, emailVerified: a.ctx.user.emailVerified }, body.data);
   return res.ok ? json(res.data.created ? 201 : 200, { order: res.data.order, payment: res.data.payment }) : fromResult(res);
 });
 export const handleOrderPayment = (g: ShopProvider, r: Request, orderId: string) => asUser(g, r, async (d, a) => {
@@ -194,7 +194,8 @@ export async function handleExpireReservations(getDeps: ShopProvider, request: R
   if (!bearerMatches(request.headers.get('authorization'), deps.cronSecret)) return fail(401, 'unauthenticated', 'Authentication required.');
   try {
     const reconcile = deps.razorpay ? expiryReconciler({ repo: deps.repo, razorpay: deps.razorpay, now: () => nowOf(deps), fetchImpl: deps.fetchImpl }) : undefined;
-    return json(200, { report: await runExpiry(deps.repo, nowOf(deps), { reconcile }) });
+    const report = await runExpiry(deps.repo, nowOf(deps), { reconcile });
+    return json(report.errors > 0 ? 503 : 200, { report });
   } catch (err) {
     logFailure('expiry', err);
     return fail(500, 'server_error', 'Something went wrong.');

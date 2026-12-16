@@ -13,7 +13,7 @@ export type ApiResult = { status: number; body: unknown; headers: Record<string,
 const OK_HEADERS = { 'Cache-Control': 'public, max-age=0, s-maxage=30, stale-while-revalidate=60' };
 const NO_STORE = { 'Cache-Control': 'no-store' };
 
-const ok = (body: unknown): ApiResult => ({ status: 200, body, headers: OK_HEADERS });
+const ok = (body: unknown): ApiResult => ({ status: 200, body, headers: NO_STORE });
 const fail = (status: number, code: string, message: string, problems?: unknown): ApiResult => ({
   status, body: { error: { code, message, ...(problems ? { problems } : {}) } }, headers: NO_STORE,
 });
@@ -52,5 +52,5 @@ export function handleGetProduct(getRepo: RepoProvider, idOrSlug: string): Promi
 }
 
 export function handleListCategories(getRepo: RepoProvider): Promise<ApiResult> {
-  return guarded(getRepo, async (repo) => ok(await listVisibleCategories(repo)));
+  return guarded(getRepo, async (repo) => ({ status: 200, body: await listVisibleCategories(repo), headers: OK_HEADERS }));
 }

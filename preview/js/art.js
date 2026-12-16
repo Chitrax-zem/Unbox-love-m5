@@ -147,6 +147,53 @@
     return svg(inner);
   };
 
+  /* ---------- Crochet flowers (category art: Crochet Gifts) ---------- */
+  function crochetFlower(x, y, s, petal, centre, stitch) {
+    const petals = [0, 60, 120, 180, 240, 300].map((a) => `<ellipse cx="0" cy="-30" rx="19" ry="31" transform="rotate(${a})" fill="${petal}" stroke="${stitch}" stroke-width="2.4" stroke-dasharray="4 4" stroke-linecap="round"/>`).join('');
+    return `<g transform="translate(${x} ${y}) scale(${s})"><g class="sway">${petals}<circle r="17" fill="${centre}" stroke="${stitch}" stroke-width="2.4" stroke-dasharray="3 3.5"/><circle r="7" fill="${stitch}" opacity=".55"/></g></g>`;
+  }
+
+  UL.art.crochet = (o = {}) => {
+    const { bg = '#FFF1E6', petal = '#F4A9BC', petal2 = '#FFF8F1', petal3 = '#F7B98B', centre = '#FFD98A', stitch = '#B8304E' } = o;
+    let inner = bgRect(bg) + sparkles();
+    inner += `<g stroke="#5E8F63" stroke-width="8" stroke-linecap="round" fill="none"><path d="M128 190 Q150 270 200 340"/><path d="M200 168 L200 340"/><path d="M276 200 Q256 276 200 340"/></g>`;
+    inner += `<path d="M200 300 C160 280 128 288 112 262 C150 250 184 268 200 300Z" fill="#6F9A74"/><path d="M200 306 C240 288 274 296 290 270 C252 258 218 276 200 306Z" fill="#5E8F63"/>`;
+    inner += crochetFlower(128, 168, 0.78, petal2, centre, stitch) + crochetFlower(276, 182, 0.78, petal3, centre, stitch) + crochetFlower(200, 150, 1, petal, centre, stitch);
+    inner += `<path d="M150 322 L250 322 L238 376 Q200 386 162 376Z" fill="#fff" stroke="#F1D5DB" stroke-width="3"/>${bowShape(200, 330, '#8C2F4B', 0.85)}`;
+    return svg(inner, 'crochet');
+  };
+
+  /* ---------- Crochet collection: yarn, granny square, hook (category art: Crochet-Collection) ---------- */
+  UL.art.yarn = (o = {}) => {
+    const { bg = '#EAF3EC', yarn = '#E8708E', yarn2 = '#F2C94C', yarn3 = '#7DB7A1', dark = '#B8304E' } = o;
+    let inner = bgRect(bg) + sparkles();
+    // granny square (nested squares in the collection palette)
+    inner += `<g transform="translate(262 150) rotate(8)"><rect x="-70" y="-70" width="140" height="140" rx="12" fill="${yarn3}"/><rect x="-52" y="-52" width="104" height="104" rx="9" fill="${yarn2}"/><rect x="-34" y="-34" width="68" height="68" rx="7" fill="${yarn}"/><rect x="-16" y="-16" width="32" height="32" rx="5" fill="#FFF8F1"/>
+      <rect x="-70" y="-70" width="140" height="140" rx="12" fill="none" stroke="#fff" stroke-width="2.4" stroke-dasharray="4 5" opacity=".8"/></g>`;
+    // yarn ball
+    inner += `<g transform="translate(140 262)"><g class="sway"><circle r="88" fill="${yarn}"/><g fill="none" stroke="${dark}" stroke-width="3.2" stroke-linecap="round" opacity=".45"><path d="M-70 -30 C-20 -64 40 -64 76 -24"/><path d="M-84 6 C-30 -34 40 -34 86 14"/><path d="M-76 44 C-24 4 38 4 76 52"/><path d="M-52 74 C-8 38 34 38 56 78"/></g><path d="M62 54 C100 96 124 100 150 92" fill="none" stroke="${yarn}" stroke-width="9" stroke-linecap="round"/></g></g>`;
+    // crochet hook
+    inner += `<g transform="translate(250 322) rotate(-28)"><rect x="-86" y="-6" width="172" height="12" rx="6" fill="#D9A86C"/><path d="M86 -6 q16 -2 16 -12 q-1 -6 -8 -4" fill="none" stroke="#D9A86C" stroke-width="9" stroke-linecap="round"/><rect x="-60" y="-9" width="36" height="18" rx="9" fill="#C97B8E"/></g>`;
+    inner += heart(330, 318, 1.5, '#D4607E', 'pop-heart', 10);
+    return svg(inner, 'yarn');
+  };
+
+  /* ---------- Assorted handmade gifts (category art: Handmade Gifts) ---------- */
+  UL.art.handmade = (o = {}) => {
+    const { bg = '#FDF1E3', kraft = '#E3BE8F', twine = '#8C2F4B', glass = '#FFFFFF', pom = ['#F4A9BC', '#FFF8F1', '#E8708E'] } = o;
+    let inner = bgRect(bg) + sparkles();
+    // kraft parcel with twine and a heart tag
+    inner += `<rect x="64" y="196" width="188" height="150" rx="14" fill="${kraft}"/><path d="M158 196 V346 M64 270 H252" stroke="${twine}" stroke-width="7"/>`;
+    inner += `<g transform="translate(158 270)"><circle r="12" fill="${twine}"/></g><path d="M158 258 Q120 214 112 190 M158 258 Q196 214 204 190" fill="none" stroke="${twine}" stroke-width="6" stroke-linecap="round"/>`;
+    inner += `<g transform="translate(222 300) rotate(12)"><rect x="-30" y="-22" width="60" height="44" rx="8" fill="#fff"/><circle cx="-20" cy="-12" r="3.5" fill="${kraft}"/>${heart(4, 2, 1.1, '#D4607E')}</g>`;
+    // jar of hand-made heart pom-poms
+    inner += `<g transform="translate(300 260)"><rect x="-44" y="-86" width="88" height="22" rx="6" fill="#D9A86C"/><path d="M-40 -64 H40 V70 Q40 90 20 90 H-20 Q-40 90 -40 70Z" fill="${glass}" fill-opacity=".75" stroke="#EAD3D8" stroke-width="4"/>
+      ${[[-18, 58, 0], [14, 62, 1], [-4, 34, 2], [-22, 22, 1], [18, 26, 0], [-2, 6, 1]].map(([px, py, k]) => `<circle cx="${px}" cy="${py}" r="14" fill="${pom[k]}"/>`).join('')}</g>`;
+    // little stitched heart cushion
+    inner += `<g transform="translate(138 120) rotate(-8)"><g class="sway">${heart(0, 0, 3.4, '#E8708E')}<path d="M0 -26 C-16 -42 -34 -26 -26 -10 M0 -26 C16 -42 34 -26 26 -10" fill="none" stroke="#fff" stroke-width="2.4" stroke-dasharray="4 4" stroke-linecap="round" opacity=".9"/></g></g>`;
+    return svg(inner, 'handmade');
+  };
+
   /* ---------- Hampers ---------- */
   UL.art.hamper = (o = {}) => {
     const { bg = '#FCE7EA', box = '#F6C1CC', lid = '#D4607E', ribbon = '#FFF8F1', bow = '#8C2F4B', hero = false } = o;

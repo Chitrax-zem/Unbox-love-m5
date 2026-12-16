@@ -1,3 +1,4 @@
+import { MAX_UNPAID_RESERVATIONS } from '../../lib/shop/constants';
 /**
  * MongoDB implementation of ShopRepo.
  *
@@ -20,8 +21,9 @@ import type {
 } from '@/lib/shop/types';
 
 import { StockRestoreError } from '@/lib/shop/errors';
+import { MAX_STOCK } from '@/lib/catalogue/constants';
 
-import type { OrderStatus } from '@/lib/shop/constants';
+import { MAX_LINE_QTY, MAX_CART_LINES, type OrderStatus } from '@/lib/shop/constants';
 
 import type { Lean } from '../catalogue/mongo-repo';
 
@@ -180,35 +182,112 @@ export const mongoShopRepo: ShopRepo = {
   },
 
   async setCartLine(userId, productId, quantity) {
-
     const user = oid(userId), product = oid(productId);
 
     if (quantity <= 0) {
-
-      await Cart.updateOne({ userId: user }, { $pull: { items: { productId: product } }, $inc: { version: 1 } });
-
+      await Cart.updateOne(
+        { userId: user },
+        {
+          $pull: { items: { productId: product } },
+          $inc: { version: 1 },
+        }
+      );
       return;
-
     }
 
-    const set = () => Cart.updateOne({ userId: user, 'items.productId': product }, { $set: { 'items.$.quantity': quantity }, $inc: { version: 1 } });
+    const set = () => Cart.updateOne(
+      { userId: user, 'items.productId': product },
+      {
+        $set: { 'items.$.quantity': quantity },
+        $inc: { version: 1 },
+      }
+    );
 
-    if ((await set()).matchedCount === 1) return;
+    // A competing request may create the cart with a
+    // different product. Retry the entire operation.
+    for (let attempt = 0; attempt < 8; attempt++) {
+      if ((await set()).matchedCount === 1) return;
 
-    try {
+      try {
+        const result = await Cart.updateOne(
+          {
+            userId: user,
+            'items.productId': { $ne: product },
+          },
+          {
+            $push: { items: { productId: product, quantity } },
+            $inc: { version: 1 },
+          },
+          { upsert: true }
+        );
 
-      // Not in the cart yet: push (creating the cart if needed). The unique userId index makes a concurrent create safe.
-
-      await Cart.updateOne({ userId: user, 'items.productId': { $ne: product } }, { $push: { items: { productId: product, quantity } }, $inc: { version: 1 } }, { upsert: true });
-
-    } catch (err) {
-
-      if ((err as { code?: number })?.code !== 11000) throw err;
-
-      await set(); // another request created the cart / line first: set our quantity on it
-
+        if (
+          result.matchedCount === 1 ||
+          result.upsertedCount === 1
+        ) return;
+      } catch (err) {
+        if ((err as { code?: number })?.code !== 11000) {
+          throw err;
+        }
+      }
     }
 
+    throw new Error('Cart update contention: retry required');
+  },
+
+  async compareAndSetCart(userId, expectedVersion, items) {
+    if (
+      items.length > MAX_CART_LINES ||
+      new Set(items.map(i => i.productId)).size !== items.length ||
+      items.some(i =>
+        !Number.isInteger(i.quantity) ||
+        i.quantity < 1 ||
+        i.quantity > MAX_LINE_QTY
+      )
+    ) {
+      throw new Error('Invalid cart replacement');
+    }
+
+    const user = oid(userId);
+    const lines = items.map(i => ({
+      productId: oid(i.productId),
+      quantity: i.quantity,
+    }));
+
+    if (expectedVersion === null) {
+      try {
+        await Cart.create({
+          userId: user,
+          items: lines,
+          version: 1,
+        });
+        return true;
+      } catch (err) {
+        if ((err as { code?: number })?.code === 11000) {
+          return false;
+        }
+        throw err;
+      }
+    }
+
+    const result = await Cart.updateOne(
+      {
+        userId: user,
+        ...(expectedVersion === 0
+          ? { $or: [
+              { version: 0 },
+              { version: { $exists: false } },
+            ] }
+          : { version: expectedVersion }),
+      },
+      {
+        $set: { items: lines },
+        $inc: { version: 1 },
+      },
+      { runValidators: true }
+    );
+
+    return result.matchedCount === 1;
   },
 
   async findProducts(ids) {
@@ -225,7 +304,7 @@ export const mongoShopRepo: ShopRepo = {
 
       id: String(p._id), name: p.name, slug: p.slug, sku: p.sku, pricePaise: p.pricePaise, stock: p.stock ?? 0,
 
-      purchasable: p.status === 'published' && visible.has(String(p.categoryId)),
+      purchasable: p.status === 'published' && visible.has(String(p.categoryId)) && (p.variants === undefined || (Array.isArray(p.variants) && p.variants.length === 0)),
 
       image: p.images?.[0] ? { url: p.images[0].url, alt: p.images[0].alt ?? '' } : null,
 
@@ -251,6 +330,20 @@ export const mongoShopRepo: ShopRepo = {
 
         if (!cart || (cart.version ?? 0) !== d.cartVersion) throw new Rollback<ReserveResult>({ kind: 'cart_changed' });
 
+        // Successful reservations also update the same
+        // customer cart inside this transaction.
+        const held = await Order.countDocuments({
+          userId: user,
+          stockState: 'reserved',
+          paymentStatus: { $ne: 'paid' },
+        }).session(session);
+
+        if (held >= MAX_UNPAID_RESERVATIONS) {
+          throw new Rollback<ReserveResult>({
+            kind: 'reservation_limit',
+          });
+        }
+
         // Everything must still be purchasable at the priced amount (published, visible category, same price)...
 
         const live = (await Product.find({ _id: { $in: d.items.map((i) => oid(i.productId)) } }).session(session).lean()) as Lean[];
@@ -263,7 +356,7 @@ export const mongoShopRepo: ShopRepo = {
 
           const p = byId.get(it.productId);
 
-          if (!p || p.status !== 'published' || !visible.has(String(p.categoryId)) || p.pricePaise !== it.unitPricePaise) throw new Rollback<ReserveResult>({ kind: 'unavailable', productId: it.productId });
+          if (!p || p.status !== 'published' || !visible.has(String(p.categoryId)) || p.pricePaise !== it.unitPricePaise || (p.variants !== undefined && (!Array.isArray(p.variants) || p.variants.length !== 0))) throw new Rollback<ReserveResult>({ kind: 'unavailable', productId: it.productId });
 
         }
 
@@ -271,7 +364,7 @@ export const mongoShopRepo: ShopRepo = {
 
         for (const it of d.items) {
 
-          const r = await Product.updateOne({ _id: oid(it.productId), stock: { $gte: it.quantity } }, { $inc: { stock: -it.quantity } }, { session });
+          const r = await Product.updateOne({ _id: oid(it.productId), stock: { $gte: it.quantity }, status: "published", pricePaise: it.unitPricePaise, $or: [{ variants: { $exists: false } }, { variants: { $size: 0 } }] }, { $inc: { stock: -it.quantity } }, { session });
 
           if (r.modifiedCount !== 1) throw new Rollback<ReserveResult>({ kind: 'insufficient', productId: it.productId }); // rolls back earlier deductions too
 
@@ -279,9 +372,9 @@ export const mongoShopRepo: ShopRepo = {
 
         // The cart is consumed by exactly one checkout: the version we priced from must still be the current one.
 
-        const consumed = await Cart.deleteOne({ userId: user, version: d.cartVersion }, { session });
+        const consumed = await Cart.updateOne({ userId: user, version: d.cartVersion }, { $set: { items: [] }, $inc: { version: 1 } }, { session });
 
-        if (consumed.deletedCount !== 1) throw new Rollback<ReserveResult>({ kind: 'cart_changed' });
+        if (consumed.modifiedCount !== 1) throw new Rollback<ReserveResult>({ kind: 'cart_changed' });
 
         const [created] = await Order.create([{
 
@@ -359,7 +452,18 @@ export const mongoShopRepo: ShopRepo = {
 
     const r = await Order.updateOne(
 
-      { _id: oid(orderId), status: 'pending_payment', razorpayOrderId: null, $or: [{ paymentInitAt: null }, { paymentInitAt: { $lte: new Date(now.getTime() - staleMs) } }] },
+      {
+        _id: oid(orderId),
+        status: 'pending_payment',
+        stockState: 'reserved',
+        paymentStatus: { $ne: 'paid' },
+        reservationExpiresAt: { $gt: now },
+        razorpayOrderId: null,
+        $or: [
+          { paymentInitAt: null },
+          { paymentInitAt: { $lte: new Date(now.getTime() - staleMs) } },
+        ],
+      },
 
       { $set: { paymentInitAt: now } },
 
@@ -435,9 +539,18 @@ export const mongoShopRepo: ShopRepo = {
 
   // ------------------------------------------------------------------ payments
 
-  async confirmPayment({ orderId, paymentId, now }): Promise<ConfirmResult> {
+  async confirmPayment({ orderId, paymentId, razorpayOrderId, amountPaise, now }): Promise<ConfirmResult> {
 
     const id = oid(orderId);
+
+    if (!razorpayOrderId || !Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
+      return { kind: 'association_mismatch' };
+    }
+
+    const association = {
+      razorpayOrderId,
+      totalPaise: amountPaise,
+    };
 
     // 1) The normal path: ONE conditional update. It only matches while the stock is still reserved and unpaid,
 
@@ -445,7 +558,7 @@ export const mongoShopRepo: ShopRepo = {
 
     const won = (await Order.findOneAndUpdate(
 
-      { _id: id, status: 'pending_payment', stockState: 'reserved', paymentStatus: { $ne: 'paid' } },
+      { _id: id, ...association, status: 'pending_payment', stockState: 'reserved', paymentStatus: { $ne: 'paid' } },
 
       { $set: { status: 'confirmed', paymentStatus: 'paid', stockState: 'committed', razorpayPaymentId: paymentId, paidAt: now }, $push: { history: entry('confirmed', now, 'payment', 'Payment received') } },
 
@@ -458,8 +571,11 @@ export const mongoShopRepo: ShopRepo = {
     const current = (await Order.findById(id).lean()) as Lean | null;
 
     if (!current) return { kind: 'not_found' };
+    if (current.razorpayOrderId !== razorpayOrderId || current.totalPaise !== amountPaise) {
+      return { kind: 'association_mismatch' };
+    }
 
-    if (current.paymentStatus === 'paid') return { kind: 'already_paid', order: toOrder(current) };
+    if (current.paymentStatus === 'paid') return { kind: current.refundRequired && current.razorpayPaymentId === paymentId ? 'late_refund_required' : 'already_paid', order: toOrder(current) };
 
     // 2) The hold already expired (stock released) but the customer did pay: re-reserve the stock if it is still there.
 
@@ -469,7 +585,7 @@ export const mongoShopRepo: ShopRepo = {
 
         const claimed = (await Order.findOneAndUpdate(
 
-          { _id: id, status: 'expired', stockState: 'released', paymentStatus: { $ne: 'paid' } },
+          { _id: id, ...association, status: 'expired', stockState: 'released', paymentStatus: { $ne: 'paid' } },
 
           { $set: { status: 'confirmed', paymentStatus: 'paid', stockState: 'committed', razorpayPaymentId: paymentId, paidAt: now }, $push: { history: entry('confirmed', now, 'payment', 'Payment received after the hold expired; stock re-reserved') } },
 
@@ -499,7 +615,7 @@ export const mongoShopRepo: ShopRepo = {
 
     const flagged = (await Order.findOneAndUpdate(
 
-      { _id: id, paymentStatus: { $ne: 'paid' } },
+      { _id: id, ...association, paymentStatus: { $ne: 'paid' } },
 
       { $set: { paymentStatus: 'paid', razorpayPaymentId: paymentId, paidAt: now, refundRequired: true, refundStatus: 'pending' }, $push: { history: entry(current.status, now, 'payment', 'Payment received but the order cannot be fulfilled: refund required') } },
 
@@ -513,7 +629,15 @@ export const mongoShopRepo: ShopRepo = {
 
     const again = (await Order.findById(id).lean()) as Lean | null;
 
-    return again ? { kind: again.refundRequired ? 'late_refund_required' : 'already_paid', order: toOrder(again) } : { kind: 'not_found' };
+    if (!again) return { kind: 'not_found' };
+    if (
+      again.razorpayOrderId !== razorpayOrderId ||
+      again.totalPaise !== amountPaise ||
+      again.paymentStatus !== 'paid'
+    ) {
+      return { kind: 'association_mismatch' };
+    }
+    return { kind: again.refundRequired && again.razorpayPaymentId === paymentId ? 'late_refund_required' : 'already_paid', order: toOrder(again) };
 
   },
 
@@ -661,7 +785,7 @@ export const mongoShopRepo: ShopRepo = {
 
   },
 
-  async releaseReservation({ orderId, reason, now, allowAmbiguous }): Promise<ReleaseResult> {
+  async releaseReservation({ orderId, reason, now, allowAmbiguous, expectedPaymentInitAt, expirySnapshot }): Promise<ReleaseResult> {
 
     const id = oid(orderId);
 
@@ -687,7 +811,30 @@ export const mongoShopRepo: ShopRepo = {
 
           // Razorpay may hold an order we never saw (creation timed out): do not release until that was reconciled.
 
-          ...(allowAmbiguous ? {} : { $nor: [{ paymentInitAmbiguous: true, razorpayOrderId: null }] }),
+          ...(reason === 'expired'
+            ? expirySnapshot &&
+              expirySnapshot.id === orderId &&
+              expirySnapshot.razorpayOrderId &&
+              !expirySnapshot.paymentInitAmbiguous &&
+              expirySnapshot.paymentStatus !== 'paid'
+              ? {
+                  razorpayOrderId: expirySnapshot.razorpayOrderId,
+                  paymentInitAt: expirySnapshot.paymentInitAt,
+                  paymentInitAmbiguous: { $ne: true },
+                  $and: [
+                    { paymentStatus: expirySnapshot.paymentStatus },
+                  ],
+                }
+              : {
+                  razorpayOrderId: null,
+                  paymentInitAt: null,
+                  paymentInitAmbiguous: { $ne: true },
+                }
+            : {
+                razorpayOrderId: null,
+                paymentInitAmbiguous: { $ne: true },
+                paymentInitAt: expectedPaymentInitAt ?? null,
+              }),
 
         },
 
@@ -707,7 +854,14 @@ export const mongoShopRepo: ShopRepo = {
 
         if (pending && reason === 'expired' && o.reservationExpiresAt > now) return 'not_due';
 
-        if (pending && o.paymentInitAmbiguous === true && o.razorpayOrderId == null && !allowAmbiguous) return 'ambiguous';
+        if (
+          pending &&
+          (
+            o.razorpayOrderId != null ||
+            o.paymentInitAmbiguous === true ||
+            (reason === 'expired' && o.paymentInitAt != null)
+          )
+        ) return 'ambiguous';
 
         return 'not_pending';
 
@@ -719,10 +873,73 @@ export const mongoShopRepo: ShopRepo = {
 
       for (const it of claimed.items as Lean[]) {
 
-        const r = await Product.updateOne({ _id: it.productId }, { $inc: { stock: it.quantity } }, { session });
+        const r = await Product.updateOne({ _id: it.productId, stock: { $lte: MAX_STOCK - it.quantity } }, { $inc: { stock: it.quantity } }, { session });
 
         if (r.matchedCount !== 1 || r.modifiedCount !== 1) throw new StockRestoreError(orderId, String(it.productId));
 
+      }
+
+      if (reason === 'payment_init_failed') {
+        let cart = await Cart.findOne({
+          userId: claimed.userId,
+        }).session(session);
+
+        if (!cart) {
+          cart = new Cart({
+            userId: claimed.userId,
+            items: [],
+            version: Date.now(),
+          });
+        }
+
+        let omitted = 0;
+
+        for (const item of claimed.items as Lean[]) {
+          const existing = cart.items.find(
+            (line) => String(line.productId) === String(item.productId),
+          );
+
+          if (existing) {
+            const restored = Math.min(
+              item.quantity,
+              Math.max(0, MAX_LINE_QTY - existing.quantity),
+            );
+
+            existing.quantity += restored;
+            omitted += item.quantity - restored;
+          } else if (cart.items.length < MAX_CART_LINES) {
+            const restored = Math.min(item.quantity, MAX_LINE_QTY);
+
+            cart.items.push({
+              productId: oid(String(item.productId)),
+              quantity: restored,
+            });
+
+            omitted += item.quantity - restored;
+          } else {
+            omitted += item.quantity;
+          }
+        }
+
+        cart.version += 1;
+        await cart.save({ session });
+
+        await Order.updateOne(
+          { _id: id },
+          {
+            $push: {
+              history: entry(
+                target,
+                now,
+                'system',
+                omitted > 0
+                  ? `Cart partially restored; ${omitted} units exceeded cart limits. Review original order.`
+                  : 'Original checkout items restored to cart',
+              ),
+            },
+          },
+          { session },
+        );
       }
 
       return 'released';
@@ -775,7 +992,7 @@ export const mongoShopRepo: ShopRepo = {
 
       for (const it of claimed.items as Lean[]) {
 
-        const r = await Product.updateOne({ _id: it.productId }, { $inc: { stock: it.quantity } }, { session });
+        const r = await Product.updateOne({ _id: it.productId, stock: { $lte: MAX_STOCK - it.quantity } }, { $inc: { stock: it.quantity } }, { session });
 
         if (r.matchedCount !== 1 || r.modifiedCount !== 1) throw new StockRestoreError(orderId, String(it.productId));
 
@@ -803,11 +1020,11 @@ export const mongoShopRepo: ShopRepo = {
 
   },
 
-  async recordOrderRefund({ orderId, ownerId, reference, note, now }) {
+  async recordOrderRefund({ orderId, ownerId, reference, note, now, expectedPaymentId, expectedAmountPaise }) {
 
     const doc = (await Order.findOneAndUpdate(
 
-      { _id: oid(orderId), paymentStatus: 'paid', razorpayPaymentId: { $type: 'string' }, $or: [
+      { _id: oid(orderId), paymentStatus: 'paid', razorpayPaymentId: expectedPaymentId, totalPaise: expectedAmountPaise, $or: [
 
         { refundRequired: true, refundStatus: 'pending' },
 

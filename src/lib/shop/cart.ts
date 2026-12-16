@@ -18,34 +18,88 @@ export async function viewCart(ctx: CartCtx, userId: string): Promise<CartView> 
   return { lines, ...totals, canCheckout: lines.length > 0 && lines.every((l) => l.issue === null), version: cart?.version ?? 0 };
 }
 
+const CART_WRITE_ATTEMPTS = 24;
+
 export async function addItem(ctx: CartCtx, userId: string, input: unknown): Promise<Result<CartView>> {
   const p = parseAddToCart(input);
   if (!p.ok) return invalid(p.problems);
   const { productId, quantity } = p.value;
-  const [product] = await ctx.repo.findProducts([productId]);
-  if (!product || !product.purchasable) return conflict('product_unavailable', 'This product is not available.');
-  const cart = await ctx.repo.getCart(userId);
-  const existing = cart?.items.find((i) => i.productId === productId)?.quantity ?? 0;
-  if (!existing && (cart?.items.length ?? 0) >= MAX_CART_LINES) return conflict('cart_full', `A cart can hold at most ${MAX_CART_LINES} different products.`);
-  const next = existing + quantity;
-  if (next > MAX_LINE_QTY) return conflict('quantity_limit', `You can buy at most ${MAX_LINE_QTY} of one product per order.`);
-  if (next > product.stock) return conflict('insufficient_stock', product.stock > 0 ? `Only ${product.stock} left in stock.` : 'This product is out of stock.');
-  await ctx.repo.setCartLine(userId, productId, next);
-  return done(await viewCart(ctx, userId));
+
+  for (let attempt = 0; attempt < CART_WRITE_ATTEMPTS; attempt++) {
+    const cart = await ctx.repo.getCart(userId);
+    const [product] = await ctx.repo.findProducts([productId]);
+
+    if (!product || !product.purchasable) {
+      return conflict('product_unavailable', 'This product is not available.');
+    }
+
+    const items = (cart?.items ?? []).map(i => ({ ...i }));
+    const existing = items.find(i => i.productId === productId);
+
+    if (!existing && items.length >= MAX_CART_LINES) {
+      return conflict('cart_full', `A cart can hold at most ${MAX_CART_LINES} different products.`);
+    }
+
+    const next = (existing?.quantity ?? 0) + quantity;
+
+    if (next > MAX_LINE_QTY) {
+      return conflict('quantity_limit', `You can buy at most ${MAX_LINE_QTY} of one product per order.`);
+    }
+
+    if (next > product.stock) {
+      return conflict('insufficient_stock', product.stock > 0 ? `Only ${product.stock} left in stock.` : 'This product is out of stock.');
+    }
+
+    if (existing) {
+      existing.quantity = next;
+    } else {
+      items.push({ productId, quantity: next });
+    }
+
+    if (await ctx.repo.compareAndSetCart(userId, cart?.version ?? null, items)) {
+      return done(await viewCart(ctx, userId));
+    }
+  }
+
+  return conflict('cart_changed', 'Your cart changed. Please refresh and try again.');
 }
 
 export async function setQuantity(ctx: CartCtx, userId: string, rawProductId: string, input: unknown): Promise<Result<CartView>> {
   const productId = normaliseOrderId(rawProductId);
   if (!productId) return invalid([{ field: 'productId', reason: 'must be a valid id' }], 'invalid_identifier', 'The identifier is not valid.');
+
   const p = parseSetQuantity(input);
   if (!p.ok) return invalid(p.problems);
-  const cart = await ctx.repo.getCart(userId);
-  if (!cart?.items.some((i) => i.productId === productId)) return notFound('Cart item');
-  const [product] = await ctx.repo.findProducts([productId]);
-  if (!product || !product.purchasable) return conflict('product_unavailable', 'This product is not available.');
-  if (p.value.quantity > product.stock) return conflict('insufficient_stock', product.stock > 0 ? `Only ${product.stock} left in stock.` : 'This product is out of stock.');
-  await ctx.repo.setCartLine(userId, productId, p.value.quantity);
-  return done(await viewCart(ctx, userId));
+
+  for (let attempt = 0; attempt < CART_WRITE_ATTEMPTS; attempt++) {
+    const cart = await ctx.repo.getCart(userId);
+
+    if (!cart || !cart.items.some(i => i.productId === productId)) {
+      return notFound('Cart item');
+    }
+
+    const [product] = await ctx.repo.findProducts([productId]);
+
+    if (!product || !product.purchasable) {
+      return conflict('product_unavailable', 'This product is not available.');
+    }
+
+    if (p.value.quantity > product.stock) {
+      return conflict('insufficient_stock', product.stock > 0 ? `Only ${product.stock} left in stock.` : 'This product is out of stock.');
+    }
+
+    const items = cart.items.map(i =>
+      i.productId === productId
+        ? { ...i, quantity: p.value.quantity }
+        : { ...i }
+    );
+
+    if (await ctx.repo.compareAndSetCart(userId, cart.version, items)) {
+      return done(await viewCart(ctx, userId));
+    }
+  }
+
+  return conflict('cart_changed', 'Your cart changed. Please refresh and try again.');
 }
 
 /** Removing is always allowed and idempotent (also for products that were archived since). */

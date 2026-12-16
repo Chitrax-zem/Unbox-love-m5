@@ -1,3 +1,4 @@
+import { checkRefundEvidence, type RefundEvidenceReader } from './refund-evidence';
 /** Order reads (customer and owner), DTOs, and the owner's status transitions. */
 import { ADMIN_TRANSITIONS, type OrderStatus } from './constants';
 import { buildPagination, type Pagination } from '../admin/pagination';
@@ -6,13 +7,19 @@ import { conflict, done, invalid, notFound, type Result } from './result';
 import { normaliseOrderId, parseOrderListQuery, parseStatusUpdate, parseRestockApproval, parseRefundRecord } from './schemas';
 import type { OrderItem, OrderRecord, ShopRepo } from './types';
 
+export type CustomerRefund = {
+  status: 'not_required' | 'pending' | 'recorded' | 'review_required';
+  recordedAt: string | null;
+};
+
 export type CustomerOrder = {
+  refund: CustomerRefund;
   id: string; orderNumber: string; status: OrderStatus; paymentStatus: OrderRecord['paymentStatus'];
   items: OrderItem[]; subtotalPaise: number; shippingPaise: number; totalPaise: number;
   customer: { name: string; phone: string }; address: OrderRecord['address'];
   history: { status: OrderStatus; at: string }[]; createdAt: string; paidAt: string | null;
   /** Only while unpaid: when the held stock is released. */
-  reservationExpiresAt: string | null; canPay: boolean;
+  reservationExpiresAt: string | null; canPay: boolean; canResumePayment: boolean;
 };
 export type AdminOrder = Omit<CustomerOrder, 'history'> & {
   userId: string; customer: { name: string; phone: string; email: string };
@@ -24,16 +31,70 @@ export type AdminOrder = Omit<CustomerOrder, 'history'> & {
 };
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
+export const canResumePayment = (o: OrderRecord, now: Date) =>
+  o.status === 'pending_payment' &&
+  o.stockState === 'reserved' &&
+  o.paymentStatus !== 'paid' &&
+  o.reservationExpiresAt.getTime() > now.getTime();
+
 export const isPayable = (o: OrderRecord, now: Date) =>
   o.status === 'pending_payment' && o.stockState === 'reserved' && o.paymentStatus !== 'paid' && o.razorpayOrderId !== null && o.reservationExpiresAt.getTime() > now.getTime();
 
+function customerRefund(o: OrderRecord): CustomerRefund {
+  const review: CustomerRefund = {
+    status: 'review_required', recordedAt: null,
+  };
+
+  const hasRecord = o.refundRecordedAt != null ||
+    o.refundReference != null ||
+    o.refundRecordedBy != null;
+
+  if (o.refundStatus === 'refunded') {
+    if (o.paymentStatus !== 'paid' ||
+        o.refundRequired !== false ||
+        !(o.refundRecordedAt instanceof Date) ||
+        !Number.isFinite(o.refundRecordedAt.getTime())) {
+      return review;
+    }
+
+    return {
+      status: 'recorded',
+      recordedAt: o.refundRecordedAt.toISOString(),
+    };
+  }
+
+  if (hasRecord) return review;
+
+  if (o.refundRequired === true) {
+    if (o.paymentStatus !== 'paid') return review;
+
+    if (o.refundStatus === 'pending' ||
+        o.refundStatus === 'not_required' ||
+        o.refundStatus == null) {
+      return { status: 'pending', recordedAt: null };
+    }
+
+    return review;
+  }
+
+  if (o.refundStatus === 'pending') return review;
+
+  if (o.refundRequired === false &&
+      (o.refundStatus === 'not_required' ||
+       o.refundStatus == null)) {
+    return { status: 'not_required', recordedAt: null };
+  }
+
+  return review;
+}
+
 export function toCustomerOrder(o: OrderRecord, now: Date): CustomerOrder {
   return {
-    id: o.id, orderNumber: o.orderNumber, status: o.status, paymentStatus: o.paymentStatus, items: o.items,
+    refund: customerRefund(o), id: o.id, orderNumber: o.orderNumber, status: o.status, paymentStatus: o.paymentStatus, items: o.items,
     subtotalPaise: o.subtotalPaise, shippingPaise: o.shippingPaise, totalPaise: o.totalPaise,
     customer: { name: o.customer.name, phone: o.customer.phone }, address: o.address,
     history: o.history.map((h) => ({ status: h.status, at: h.at.toISOString() })), createdAt: o.createdAt.toISOString(), paidAt: iso(o.paidAt),
-    reservationExpiresAt: o.status === 'pending_payment' ? o.reservationExpiresAt.toISOString() : null, canPay: isPayable(o, now),
+    reservationExpiresAt: o.status === 'pending_payment' ? o.reservationExpiresAt.toISOString() : null, canPay: isPayable(o, now), canResumePayment: canResumePayment(o, now),
   };
 }
 export function toAdminOrder(o: OrderRecord, now: Date): AdminOrder {
@@ -48,7 +109,7 @@ export function toAdminOrder(o: OrderRecord, now: Date): AdminOrder {
   };
 }
 
-export type OrdersCtx = { repo: ShopRepo; now: () => Date };
+export type OrdersCtx = { repo: ShopRepo; now: () => Date; refundEvidenceReader?: RefundEvidenceReader };
 
 /** Customers only ever query with their OWN user id; another customer's order is a plain 404 (no existence leak). */
 export async function listMyOrders(ctx: OrdersCtx, userId: string, params: URLSearchParams): Promise<Result<{ items: CustomerOrder[]; pagination: Pagination }>> {
@@ -137,7 +198,39 @@ export async function recordOrderRefund(ctx: OrdersCtx, rawId: string, ownerId: 
     return conflict('refund_not_pending', 'This order is not waiting for a refund to be recorded.');
   }
   const now = ctx.now();
-  const updated = await ctx.repo.recordOrderRefund({ orderId: id, ownerId, reference: p.value.reference, note: p.value.note, now });
+  const evidence = await checkRefundEvidence(
+    {
+      refundId: p.value.reference,
+      paymentId: current.razorpayPaymentId,
+      amountPaise: current.totalPaise,
+    },
+    ctx.refundEvidenceReader,
+  );
+
+  if (!evidence.ok) {
+    return conflict(
+      evidence.code,
+      'Refund completion could not be verified. The refund remains pending.',
+    );
+  }
+
+  const latest = await ctx.repo.findOrder(id);
+
+  if (
+    !latest ||
+    latest.paymentStatus !== 'paid' ||
+    !latest.refundRequired ||
+    latest.refundStatus !== 'pending' ||
+    latest.razorpayPaymentId !== current.razorpayPaymentId ||
+    latest.totalPaise !== current.totalPaise
+  ) {
+    return conflict(
+      'order_changed',
+      'The order changed during refund verification. Reload and try again.',
+    );
+  }
+
+  const updated = await ctx.repo.recordOrderRefund({ orderId: id, ownerId, reference: evidence.refundId, note: p.value.note, now: ctx.now(), expectedPaymentId: current.razorpayPaymentId, expectedAmountPaise: evidence.amountPaise });
   if (!updated) return conflict('order_changed', 'This order was changed by someone else. Reload and try again.');
   return done({ order: toAdminOrder(updated, now) });
 }

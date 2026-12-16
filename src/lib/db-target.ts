@@ -1,7 +1,9 @@
-﻿/**
+/**
  * Selects the MongoDB target for the current deployment.
  * Preview must never connect to the Production or a local MongoDB host.
  */
+import { pointsAtLocalHost, pointsAtProduction } from './mongo-host';
+
 export type MongoEnvironment = {
   VERCEL_ENV?: 'development' | 'preview' | 'production';
   PREVIEW_MONGODB_URI?: string;
@@ -14,24 +16,7 @@ export type MongoTarget = {
   dbName: string;
 };
 
-const PREVIEW_DB_NAME = 'unbox_love_test_shop';
-const PRODUCTION_MONGO_HOST = 'cluster0.cs55qvs.mongodb.net';
-
-function mongoHost(uri: string): string {
-  const match = /^mongodb(?:\+srv)?:\/\/(?:[^@/]*@)?(?:\[([^\]]+)\]|([^/?#:]+))/.exec(uri);
-  return (match?.[1] || match?.[2] || '').toLowerCase();
-}
-
-function isLocalHost(host: string): boolean {
-  return (
-    host === 'localhost' ||
-    /^127(?:\.\d{1,3}){3}$/.test(host) ||
-    host === '::1' ||
-    host === '0.0.0.0' ||
-    host.endsWith('.localhost') ||
-    host.endsWith('.local')
-  );
-}
+export const PREVIEW_DB_NAME = 'unbox_love_preview';
 
 export function resolveMongoTarget(env: MongoEnvironment): MongoTarget {
   if (env.VERCEL_ENV === 'preview') {
@@ -41,13 +26,11 @@ export function resolveMongoTarget(env: MongoEnvironment): MongoTarget {
       );
     }
 
-    const host = mongoHost(env.PREVIEW_MONGODB_URI);
-
-    if (host === PRODUCTION_MONGO_HOST) {
+    if (pointsAtProduction(env.PREVIEW_MONGODB_URI)) {
       throw new Error('Preview MongoDB host must not be the Production host');
     }
 
-    if (isLocalHost(host)) {
+    if (pointsAtLocalHost(env.PREVIEW_MONGODB_URI)) {
       throw new Error('Preview MongoDB host must not be local');
     }
 
@@ -66,5 +49,3 @@ export function resolveMongoTarget(env: MongoEnvironment): MongoTarget {
     dbName: env.MONGODB_DB_NAME,
   };
 }
-
-

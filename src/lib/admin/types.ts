@@ -56,7 +56,7 @@ export interface AdminRepo {
   /** Deletes only if the product is NOT published (atomic). Returns whether a document was removed. */
   deleteProductIfNotPublished(id: string): Promise<boolean>;
   /** Atomic absolute stock update; null when the product does not exist. */
-  setStock(id: string, stock: number): Promise<StoredProduct | null>;
+  setStock(id: string, stock: number, expectedStock?: number): Promise<StoredProduct | null>;
 
   listCategories(c: AdminCategoryCriteria): Promise<{ items: StoredCategory[]; total: number }>;
   /** Every category (small collection) — used for name lookups and existence checks. */

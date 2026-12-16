@@ -17,17 +17,18 @@ import type { StoredCategory } from './types';
 
 export const stockUpdateSchema = z
   .object({
+    expectedStock: z.number().int().min(0).max(MAX_STOCK),
     stock: z.number('must be a number').int('must be a whole number').min(0, 'cannot be negative').max(MAX_STOCK, `must be at most ${MAX_STOCK}`),
   })
   .strict();
 
-export function parseStockUpdate(data: unknown): { ok: true; stock: number } | { ok: false; problems: Problem[] } {
+export function parseStockUpdate(data: unknown): { ok: true; stock: number; expectedStock: number } | { ok: false; problems: Problem[] } {
   const r = stockUpdateSchema.safeParse(data);
-  return r.success ? { ok: true, stock: r.data.stock } : { ok: false, problems: problemsFrom(r.error) };
+  return r.success ? { ok: true, stock: r.data.stock, expectedStock: r.data.expectedStock } : { ok: false, problems: problemsFrom(r.error) };
 }
 
 export const EDITABLE_PRODUCT_KEYS = [
-  'name', 'slug', 'sku', 'description', 'categoryId', 'occasions', 'pricePaise', 'comparePricePaise', 'stock', 'status',
+  'name', 'slug', 'sku', 'description', 'categoryId', 'occasions', 'pricePaise', 'comparePricePaise', 'status',
   'featured', 'isNewArrival', 'customizable', 'variants', 'details', 'images',
 ] as const;
 export const EDITABLE_CATEGORY_KEYS = ['name', 'slug', 'description', 'visible', 'order'] as const;

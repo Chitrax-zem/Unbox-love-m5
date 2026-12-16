@@ -1,5 +1,5 @@
 /*
- * Cart (REAL, server-side) + wishlist (this browser only).
+ * Cart and favourites (REAL, server-side).
  *
  * The cart lives in the backend, one per signed-in customer:
  *   GET    /api/cart                     -> CartView
@@ -20,6 +20,17 @@
   const KEYS = UL.KEYS;
 
   let view = null; // CartView | null
+  let account = null;
+  let generation = 0;
+  let queue = Promise.resolve();
+  const customer = () => { const u = UL.auth.user(); return u && u.role === 'customer' ? u.id : null; };
+  const syncAccount = () => {
+    const id = customer();
+    if (id !== account) { account = id; generation++; view = null; queue = Promise.resolve(); }
+    return id;
+  };
+  const valid = (id, gen) => syncAccount() === id && generation === gen;
+  const stale = () => ({ ok: false, stale: true, reason: 'Cart changed. Please try again.' });
 
   const apply = (data) => { if (data && Array.isArray(data.lines)) { view = data; return true; } return false; };
 
@@ -33,44 +44,60 @@
     };
   };
 
-  const done = (r) => {
-    if (r.ok) { apply(r.data); UL.emit('cart'); return { ok: true }; }
-    return { ok: false, status: r.status, code: r.error.code, reason: r.error.message };
+  const perform = (request, silent = false) => {
+    const id = syncAccount(), gen = generation;
+    if (!id) return Promise.resolve({ ok: false, needsLogin: true, reason: 'Please log in to use your box.' });
+    const task = queue.then(async () => {
+      if (!valid(id, gen)) return stale();
+      const r = await request();
+      if (!valid(id, gen)) return stale();
+      if (r.ok && apply(r.data)) {
+
+        if (!silent) UL.emit('cart');
+        return { ok: true };
+      }
+      if (r.status === 401) { view = null; if (!silent) UL.emit('cart'); }
+      return { ok: false, status: r.status, code: r.error?.code, reason: r.error?.message || 'Could not refresh your box.' };
+    });
+    queue = task.catch(() => {});
+    return task;
   };
 
   UL.cart = {
-    /** Loads the signed-in customer's cart from the server (or empties the local view when signed out). */
-    async load() {
-      if (!UL.auth.user()) { view = null; UL.emit('cart'); return { ok: true }; }
-      const r = await UL.net.get('/api/cart');
-      if (r.ok) { apply(r.data); UL.emit('cart'); return { ok: true }; }
-      if (r.status === 401) { view = null; UL.emit('cart'); }
-      return { ok: false, reason: r.error.message };
+    async load({ silent = false } = {}) {
+      if (!syncAccount()) { if (!silent) UL.emit('cart'); return { ok: true }; }
+      return perform(() => UL.net.get('/api/cart'), silent);
     },
-    reset() { view = null; UL.emit('cart'); },
-
+    reset({ silent = false } = {}) {
+      generation++; view = null; account = customer(); queue = Promise.resolve();
+      if (!silent) UL.emit('cart');
+    },
     async add(productId, qty = 1) {
-      if (!UL.auth.user()) return { ok: false, needsLogin: true, reason: 'Please log in to add items to your box.' };
       qty = Math.max(1, Math.floor(Number(qty) || 1));
-      return done(await UL.net.post('/api/cart/items', { productId, quantity: qty }));
+      return perform(() => UL.net.post('/api/cart/items', { productId, quantity: qty }));
     },
     async setQty(productId, qty) {
       qty = Math.floor(Number(qty) || 0);
       if (qty <= 0) return this.remove(productId);
-      return done(await UL.net.patch('/api/cart/items/' + encodeURIComponent(productId), { quantity: qty }));
+      return perform(() => UL.net.patch('/api/cart/items/' + encodeURIComponent(productId), { quantity: qty }));
     },
-    async remove(productId) { return done(await UL.net.del('/api/cart/items/' + encodeURIComponent(productId))); },
+    async remove(productId) { return perform(() => UL.net.del('/api/cart/items/' + encodeURIComponent(productId))); },
     async clear() {
+      const id = syncAccount(), gen = generation;
       let last = { ok: true };
-      for (const l of (view ? view.lines.slice() : [])) { last = await this.remove(l.productId); if (!last.ok) break; }
+      for (const l of (view ? view.lines.slice() : [])) {
+        if (!valid(id, gen)) return stale();
+        last = await this.remove(l.productId); if (!last.ok) break;
+      }
       return last;
     },
 
-    qtyOf(productId) { const l = view && view.lines.find((x) => x.productId === productId); return l ? l.quantity : 0; },
-    count() { return view ? view.lines.reduce((n, l) => n + (l.issue === 'unavailable' ? 0 : l.quantity), 0) : 0; },
+    qtyOf(productId) { syncAccount(); const l = view && view.lines.find((x) => x.productId === productId); return l ? l.quantity : 0; },
+    count() { syncAccount(); return view ? view.lines.reduce((n, l) => n + (l.issue === 'unavailable' ? 0 : l.quantity), 0) : 0; },
 
     /** Server lines in the shape the cart views render. */
     lines() {
+      syncAccount();
       return (view ? view.lines : []).map((l) => ({
         key: l.productId, productId: l.productId, variant: {}, qty: l.quantity,
         product: productFor(l), unitPaise: l.unitPricePaise, linePaise: l.lineTotalPaise, issue: l.issue, stock: l.stock,
@@ -78,20 +105,93 @@
     },
     /** Server totals. Nothing is calculated in the browser. */
     totals() {
+      syncAccount();
       return view
         ? { subtotalPaise: view.subtotalPaise, shippingPaise: view.shippingPaise, totalPaise: view.totalPaise, canCheckout: !!view.canCheckout }
         : { subtotalPaise: 0, shippingPaise: 0, totalPaise: 0, canCheckout: false };
     },
   };
 
-  /* ---------- wishlist (favourites): this browser only, no backend for it ---------- */
+  /* ---------- favourites: authenticated customer account ---------- */
+  let wishVersion = 0;
+
   UL.wish = {
-    ids: LS.get(KEYS.wish, []),
-    has(id) { return this.ids.includes(id); },
-    toggle(id) {
-      this.ids = this.has(id) ? this.ids.filter((x) => x !== id) : [...this.ids, id];
-      LS.set(KEYS.wish, this.ids);
-      return this.has(id);
+    ids: [],
+    ready: false,
+    busy: false,
+    error: null,
+
+    has(id) {
+      return this.ids.includes(id);
+    },
+
+    async load() {
+      const version = ++wishVersion;
+      const user = UL.auth.user();
+
+      this.ids = [];
+      this.ready = false;
+      this.busy = false;
+      this.error = null;
+
+      if (!user || user.role !== 'customer') {
+        return false;
+      }
+
+      const r = await UL.net.get('/api/favourites');
+
+      if (version !== wishVersion ||
+          UL.auth.user()?.id !== user.id) {
+        return false;
+      }
+
+      if (!r.ok || !Array.isArray(r.data?.ids)) {
+        this.error = 'Could not load your favourites.';
+        return false;
+      }
+
+      this.ids = r.data.ids;
+      this.ready = true;
+      return true;
+    },
+
+    async toggle(id) {
+      const user = UL.auth.user();
+
+      if (!user || user.role !== 'customer') {
+        return { ok: false, reason: 'Please sign in as a customer.' };
+      }
+
+      if (this.busy || !this.ready) {
+        return { ok: false, reason: 'Favourites are not ready. Please try again.' };
+      }
+
+      const version = wishVersion;
+      this.busy = true;
+
+      try {
+        const r = this.has(id)
+          ? await UL.net.del('/api/favourites/' + encodeURIComponent(id))
+          : await UL.net.post('/api/favourites', { productId: id });
+
+        if (version !== wishVersion ||
+            UL.auth.user()?.id !== user.id) {
+          return { ok: false, stale: true };
+        }
+
+        if (!r.ok || !Array.isArray(r.data?.ids)) {
+          return {
+            ok: false,
+            reason: r.error?.message || 'Could not update favourites.',
+          };
+        }
+
+        this.ids = r.data.ids;
+
+        return { ok: true, on: this.has(id) };
+      } finally {
+        if (version === wishVersion) this.busy = false;
+      }
     },
   };
 })();

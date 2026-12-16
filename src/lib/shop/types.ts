@@ -83,9 +83,11 @@ export type ReserveResult =
   | { kind: 'insufficient'; productId: string }
   | { kind: 'unavailable'; productId: string }
   | { kind: 'cart_changed' }
+  | { kind: 'reservation_limit' }
   | { kind: 'number_taken' };
 
 export type ConfirmResult =
+  | { kind: 'association_mismatch' }
   | { kind: 'confirmed'; order: OrderRecord }
   | { kind: 'already_paid'; order: OrderRecord }
   | { kind: 'late_revived'; order: OrderRecord }
@@ -96,7 +98,7 @@ export type ReleaseReason = 'expired' | 'payment_init_failed';
 export type ReleaseResult = 'released' | 'not_due' | 'not_pending' | 'not_found' | 'ambiguous';
 
 /** Problems that need a human. They are never dropped: each is stored with the ids and amounts needed to investigate it. */
-export const PAYMENT_ISSUE_KINDS = ['payment_mismatch', 'unknown_order', 'refund_required', 'duplicate_payment', 'stock_restore_failed', 'payment_order_conflict'] as const;
+export const PAYMENT_ISSUE_KINDS = ['payment_mismatch', 'unknown_order', 'refund_required', 'duplicate_payment', 'stock_restore_failed', 'payment_order_conflict', 'reservation_deferred'] as const;
 export type PaymentIssueKind = (typeof PAYMENT_ISSUE_KINDS)[number];
 export type PaymentIssueSource = 'checkout' | 'webhook' | 'reconcile' | 'expiry';
 export type PaymentIssueInput = {
@@ -123,6 +125,14 @@ export interface ShopRepo {
   getCart(userId: string): Promise<CartRecord | null>;
   /** quantity 0 removes the line. Creates the cart if needed and bumps `version`. */
   setCartLine(userId: string, productId: string, quantity: number): Promise<void>;
+  /** Replace cart contents only if the expected version still matches.
+   * null means the cart must not exist. False means retry from a fresh read.
+   */
+  compareAndSetCart(
+    userId: string,
+    expectedVersion: number | null,
+    items: CartLineRecord[]
+  ): Promise<boolean>;
   findProducts(ids: string[]): Promise<SaleProduct[]>;
   // ---- checkout
   /**
@@ -144,7 +154,7 @@ export interface ShopRepo {
   findOrderByRazorpayOrderId(razorpayOrderId: string): Promise<OrderRecord | null>;
   listOrders(q: OrderQuery): Promise<{ items: OrderRecord[]; total: number }>;
   // ---- payments (each one atomic + idempotent)
-  confirmPayment(input: { orderId: string; paymentId: string; now: Date }): Promise<ConfirmResult>;
+  confirmPayment(input: { orderId: string; paymentId: string; razorpayOrderId: string; amountPaise: number; now: Date }): Promise<ConfirmResult>;
   markPaymentFailed(orderId: string, now: Date): Promise<boolean>;
   /**
    * ATOMIC lease on a webhook event: exactly one caller gets `claimed` while the event is unprocessed and no live lease exists.
@@ -168,14 +178,15 @@ export interface ShopRepo {
    * ALL-OR-NOTHING: if any product of the order cannot be updated (missing), nothing changes and it throws.
    * An order whose Razorpay order creation was ambiguous is NOT released (`ambiguous`) unless `allowAmbiguous` (set only after reconciliation).
    */
-  releaseReservation(input: { orderId: string; reason: ReleaseReason; now: Date; allowAmbiguous?: boolean }): Promise<ReleaseResult>;
+  releaseReservation(input: { orderId: string; reason: ReleaseReason; now: Date; allowAmbiguous?: boolean; expectedPaymentInitAt?: Date; expirySnapshot?: Pick<OrderRecord, 'id' | 'razorpayOrderId' | 'paymentInitAt' | 'paymentInitAmbiguous' | 'paymentStatus'> }): Promise<ReleaseResult>;
   // ---- owner
   transitionOrder(input: { orderId: string; from: OrderStatus[]; to: OrderStatus; note: string; now: Date }): Promise<OrderRecord | null>;
   approveOrderRestock(input: { orderId: string; ownerId: string; note: string; now: Date }): Promise<OrderRecord | null>;
-  recordOrderRefund(input: { orderId: string; ownerId: string; reference: string; note: string; now: Date }): Promise<OrderRecord | null>;
+  recordOrderRefund(input: { orderId: string; ownerId: string; reference: string; note: string; now: Date; expectedPaymentId: string; expectedAmountPaise: number }): Promise<OrderRecord | null>;
 }
 
 export type ShopDeps = {
+  refundEvidenceReader?: import('./refund-evidence').RefundEvidenceReader;
   auth: AuthDeps;
   repo: ShopRepo;
   /** null when Razorpay is not (fully) configured. */

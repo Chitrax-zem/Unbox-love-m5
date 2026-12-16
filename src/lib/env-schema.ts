@@ -4,19 +4,9 @@
  * Error messages never expose connection strings or passwords.
  */
 import { z } from 'zod/v4';
+import { pointsAtLocalHost, pointsAtProduction } from './mongo-host';
 
 const MONGO_SCHEME = /^mongodb(\+srv)?:\/\/.+/;
-const PRODUCTION_MONGO_HOST = 'cluster0.cs55qvs.mongodb.net';
-
-function mongoHost(uri: string): string {
-  const m = /^mongodb(?:\+srv)?:\/\/(?:[^@/]*@)?(?:\[([^\]]+)\]|([^/?:,]+))/.exec(uri);
-  return m ? (m[1] || m[2] || '').toLowerCase() : '';
-}
-
-function isLocalHost(host: string): boolean {
-  return host === 'localhost' || host === '::1' || host === '0.0.0.0' ||
-    /^127(?:\.\d{1,3}){3}$/.test(host);
-}
 
 const mongoUriSchema = z.string().trim()
   .regex(MONGO_SCHEME, 'must start with mongodb:// or mongodb+srv://')
@@ -46,11 +36,15 @@ export const envSchema = z.object({
       return;
     }
 
-    if (isLocalHost(mongoHost(env.PREVIEW_MONGODB_URI))) {
-      ctx.addIssue({ code: 'custom', path: ['PREVIEW_MONGODB_URI'], message: 'must not point to a local MongoDB host' });
+    if (pointsAtLocalHost(env.PREVIEW_MONGODB_URI)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['PREVIEW_MONGODB_URI'],
+        message: 'must not point to a local MongoDB host',
+      });
     }
 
-    if (mongoHost(env.PREVIEW_MONGODB_URI) === PRODUCTION_MONGO_HOST) {
+    if (pointsAtProduction(env.PREVIEW_MONGODB_URI)) {
       ctx.addIssue({
         code: 'custom',
         path: ['PREVIEW_MONGODB_URI'],
@@ -70,7 +64,7 @@ export const envSchema = z.object({
     return;
   }
 
-  if (env.NODE_ENV === 'production' && isLocalHost(mongoHost(env.MONGODB_URI))) {
+  if (env.NODE_ENV === 'production' && pointsAtLocalHost(env.MONGODB_URI)) {
     ctx.addIssue({
       code: 'custom',
       path: ['MONGODB_URI'],
@@ -106,4 +100,3 @@ export function parseEnv(source: Record<string, string | undefined>): EnvResult 
 
   return { ok: false, problems };
 }
-

@@ -102,7 +102,7 @@
       <div class="container" style="padding:2rem 0 4rem;max-width:820px">
         <div class="grid-3" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr))">
           <div class="stat"><b>${r.ok ? total : '—'}</b><span>Orders placed</span></div>
-          <div class="stat"><b>${UL.wish.ids.length}</b><span>Favourites saved on this device</span></div>
+          <div class="stat"><b>${UL.wish.ready ? UL.wish.ids.length : "-"}</b><span><a href="#/favourites">My favourites</a></span></div>
         </div>
         <h2 style="margin-top:2rem">Order history</h2>
         ${list}
@@ -132,6 +132,14 @@
           <div class="cart-lines">${o.items.map((i) => `<div class="line"><div class="line-img">${i.image && i.image.url ? `<img class="photo" src="${e(i.image.url)}" alt="${e(i.image.alt || i.name)}" loading="lazy">` : UL.art.hamper({})}</div><div><h3>${e(i.name)}</h3><div class="meta">${UL.formatINR(i.unitPricePaise)} × ${i.quantity}</div></div><div class="line-side"><div class="line-total">${UL.formatINR(i.lineTotalPaise)}</div></div></div>`).join('')}</div>
           <h2 style="margin-top:1.6rem;font-size:1.35rem">Delivery</h2>
           <p>${e(o.customer.name)} · ${e(o.customer.phone)}<br>${e(a.line1)}${a.line2 ? ', ' + e(a.line2) : ''}<br>${e(a.city)}, ${e(a.state)} ${e(a.pincode)}</p>
+          ${o.refund && o.refund.status !== 'not_required' ? `<section class="note-box" aria-label="Refund information">
+            <h2 style="font-size:1.35rem">Refund information</h2>
+            ${o.refund.status === 'pending'
+              ? '<p>Refund pending. A refund has not yet been recorded.</p>'
+              : o.refund.status === 'recorded'
+                ? `<p><strong>Refund recorded</strong></p>${o.refund.recordedAt ? `<p>Recorded on ${e(when(o.refund.recordedAt))}</p>` : ''}<p class="muted">This record does not confirm that funds have reached your bank account.</p>`
+                : '<p>Refund information requires review. Please contact us about this order.</p>'}
+          </section>` : ''}
           <h2 style="font-size:1.35rem">Progress</h2>
           <ul class="info-list">${(o.history || []).map((h) => `<li><span><strong>${e(STATUS[h.status] || h.status)}</strong> — ${when(h.at)}</span></li>`).join('')}</ul>
         </div>
@@ -140,7 +148,7 @@
           <div class="sum-row"><span>Shipping</span><strong>${o.shippingPaise === 0 ? 'Free' : UL.formatINR(o.shippingPaise)}</strong></div>
           <div class="sum-row total"><span>Total</span><span>${UL.formatINR(o.totalPaise)}</span></div>
           <p class="hint">${e(PAY[o.paymentStatus] || o.paymentStatus)}</p>
-          ${o.canPay ? `<button class="btn btn-primary btn-block" type="button" data-action="pay-order" data-id="${e(o.id)}" data-number="${e(o.orderNumber)}">Pay now</button>` : ''}
+          ${o.canResumePayment ? `<button class="btn btn-primary btn-block" type="button" data-action="pay-order" data-id="${e(o.id)}" data-number="${e(o.orderNumber)}">${o.canPay ? "Pay now" : "Continue payment"}</button>` : ''}
         </aside>
       </div></div>`,
     };

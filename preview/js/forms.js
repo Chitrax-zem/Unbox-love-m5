@@ -16,7 +16,7 @@
     else { b.disabled = false; if (b.dataset.label) b.textContent = b.dataset.label; }
   };
   /** Only these in-app destinations are honoured after login (never an arbitrary URL). */
-  const NEXT = { checkout: '#/checkout', cart: '#/cart', account: '#/account', orders: '#/account' };
+  const NEXT = { checkout: '#/checkout', cart: '#/cart', account: '#/account', orders: '#/account', favourites: '#/favourites' };
   const afterAuth = (next) => { location.hash = NEXT[next] || '#/account'; };
 
   /* ---------- customise enquiry: NO backend exists, so nothing is "sent" ---------- */
@@ -148,10 +148,18 @@
     if (!ok || !ack.checked) { if (ok) ack.focus(); return; }
     if (UL.cart.lines().some((l) => l.issue)) { formError(form, 'Some items in your box need attention. Please fix them in your cart first.'); return; }
 
-    // Only what the backend accepts. Prices/totals are never sent: the server prices the stored cart.
+    // Send the displayed quote for comparison only.
+// The server remains authoritative for all prices.
+    let reviewedQuote;
+    try {
+      reviewedQuote = JSON.parse(f.reviewedQuote);
+    } catch {
+      formError(form, 'Please return to your cart and review your total.');
+      return;
+    }
     idemKey = idemKey || newKey();
     const body = {
-      idempotencyKey: idemKey, name: f.fullName.trim(), phone,
+      idempotencyKey: idemKey, name: f.fullName.trim(), phone, reviewedQuote,
       address: { line1: f.line1.trim(), line2: (f.line2 || '').trim(), city: f.city.trim(), state: f.state, pincode: f.pin.trim() },
     };
     busy(form, true, 'Placing your order…');
@@ -162,12 +170,19 @@
       const map = { name: ['fullName', 'Name'], phone: ['phone', 'Mobile number'], 'address.line1': ['line1', 'Address'], 'address.line2': ['line2', 'Address line 2'], 'address.city': ['city', 'City'], 'address.state': ['state', 'State'], 'address.pincode': ['pin', 'PIN code'] };
       const fieldErrs = UL.problemsToErrors(r.error, map);
       if (Object.keys(fieldErrs).length) UL.showErrors(form, fieldErrs); else formError(form, r.error.message);
-      if (r.status === 409) { idemKey = null; await UL.cart.load(); }
+      if (r.status === 409) {
+        idemKey = null;
+        await UL.cart.load();
+        if (r.error.code === 'checkout_quote_changed') {
+          UL.toast('Your cart or prices changed. Please review your updated box.', 'info');
+          location.hash = '#/cart';
+        }
+      }
       return;
     }
     idemKey = null;
     await UL.cart.load();
-    UL.toast('Order placed — payment is not open yet.', 'info');
+    UL.toast('Order created. Check your order page for its current status.', 'info');
     location.hash = '#/order/' + encodeURIComponent(r.data.order.id);
   };
 

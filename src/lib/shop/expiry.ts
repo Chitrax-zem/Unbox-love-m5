@@ -11,7 +11,41 @@ import type { OrderRecord, ShopRepo } from './types';
 
 export type ExpiryReport = { scanned: number; released: number; alreadyHandled: number; notDue: number; errors: number; deferred: number; truncated: boolean };
 
-export async function runExpiry(repo: ShopRepo, now: Date, opts: { batch?: number; maxBatches?: number; reconcile?: (order: OrderRecord) => Promise<void> } = {}): Promise<ExpiryReport> {
+async function recordDeferredReservation(
+  repo: ShopRepo,
+  orderId: string,
+  now: Date,
+  detail: string,
+): Promise<void> {
+  const current = await repo.findOrder(orderId);
+
+  if (
+    !current ||
+    current.status !== 'pending_payment' ||
+    current.stockState !== 'reserved' ||
+    current.paymentStatus === 'paid' ||
+    current.reservationExpiresAt.getTime() > now.getTime()
+  ) {
+    return;
+  }
+
+  await repo.recordPaymentIssue({
+    kind: 'reservation_deferred',
+    dedupeKey: `reservation_deferred:${orderId}`,
+    orderId,
+    orderNumber: current.orderNumber,
+    razorpayOrderId: current.razorpayOrderId,
+    razorpayPaymentId: null,
+    expectedAmountPaise: current.totalPaise,
+    actualAmountPaise: null,
+    currency: null,
+    source: 'expiry',
+    now,
+    detail,
+  });
+}
+
+export async function runExpiry(repo: ShopRepo, now: Date, opts: { batch?: number; maxBatches?: number; reconcile?: (order: OrderRecord) => Promise<void | import('./reconcile').ExpiryDecision> } = {}): Promise<ExpiryReport> {
   const batch = opts.batch ?? EXPIRY_BATCH;
   const maxBatches = opts.maxBatches ?? EXPIRY_MAX_BATCHES;
   const report: ExpiryReport = { scanned: 0, released: 0, alreadyHandled: 0, notDue: 0, errors: 0, deferred: 0, truncated: false };
@@ -22,16 +56,112 @@ export async function runExpiry(repo: ShopRepo, now: Date, opts: { batch?: numbe
     for (const orderId of ids) {
       report.scanned += 1;
       try {
-        let r = await repo.releaseReservation({ orderId, reason: 'expired', now });
-        if (r === 'ambiguous') {
-          // Razorpay MAY hold an order for this receipt (creation timed out). Ask Razorpay before giving the stock back; if it cannot
-          // be asked, keep the stock held and try again next run - never release on a guess.
-          const order = await repo.findOrder(orderId);
-          let safe = false;
-          if (order && opts.reconcile) { try { await opts.reconcile(order); safe = true; } catch { safe = false; } }
-          if (!safe) { report.deferred += 1; failed.add(orderId); continue; }
-          r = await repo.releaseReservation({ orderId, reason: 'expired', now, allowAmbiguous: true });
+        const order = await repo.findOrder(orderId);
+        if (!order) {
+          report.alreadyHandled += 1;
+          continue;
         }
+
+        if (
+          order.status !== 'pending_payment' ||
+          order.stockState !== 'reserved' ||
+          order.paymentStatus === 'paid'
+        ) {
+          report.alreadyHandled += 1;
+          continue;
+        }
+
+        if (order.reservationExpiresAt.getTime() > now.getTime()) {
+          report.notDue += 1;
+          continue;
+        }
+
+        let expirySnapshot: OrderRecord | undefined;
+
+        if (
+          order.razorpayOrderId ||
+          order.paymentInitAt ||
+          order.paymentInitAmbiguous
+        ) {
+          try {
+            const decision = await opts.reconcile?.(order);
+            const current = await repo.findOrder(orderId);
+
+            if (
+              !current ||
+              current.paymentStatus === 'paid' ||
+              current.stockState !== 'reserved' ||
+              current.status !== 'pending_payment'
+            ) {
+              report.alreadyHandled += 1;
+              continue;
+            }
+
+            if (
+              !decision ||
+              decision.kind !== 'release' ||
+              decision.snapshot.id !== orderId ||
+              !decision.snapshot.razorpayOrderId ||
+              decision.snapshot.paymentInitAmbiguous
+            ) {
+              report.deferred += 1;
+              failed.add(orderId);
+              try {
+                await recordDeferredReservation(
+                  repo, orderId, now,
+                  'Payment reconciliation did not establish safe release',
+                );
+              } catch {
+                report.errors += 1;
+                console.error('[expiry] deferred reservation alert failed', orderId);
+              }
+              continue;
+            }
+
+            expirySnapshot = {
+              ...decision.snapshot,
+              paymentInitAt: decision.snapshot.paymentInitAt
+                ? new Date(decision.snapshot.paymentInitAt.getTime())
+                : null,
+            };
+          } catch {
+            report.deferred += 1;
+            failed.add(orderId);
+            try {
+              await recordDeferredReservation(
+                repo, orderId, now,
+                'Payment reconciliation failed or is unavailable',
+              );
+            } catch {
+              report.errors += 1;
+              console.error('[expiry] deferred reservation alert failed', orderId);
+            }
+            continue;
+          }
+        }
+
+        const r = await repo.releaseReservation({
+          orderId,
+          reason: 'expired',
+          now,
+          expirySnapshot,
+        });
+
+        if (r === 'ambiguous') {
+          report.deferred += 1;
+          failed.add(orderId);
+          try {
+            await recordDeferredReservation(
+              repo, orderId, now,
+              'Reservation state changed before safe release',
+            );
+          } catch {
+            report.errors += 1;
+            console.error('[expiry] deferred reservation alert failed', orderId);
+          }
+          continue;
+        }
+
         if (r === 'released') report.released += 1;
         else if (r === 'not_due') report.notDue += 1;
         else report.alreadyHandled += 1; // not_pending / not_found: another worker or a payment got there first

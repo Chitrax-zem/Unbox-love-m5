@@ -81,7 +81,8 @@ export const mongoAdminRepo: AdminRepo = {
 
   async updateProduct(id, input: ProductInput) {
     try {
-      const doc = await Product.findOneAndUpdate({ _id: toObjectId(id) }, { $set: { ...input } }, { returnDocument: 'after', runValidators: true }).lean();
+      const { stock: _stock, ...fields } = input;
+      const doc = await Product.findOneAndUpdate({ _id: toObjectId(id) }, { $set: fields }, { returnDocument: 'after', runValidators: true }).lean();
       if (!doc) return { ok: false as const, reason: 'not_found' as const };
       return { ok: true as const, product: storedProduct(doc as Lean) };
     } catch (err) {
@@ -97,8 +98,8 @@ export const mongoAdminRepo: AdminRepo = {
     return r.deletedCount === 1;
   },
 
-  async setStock(id, stock) {
-    const doc = await Product.findOneAndUpdate({ _id: toObjectId(id) }, { $set: { stock } }, { returnDocument: 'after', runValidators: true }).lean();
+  async setStock(id, stock, expectedStock) {
+    const doc = await Product.findOneAndUpdate({ _id: toObjectId(id), ...(expectedStock === undefined ? {} : { stock: expectedStock }) }, { $set: { stock } }, { returnDocument: 'after', runValidators: true }).lean();
     return doc ? storedProduct(doc as Lean) : null;
   },
 
