@@ -96,7 +96,27 @@
     }
     await UL.cart.load();
     UL.toast('Account created — welcome!');
+    if (r.data?.emailVerification?.required === true) {
+      location.hash = '#/account';
+      return;
+    }
     afterAuth(form.dataset.next);
+  };
+
+  /* ---------- email verification ---------- */
+  UL.forms.resendVerification = async (form) => {
+    const out = form.querySelector('[data-verification-status]');
+    if (!UL.auth.needsVerification() || !out) return;
+    out.textContent = '';
+    busy(form, true, 'Requesting…');
+    try {
+      const r = await UL.net.post('/api/auth/verification/resend', {});
+      out.textContent = r.ok
+        ? 'Request accepted. Check your inbox and spam folder when delivery is available.'
+        : r.error.message;
+    } finally {
+      busy(form, false);
+    }
   };
 
   /* ---------- forgot password: no backend flow exists ---------- */

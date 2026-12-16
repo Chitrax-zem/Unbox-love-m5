@@ -18,11 +18,21 @@
     const opts = { method, credentials: 'same-origin', headers, cache: 'no-store' };
     if (body !== undefined) { headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
     if (method !== 'GET' && csrf) headers['X-CSRF-Token'] = csrf;
-    let res;
-    try { res = await fetch(path, opts); }
-    catch (err) { return { ok: false, status: 0, data: null, error: { code: 'network', message: 'We couldn’t reach the server. Check your connection and try again.', problems: [] } }; }
-    let data = null;
-    try { data = await res.json(); } catch (err) { /* empty or non-JSON body */ }
+    // Bound read waits, including the response body. Do not abort mutations here.
+    const controller = method === 'GET' ? new AbortController() : null;
+    if (controller) opts.signal = controller.signal;
+    const timeout = controller ? setTimeout(() => controller.abort(), 12000) : null;
+    let res, data = null;
+    try {
+      res = await fetch(path, opts);
+      try { data = await res.json(); }
+      catch (err) { if (controller?.signal.aborted) throw err; }
+    } catch (err) {
+      const timedOut = controller?.signal.aborted;
+      return { ok: false, status: 0, data: null, error: { code: timedOut ? 'timeout' : 'network', message: timedOut ? 'The server took too long to respond. Please try again.' : 'We couldn’t reach the server. Check your connection and try again.', problems: [] } };
+    } finally {
+      if (timeout !== null) clearTimeout(timeout);
+    }
     if (res.ok) return { ok: true, status: res.status, data, error: null };
     const e = (data && data.error) || {};
     return { ok: false, status: res.status, data, error: { code: e.code || 'error', message: e.message || 'Something went wrong. Please try again.', problems: e.problems || [] } };
