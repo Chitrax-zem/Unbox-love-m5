@@ -323,7 +323,14 @@
   V.shop = (ctx) => {
     const st = { q: ctx.query.q || '', cat: ctx.query.cat || '', occ: ctx.query.occ || '', sort: ctx.query.sort || 'featured' };
     const cats = UL.db.categories.filter((c) => c.visible).sort((a, b) => a.order - b.order);
-    const chip = (key, val, label) => `<button class="chip" type="button" data-filter="${key}" data-val="${e(val)}" aria-pressed="${st[key] === val}">${e(label)}</button>`;
+    // Reuse the home page's seasonal calendar. Unsupported occasion slugs stay
+    // keyword searches, never invalid values sent to the backend occasion enum.
+    const occasions = UL.occasionCalendar.cards();
+    const occasionValue = o => o.slug || (o.search ? 'q:' + o.search : '');
+    const seasonalSearches = new Set(occasions.filter(o => !o.slug && o.search).map(o => o.search));
+    const selectedOccasion = () => st.occ || (seasonalSearches.has(st.q) ? 'q:' + st.q : '');
+    const pressed = (key, val) => (key === 'occasion' ? selectedOccasion() : st[key]) === val;
+    const chip = (key, val, label) => `<button class="chip" type="button" data-filter="${key}" data-val="${e(val)}" aria-pressed="${pressed(key, val)}">${e(label)}</button>`;
 
     return {
       title: 'Shop gifts — Unbox Love',
@@ -342,7 +349,7 @@
           </select>
         </div>
         <div class="chips" role="group" aria-label="Filter by category">${chip('cat', '', 'All')}${cats.map((c) => chip('cat', c.slug, c.name)).join('')}</div>
-        <div class="chips" role="group" aria-label="Filter by occasion">${chip('occ', '', 'Any occasion')}${UL.db.occasions.map((o) => chip('occ', o.slug, `${o.emoji} ${o.name}`)).join('')}</div>
+        <div class="chips" role="group" aria-label="Filter by occasion">${chip('occasion', '', 'Any occasion')}${occasions.filter(o => occasionValue(o)).map(o => chip('occasion', occasionValue(o), `${o.emoji} ${o.name}`)).join('')}</div>
         <p class="result-meta" id="result-meta" aria-live="polite"></p>
         <div id="results" style="margin-bottom:4rem"></div>
       </div>`,
@@ -358,9 +365,9 @@
           const qs = new URLSearchParams();
           Object.entries(st).forEach(([k, v]) => { if (v && !(k === 'sort' && v === 'featured')) qs.set(k, v); });
           history.replaceState(null, '', '#/shop' + (qs.toString() ? '?' + qs : ''));
-          root.querySelectorAll('[data-filter]').forEach((b) => b.setAttribute('aria-pressed', String(st[b.dataset.filter] === b.dataset.val)));
+          root.querySelectorAll('[data-filter]').forEach((b) => b.setAttribute('aria-pressed', String(pressed(b.dataset.filter, b.dataset.val))));
           const cat = UL.db.categories.find((c) => c.slug === st.cat);
-          const occ = UL.db.occasions.find((o) => o.slug === st.occ);
+          const occ = occasions.find(o => occasionValue(o) === selectedOccasion()) || UL.db.occasions.find((o) => o.slug === st.occ);
           root.querySelector('#shop-title').textContent = cat ? cat.name : occ ? `${occ.name} gifts` : 'Shop gifts';
           root.querySelector('#shop-sub').textContent = cat ? cat.description : occ ? occ.blurb : 'Cute, thoughtful and ready to be unboxed.';
         };
@@ -390,7 +397,20 @@
 
         input.addEventListener('input', UL.debounce(() => { st.q = input.value; syncUrl(); load(); }, 280));
         root.querySelector('#shop-sort').addEventListener('change', (ev) => { st.sort = ev.target.value; syncUrl(); load(); });
-        root.querySelectorAll('[data-filter]').forEach((b) => b.addEventListener('click', () => { st[b.dataset.filter] = b.dataset.val; syncUrl(); load(); }));
+        root.querySelectorAll('[data-filter]').forEach((b) => b.addEventListener('click', () => {
+          const { filter, val } = b.dataset;
+          if (filter === 'occasion') {
+            if (seasonalSearches.has(st.q)) st.q = '';
+            st.occ = '';
+            if (val.startsWith('q:')) st.q = val.slice(2);
+            else st.occ = val;
+            input.value = st.q;
+          } else {
+            st[filter] = val;
+          }
+          syncUrl();
+          load();
+        }));
         out.addEventListener('click', (ev) => {
           if (ev.target.closest('[data-retry]')) load();
           if (ev.target.closest('[data-filter-clear]')) { st.q = st.cat = st.occ = ''; st.sort = 'featured'; input.value = ''; root.querySelector('#shop-sort').value = 'featured'; syncUrl(); load(); }

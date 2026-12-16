@@ -87,9 +87,29 @@
 
   V.account = async () => {
     const u = UL.auth.user();
+    if (!u && UL.auth.loadError) {
+      return { title: 'Account — Unbox Love', html: `<div class="container auth-wrap">${P.state({ error: true, emoji: '😿', title: 'Could not check your account', text: UL.auth.loadError, actions: '<button class="btn btn-primary" type="button" data-action="refresh-session">Try again</button>' })}</div>` };
+    }
     if (!u) {
       return { title: 'Account — Unbox Love', html: `<div class="container auth-wrap">${P.state({ emoji: '🎀', title: 'Log in to see your account', text: 'Your profile and orders live here.', actions: '<a class="btn btn-primary" href="#/login?next=account">Log in</a><a class="btn btn-ghost" href="#/register?next=account">Create account</a>' })}</div>` };
     }
+    const verification = UL.auth.needsVerification()
+      ? `<div class="form-card" style="margin-bottom:1.5rem">
+        <h2>Verify your email address</h2>
+        <p>${UL.auth.verificationDelivery === true
+          ? 'A confirmation link was sent. Check your inbox and spam folder.'
+          : UL.auth.verificationDelivery === false
+            ? 'Your account was created, but a confirmation email was not sent. Request another below.'
+            : 'Your email address is not verified. Open your confirmation link or request a new one.'}</p>
+        <form data-form="resendVerification">
+          <div class="state-actions">
+            <button type="submit" class="btn btn-primary">Resend verification email</button>
+            <button type="button" class="btn btn-ghost" data-action="refresh-session">Check verification status</button>
+          </div>
+          <p data-verification-status role="status" aria-live="polite"></p>
+        </form>
+      </div>`
+      : u.emailVerified === true ? '<p class="note-box">Email verified</p>' : '';
     const r = await UL.net.get('/api/orders?limit=20');
     const orders = r.ok ? r.data.items : [];
     const total = r.ok ? r.data.pagination.total : 0;
@@ -100,6 +120,7 @@
       title: 'My account — Unbox Love',
       html: `<div class="page-head"><div class="container"><h1>Hi, ${e(u.name)} 💗</h1><p>${e(u.email)}</p></div></div>
       <div class="container" style="padding:2rem 0 4rem;max-width:820px">
+        ${verification}
         <div class="grid-3" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr))">
           <div class="stat"><b>${r.ok ? total : '—'}</b><span>Orders placed</span></div>
           <div class="stat"><b>${UL.wish.ready ? UL.wish.ids.length : "-"}</b><span><a href="#/favourites">My favourites</a></span></div>

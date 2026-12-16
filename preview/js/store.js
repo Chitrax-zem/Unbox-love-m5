@@ -181,23 +181,31 @@
 
   UL.auth = {
     user: () => me,
+    loadError: null,
+    verificationDelivery: null,
+    needsVerification: () => me?.role === 'customer' && me.contactVerificationRequired === true && me.emailVerified !== true,
     /** Asks the server who we are. Called at boot, so a refresh keeps the session (the cookie does the work). */
     async load() {
+      const previous = me?.id;
       const r = await refreshSession();
-      if (!r.ok && r.status !== 401) UL.auth.loadError = r.error.message;
+      UL.auth.loadError = !r.ok && r.status !== 401 ? r.error.message : null;
+      if (!me || me.id !== previous || me.emailVerified) UL.auth.verificationDelivery = null;
       return me;
     },
     async register({ name, email, password }) {
       const r = await UL.net.post('/api/auth/register', { name, email, password });
       if (!r.ok) return r;
-      await refreshSession();
+      await UL.auth.load();
+      UL.auth.verificationDelivery = r.data?.emailVerification?.required === true
+        ? r.data.emailVerification.emailSent === true : null;
       UL.emit('auth');
       return r;
     },
     async signIn({ email, password, next }) {
       const r = await UL.net.post('/api/auth/login', { email, password, next: next || undefined });
       if (!r.ok) return r;
-      await refreshSession();
+      UL.auth.verificationDelivery = null;
+      await UL.auth.load();
       UL.emit('auth');
       return r;
     },
@@ -205,6 +213,8 @@
       const r = await UL.net.post('/api/auth/logout');
       // Whatever the server said, this browser no longer treats itself as signed in.
       me = null; UL.net.setCsrf(null);
+      UL.auth.verificationDelivery = null;
+      UL.auth.loadError = null;
       UL.emit('auth');
       return r;
     },

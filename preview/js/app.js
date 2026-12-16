@@ -31,9 +31,15 @@
   let token = 0;
   let current = null;
   let firstRender = true;
+  let booting = true;
+
+  const showLoading = () => {
+    $app.innerHTML = '<div class="container" style="min-height:30vh;padding:3rem 0;text-align:center" role="status">Loading Unbox Love…</div>';
+  };
 
   async function render({ keepScroll = false } = {}) {
     const my = ++token;
+    if (!keepScroll || firstRender) showLoading();
     const { path, query } = parseHash();
     let params = {};
     let viewName = 'notFound';
@@ -266,6 +272,16 @@
     skip(el, ev) { ev.preventDefault(); $app.focus(); $app.scrollIntoView({ block: 'start' }); },
     'scroll-top'() { window.scrollTo({ top: 0, behavior: UL.reduceMotion() ? 'auto' : 'smooth' }); },
     'reload-route'() { render(); },
+    async 'refresh-session'(el) {
+      el.disabled = true;
+      try {
+        await UL.auth.load();
+        updateChrome();
+        UL.drawer.render();
+        if (UL.auth.loadError) { UL.toast(UL.auth.loadError, 'error'); return; }
+        await UL.router.refresh();
+      } finally { el.disabled = false; }
+    },
     async logout() { await UL.auth.signOut(); UL.cart.reset(); UL.toast('Logged out', 'info'); location.hash = '#/'; },
   };
 
@@ -306,33 +322,46 @@
   UL.on('cart', () => {
     updateChrome();
     UL.drawer.render();
-    if (current && current.viewName === 'cart') UL.router.refresh();
+    if (!booting && current && current.viewName === 'cart') UL.router.refresh();
   });
   UL.on('auth', async () => {
     UL.cart.reset({ silent: true });
-    const loading = Promise.all([UL.wish.load(), UL.cart.load({ silent: true })]);
+    const route = location.hash;
+    const loading = Promise.allSettled([UL.wish.load(), UL.cart.load({ silent: true })]);
     updateChrome();
     UL.drawer.render();
-    UL.router.refresh();
     await loading;
     updateChrome();
     UL.drawer.render();
-    UL.router.refresh();
+    const path = parseHash().path;
+    // Login/register handlers own their navigation; never replace an in-flight form.
+    if (!booting && route === location.hash && path !== '/login' && path !== '/register') {
+      await UL.router.refresh();
+    }
   });
   UL.on('catalogue', () => { renderFooter(); });
 
   window.addEventListener('hashchange', async () => {
+    if (booting) return; // boot renders the latest hash when its reads finish
     const route = location.hash;
     const path = parseHash().path;
-    if (path === '/' || path === '/shop' || path === '/favourites' || path.startsWith('/product/')) {
-      await UL.catalogue.refresh();
+    ++token; // prevent an earlier async view from overwriting the new route
+    current = null;
+    showLoading();
+    try {
+      if (path === '/' || path === '/shop' || path === '/favourites' || path.startsWith('/product/')) {
+        await UL.catalogue.refresh();
+      }
+      if (path === '/cart' || path === '/checkout') {
+        const result = await UL.cart.load({ silent: true });
+        if (!result.ok && !result.stale && route === location.hash) UL.toast(result.reason, 'error');
+        updateChrome(); UL.drawer.render();
+      }
+    } catch (_) {
+      if (route === location.hash) UL.toast('Could not refresh this page. Please try again.', 'error');
+    } finally {
+      if (route === location.hash) await render();
     }
-    if (path === '/cart' || path === '/checkout') {
-      const result = await UL.cart.load({ silent: true });
-      if (!result.ok && !result.stale) UL.toast(result.reason, 'error');
-      updateChrome(); UL.drawer.render();
-    }
-    if (route === location.hash) render();
   });
   window.addEventListener('focus', () => { void refreshAvailability(); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) void refreshAvailability(); });
@@ -355,9 +384,20 @@
   // Ask the server who we are (the HTTP-only cookie is what keeps a refresh signed in), then load the
   // real catalogue and this customer's cart, then draw the first page.
   (async () => {
-    await UL.auth.load();
-    await Promise.all([UL.catalogue.load(), UL.cart.load(), UL.wish.load()]);
-    updateChrome();
-    render();
-  })();
+    try {
+      await UL.auth.load();
+    } catch (_) {
+      UL.auth.loadError = 'Could not check your session. Please try again.';
+    }
+    try {
+      await Promise.allSettled([UL.catalogue.load(), UL.cart.load({ silent: true }), UL.wish.load()]);
+      updateChrome();
+    } finally {
+      booting = false;
+      await render();
+    }
+  })().catch(() => {
+    booting = false;
+    $app.innerHTML = '<div class="container" style="padding:3rem 0"><p>Could not load the store.</p><button class="btn btn-primary" data-action="reload-route" type="button">Try again</button></div>';
+  });
 })();
