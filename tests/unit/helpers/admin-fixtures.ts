@@ -221,6 +221,8 @@ export async function adminWorld(opts: { cloudinary?: CloudinaryConfig | null; c
       ? await a.deps.repo.createOwner({ name: 'Fixture ' + role, email, passwordHash })
       : await a.deps.repo.createCustomer({ name: 'Fixture ' + role, email, passwordHash });
     if (!r.ok) throw new Error('fixture user not created');
+    // These fixtures model callers with a valid, already authenticated customer session.
+    if (role === 'customer') a.store.users.get(r.user.id)!.emailVerified = true;
     const login = await handleLogin(a.provider, new Request(ORIGIN + '/api/auth/login', { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json' }, body: JSON.stringify({ email, password: PASSWORD }) }));
     if (login.status !== 200) throw new Error('fixture login failed');
     const cookie = cookieFrom(login.headers);

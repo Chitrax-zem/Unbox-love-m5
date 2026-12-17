@@ -1,7 +1,7 @@
 /**
  * OPT-IN integration test: the owner dashboard (real Mongoose models, real unique indexes, real
  * sessions) against a real MongoDB. Skipped unless TEST_MONGODB_URI is set. Same safety rules as the
- * other integration suites: a THROWAWAY unbox_love_test_<random> database, fake "Fixture" data only,
+ * other integration suites: the dedicated unbox_love_test_admin database, fake "Fixture" data only,
  * cleaned up through ./helpers/test-db.ts (no dropDatabase, never MONGODB_DB_NAME). Cloudinary is
  * a local fake: no network, no real credentials.
  *
@@ -64,6 +64,11 @@ async function signIn(email: string, role: 'owner' | 'customer') {
   const passwordHash = await fastHasher.hash(PASSWORD);
   const made = role === 'owner' ? await mongoAuthRepo.createOwner({ name: 'Fixture ' + role, email, passwordHash }) : await mongoAuthRepo.createCustomer({ name: 'Fixture ' + role, email, passwordHash });
   assert.equal(made.ok, true);
+  // The authorization checks need an already verified customer with a real session.
+  if (role === 'customer') {
+    const updated = await User.updateOne({ email, role }, { $set: { emailVerified: true, emailVerifiedAt: new Date() } });
+    assert.equal(updated.modifiedCount, 1);
+  }
   const r = await handleLogin(async () => auth, new Request(ORIGIN + '/api/auth/login', { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json' }, body: JSON.stringify({ email, password: PASSWORD }) }));
   assert.equal(r.status, 200);
   return { cookie: cookieFrom(r.headers), csrf: csrfTokenFor(hashSessionToken(tokenFrom(r.headers)), SECRET) };

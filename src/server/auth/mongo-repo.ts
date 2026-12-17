@@ -18,6 +18,7 @@ const toUser = (d: Lean): UserRecord => ({
   email: d.email,
   role: d.role,
   emailVerified: d.emailVerified === true,
+  otpSessionsFrom: d.otpSessionsFrom ?? null,
   contactVerificationRequired: d.role === 'customer' && d.contactVerificationRequired === true,
   createdAt: d.createdAt,
 });

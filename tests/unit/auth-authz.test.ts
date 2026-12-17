@@ -1,18 +1,20 @@
 import assert from 'node:assert/strict';
+import { makeOtpDeps as makeDeps } from '../helpers/otp-fixtures';
+import { registerAndVerify } from '../helpers/otp-http';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
 import { handleAccessCheck, handleLogin, handleMe, handleRegister } from '../../src/lib/auth/handlers';
 import { provisionOwner } from '../../src/lib/auth/provision';
 import { requireOwner, requireUser } from '../../src/lib/auth/authz';
-import { cookieFrom, fastHasher, makeDeps, PASSWORD, quietly, req, validRegistration } from './helpers/auth-fixtures';
+import { cookieFrom, fastHasher, PASSWORD, quietly, req, validRegistration } from './helpers/auth-fixtures';
 
 const SETUP = 'fixture-setup-secret-0123456789-abcdefghijklmnop';
 const OWNER_PW = 'Owner-Passphrase-Fixture-77';
 
 async function world() {
   const t = makeDeps();
-  const customer = await handleRegister(t.provider, req('/api/auth/register', { body: validRegistration() }));
+  const customer = await registerAndVerify(t);
   const owner = await provisionOwner(t.deps, { expectedSecret: SETUP, providedSecret: SETUP, name: 'Owner Fixture', email: 'owner@example.com', password: OWNER_PW });
   assert.equal(owner.ok, true);
   const ownerLogin = await handleLogin(t.provider, req('/api/auth/login', { body: { email: 'owner@example.com', password: OWNER_PW } }));
@@ -55,6 +57,7 @@ describe('authorization — roles are decided by the server', () => {
     const t = await world();
     const owner = t.store.users.get(t.ownerId)!;
     owner.role = 'customer';
+    owner.emailVerified = true; // isolate the role downgrade from the email gate
     assert.equal(await check(t, 'owner', t.ownerCookie), 403);
     (owner as { role: string }).role = 'superadmin';
     assert.equal(await check(t, 'user', t.ownerCookie), 401);
@@ -93,7 +96,7 @@ describe('owner provisioning', () => {
     const t = makeDeps();
     const r = await provisionOwner(t.deps, input());
     assert.equal(r.ok && r.user.role, 'owner');
-    assert.deepEqual(r.ok && Object.keys(r.user).sort(), ['email', 'id', 'name', 'role']);
+    assert.deepEqual(r.ok && Object.keys(r.user).sort(), ['contactVerificationRequired', 'email', 'emailVerified', 'id', 'name', 'role']);
     const stored = [...t.store.users.values()][0];
     assert.match(stored.passwordHash, /^\$scrypt\$/);
     assert.equal(stored.passwordHash.includes(OWNER_PW), false);

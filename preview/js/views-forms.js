@@ -71,6 +71,36 @@
       </form></div>`,
   });
 
+  // No credential, code or challenge is interpolated into the markup.
+  P.otp = (email, registering, next) => `
+    <form class="form-card otp-card" data-form="verifyOtp" novalidate>
+      <svg class="otp-letter" viewBox="0 0 100 74" aria-hidden="true">
+        <circle cx="50" cy="37" r="36" fill="#FCE7EA"/>
+        <g stroke="#8C2F4B" stroke-width="1.8" stroke-linejoin="round" transform="rotate(-7 50 38)">
+          <rect x="21" y="20" width="58" height="39" rx="6" fill="#fff"/>
+          <path d="M23 57 47 37Q50 35 53 37L77 57" fill="#FCE7EA"/>
+          <path d="M22 23 47 42Q50 44 53 42L78 23" fill="#F6C1CC"/>
+          <path d="M50 48C33 37 47 30 50 37C53 30 67 37 50 48Z" fill="#B03A5E"/>
+        </g>
+        <path fill="#B03A5E" d="M15 10l2 6 6 2-6 2-2 6-2-6-6-2 6-2zm72 32 2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/>
+      </svg>
+      <h1>Enter your 6-digit code</h1>
+      <p class="otp-address" id="otp-address">Check your inbox and spam folder at <strong>${e(email)}</strong></p>
+      <label class="sr" for="f-code">6-digit email verification code</label>
+      <input id="f-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code"
+        pattern="[0-9]{6}" maxlength="6" required placeholder="••••••" spellcheck="false"
+        aria-describedby="otp-address otp-help otp-error">
+      <p class="hint" id="otp-help">Use the latest code. It expires in 10 minutes.</p>
+      <p class="field-error" role="alert" id="otp-error" data-form-error></p>
+      <button type="submit" class="btn btn-primary btn-block">Verify and sign in</button>
+      <button type="button" class="otp-link" data-action="otp-resend" aria-live="off" disabled>Resend code in 30s</button>
+      <p class="hint" data-otp-status role="status"></p>
+      <div class="otp-options">
+        <button class="otp-link" type="button" data-action="otp-back">${registering ? 'Change email' : 'Back to login'}</button>
+        ${registering ? `<a href="#/login${next ? '?next=' + encodeURIComponent(next) : ''}">Already registered? Log in</a>` : ''}
+      </div>
+    </form>`;
+
   V.forgot = () => ({
     title: 'Reset password — Unbox Love',
     html: `<div class="container auth-wrap"><h1>Reset your password</h1>
@@ -93,23 +123,7 @@
     if (!u) {
       return { title: 'Account — Unbox Love', html: `<div class="container auth-wrap">${P.state({ emoji: '🎀', title: 'Log in to see your account', text: 'Your profile and orders live here.', actions: '<a class="btn btn-primary" href="#/login?next=account">Log in</a><a class="btn btn-ghost" href="#/register?next=account">Create account</a>' })}</div>` };
     }
-    const verification = UL.auth.needsVerification()
-      ? `<div class="form-card" style="margin-bottom:1.5rem">
-        <h2>Verify your email address</h2>
-        <p>${UL.auth.verificationDelivery === true
-          ? 'A confirmation link was sent. Check your inbox and spam folder.'
-          : UL.auth.verificationDelivery === false
-            ? 'Your account was created, but a confirmation email was not sent. Request another below.'
-            : 'Your email address is not verified. Open your confirmation link or request a new one.'}</p>
-        <form data-form="resendVerification">
-          <div class="state-actions">
-            <button type="submit" class="btn btn-primary">Resend verification email</button>
-            <button type="button" class="btn btn-ghost" data-action="refresh-session">Check verification status</button>
-          </div>
-          <p data-verification-status role="status" aria-live="polite"></p>
-        </form>
-      </div>`
-      : u.emailVerified === true ? '<p class="note-box">Email verified</p>' : '';
+    const verification = u.emailVerified === true ? '<p class="note-box">Email verified</p>' : '';
     const r = await UL.net.get('/api/orders?limit=20');
     const orders = r.ok ? r.data.items : [];
     const total = r.ok ? r.data.pagination.total : 0;

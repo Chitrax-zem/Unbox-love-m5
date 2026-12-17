@@ -272,6 +272,8 @@
     skip(el, ev) { ev.preventDefault(); $app.focus(); $app.scrollIntoView({ block: 'start' }); },
     'scroll-top'() { window.scrollTo({ top: 0, behavior: UL.reduceMotion() ? 'auto' : 'smooth' }); },
     'reload-route'() { render(); },
+    'otp-resend'(el) { if (!el.disabled) UL.forms.resendOtp(el.form); },
+    'otp-back'(el) { if (!el.disabled) render(); },
     async 'refresh-session'(el) {
       el.disabled = true;
       try {
@@ -328,6 +330,7 @@
     UL.cart.reset({ silent: true });
     const route = location.hash;
     const loading = Promise.allSettled([UL.wish.load(), UL.cart.load({ silent: true })]);
+    UL.auth.ready = loading; // wait for this customer's cart before returning to checkout
     updateChrome();
     UL.drawer.render();
     await loading;

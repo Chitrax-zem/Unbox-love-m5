@@ -1,105 +1,136 @@
-# Authentication and authorization (Milestone 3)
+# Authentication and email verification
 
-Customers register and sign in with email + password; there is exactly one **owner** account, created only by a private script. Everything is enforced on the server; hiding buttons is never authorization.
+Both the Next.js shop at `/login` and the storefront at `/preview/index.html#/login` use the same server-side accounts, verification endpoints and session cookies. The storefront registration page is `/preview/index.html#/register`.
 
-> The storefront preview's login/register screens still use the mock `UL.auth` (localStorage). They are **not** wired to these APIs yet — that is a separate, deliberately untouched frontend change.
+## When a customer can sign in
 
-## Endpoints
+| Action | Result |
+| --- | --- |
+| Register a new address | Create an unverified customer, queue a six-digit email code and show the code form. No session is issued. |
+| Register an existing address | Show the same pending response. Leave the account, password and any active code unchanged. To continue, sign in with the existing password. |
+| Sign in with the correct password for an unverified customer | Show the same code form. During the 30-second cooldown, use the current email. After the cooldown, issue a replacement. |
+| Submit the current code with the corresponding challenge | Verify the address, consume the code and issue a session. |
+| Sign in as an already verified customer or the provisioned owner | Use the password alone. No email is required. |
+| Submit an unknown address or an incorrect password at login | Return the same generic credentials error. |
 
-| Method + path | Purpose | Notes |
-|---|---|---|
-| `POST /api/auth/register` | create a **customer**, sign in | body `{ name, email, password }`, strict; 201 / 400 / 409 / 429 |
-| `POST /api/auth/login` | sign in | body `{ email, password, next? }`; 200 / 400 / 401 (generic) / 429; returns a sanitised `redirectTo` |
-| `POST /api/auth/logout` | revoke session, clear cookie | needs same origin **and** `X-CSRF-Token` when a session exists |
-| `GET /api/auth/me` | `{ user: {id,name,email,role}, csrfToken }` | 401 if no valid session |
-| `GET /api/account/session-check` | authorization probe | 401 anonymous · 200 any signed-in user |
-| `GET /api/admin/session-check` | authorization probe | 401 anonymous · **403 customer** · 200 owner |
+The code verifies a customer's address once. Password reset and recurring multi-factor authentication are separate features.
 
-The two `session-check` routes expose nothing but "allowed"; Milestone 4's real admin routes call `requireOwner` (and `requireCsrf` for writes) from `src/lib/auth/authz.ts` the same way.
+## HTTP contract
 
-Errors: `{ "error": { "code", "message", "problems?" } }`, fixed text only. All responses are `Cache-Control: no-store`. Status codes: 400 invalid input, 401 unauthenticated, 403 forbidden/CSRF, 409 email taken, 413/415 bad body, 429 rate limited (+`Retry-After`), 503 unavailable/busy (+`Retry-After` when busy), 500 unexpected. No MongoDB error, stack trace, secret, hash or submitted value is ever returned or logged (logs carry the error *name* and code only).
+Use same-origin requests. Send JSON for registration, login, resend and confirmation. Their schemas reject unknown fields. The maximum auth request body is 4 KiB. Responses use `Cache-Control: no-store`.
 
-## Design
+| Endpoint | Request | Success |
+| --- | --- | --- |
+| `POST /api/auth/register` | `{ name, email, password }` | `202` pending |
+| `POST /api/auth/login` | `{ email, password, next? }` | `202` pending or `200` with `{ user, redirectTo }` and a session cookie |
+| `POST /api/auth/verification/resend` | `{ email, challenge }` | `202` pending with a replacement challenge |
+| `POST /api/auth/verification/confirm` | `{ email, challenge, code, next? }` | `200` with `{ verified: true, user, redirectTo }` and a session cookie |
+| `GET /api/auth/me` | Session cookie | `200` with `{ user, csrfToken }` or `401` without a valid session |
+| `POST /api/auth/logout` | Same origin and, for a valid session, `X-CSRF-Token` | `200` after revoking the presented session and clearing the cookie |
+| `GET /api/account/session-check` | Session cookie | `200` for any signed-in user |
+| `GET /api/admin/session-check` | Session cookie | `200` for an owner, `403` for a customer, `401` for an anonymous request |
 
-**Passwords.** `crypto.scrypt` from Node (no dependency): N=2^17, r=8, p=1 (OWASP minimum), 16-byte random salt per hash, NFKC-normalised, parameters stored in the hash (`$scrypt$ln=17,r=8,p=1$salt$key`) so migrating to Argon2id later is "add a verifier, rehash on login" (`needsRehash` already upgrades weaker stored hashes on login). Comparison is `timingSafeEqual`. Length 10–128 characters (owner: 14+), a built-in common-password blocklist, not your own name/email. Hashing is bounded per instance: at most 2 concurrent (~256 MiB) + 6 queued; beyond that requests get `503 busy` instead of exhausting memory. A tampered stored hash cannot force more than 256 MiB (`ln ≤ 18`).
-*Why not `argon2`:* Node 22 has no built-in Argon2 and a native package cannot be installed/verified in every build environment; scrypt is OWASP's recommended alternative. Say so if you want `argon2` instead.
+**A 202 response never signs the customer in.** The response contains `{ otpRequired: true, challenge, resendAfterSec: 30 }`. It carries no user profile or session cookie. A pending response also does not establish that an address exists or that delivery succeeded. Duplicate registration and invalid resends can return an opaque challenge that cannot authorize verification.
 
-**Sessions.** Opaque 256-bit random tokens (`crypto.randomBytes`). MongoDB stores only `SHA-256(token)`; the token exists only in the cookie. Absolute lifetime 30 days, idle timeout 7 days (`lastSeenAt` refreshed at most every 5 minutes), both **enforced in code on every request**; the TTL index on `purgeAt` is only cleanup. A new token is issued on every login and registration, and the presented old one is revoked (fixation defence). Logout revokes server-side. `revokeAllSessionsForUser` exists for the first privilege-sensitive change (password change/reset — not built yet) and must be called there.
+1. Keep the normalized email and the 96-character hexadecimal challenge in the active form's memory. Never put the challenge or code in a URL, browser storage, logs or analytics.
+2. Send the six digits as a string to preserve leading zeros. Use the latest returned challenge after each resend. A refresh loses the form state. Sign in again with the password to resume.
+3. Only continue to a safe local destination after successful login or confirmation and a session check. If the code was consumed but the browser did not retain the cookie, sign in again with the password.
 
-**Cookie.** `HttpOnly`, `SameSite=Lax`, `Path=/`, `Max-Age` 30 d. Production: name `__Host-ul_session` + `Secure` (the `__Host-` prefix requires Secure, `Path=/`, no `Domain`; production also requires an https `APP_ORIGIN`). Development: `ul_session`, no `Secure` (plain http://localhost). Logout clears with the same name and attributes. Never in a URL, `localStorage` or `sessionStorage`.
+The public profile contains `id`, `name`, `email`, `role`, `emailVerified` and `contactVerificationRequired`. The server reads the role from the database on every authenticated request. Registration can only create a customer. The owner role is immutable and a partial unique index permits at most one owner.
 
-**CSRF (two layers).** (1) Every state-changing auth request must be same-origin: `Sec-Fetch-Site` (if sent) must be `same-origin`; `Origin` must equal `APP_ORIGIN` exactly (`null`, subdomains, other ports/schemes rejected); `Referer` only if `Origin` is absent; neither ⇒ rejected; JSON-only bodies. (2) Authenticated writes additionally need `X-CSRF-Token` = `HMAC-SHA256(AUTH_SECRET, "csrf:" + sessionTokenHash)`, bound to the current session, compared in constant time; obtain it from `GET /api/auth/me`. `SameSite` is defence in depth, not the defence.
+### Errors
 
-**Roles.** `customer` | `owner`. Registration is strict-validated (unknown fields such as `role`, `isAdmin`, `permissions`, `emailVerified`, `_id`, session data ⇒ 400) and the service creates customers through `createCustomer`, which has no role parameter. The role is read from the **database account on every request**, never from the client. `role` is `immutable` in Mongoose, and a **partial unique index on `role: 'owner'`** guarantees at most one owner at the database level.
+The response shape is `{ error: { code, message, problems? } }`. The UI must never infer account existence from a pending result. Invalid, expired, exhausted and previously used codes share a generic failure.
 
-**Owner provisioning** (`npm run owner:provision`) — private CLI, never HTTP; see below.
+| Status | Meaning |
+| --- | --- |
+| `400` | Invalid input or invalid verification attempt |
+| `401` | Incorrect credentials or missing session |
+| `403` | Origin, CSRF or permission check failed |
+| `413` or `415` | Request too large or unsupported content type |
+| `429` | Rate limit reached. Respect the `Retry-After` header in seconds. |
+| `503` | Configuration, dependency or capacity problem |
+| `500` | Unexpected request failure |
 
-**Rate limiting** (`src/server/auth/mongo-rate-limiter.ts`). Shared across all serverless instances using MongoDB (already a dependency): one atomic `findOneAndUpdate($inc, upsert)` per (hashed key, fixed window). Keys are SHA-256 hashes (no raw IP/email stored); emails are normalised first; IPv6 is bucketed by /64. Rules: login 20 per IP and 8 per account per 15 min; registration 10 per IP per hour; every attempt counts. **Fails closed:** if the counter store errors, the request is refused (503). Memory limiting exists only for tests. Proxy headers are honoured only on Vercel (automatic) or with `TRUST_PROXY_HEADERS=true`; otherwise all clients share one `unknown` bucket (safe but coarse).
+## Code lifecycle and storage
 
-## Environment variables
+- `src/lib/auth/verification/otp.ts` generates six digits with Node's `crypto.randomInt`. The email text is “Your Unbox Love verification code is 123456. It expires in 10 minutes.” The number shown here is illustrative.
+- The embedded `User.emailOtp` record contains only `issueId`, `codeHash`, `sentAt`, `expiresAt` and `failedAttempts`. The HMAC-SHA256 digest binds the code to the server secret, user ID, normalized address and issuance. The verifier compares digests with `timingSafeEqual`.
+- `src/lib/auth/verification/challenge.ts` binds the pending challenge to the account, address, password hash and current issuance. It allows resend for up to 20 minutes from issuance. Verification expires at exactly 10 minutes. After the challenge expires, sign in again.
+- Each issuance allows five wrong guesses. Malformed codes submitted with a valid current challenge also count. After five mistakes, even a correct code fails. A replacement is available after the cooldown, subject to the shared rate limits.
+- `src/server/auth/otp-operations.ts` guards MongoDB updates by customer identity and current issuance. A replacement invalidates the previous code and challenge. An atomic consume checks expiry and remaining attempts, sets `emailVerified`, `emailVerifiedAt` and `otpSessionsFrom`, and clears the pending record. Only the winning request can proceed to session creation.
+- The production adapter schedules delivery with Next.js `after()`. A provider error triggers an attempt to invalidate that issuance without unlocking the cooldown or invalidating a newer code. The customer can request another code after the cooldown. Never log delivery payloads, exception details containing credentials, passwords, OTPs, cookies or keys.
 
-| Variable | Required | Purpose |
-|---|---|---|
-| `AUTH_SECRET` | **yes**, no default anywhere | ≥ 32 chars; HMAC key for CSRF tokens. Generate: `openssl rand -base64 48` or `node -e "console.log(require('crypto').randomBytes(48).toString('base64'))"`. |
-| `APP_ORIGIN` | production (dev defaults to `http://localhost:3000`) | exact site origin, https in production, no path. Per-environment on Vercel (preview URLs differ!). |
-| `TRUST_PROXY_HEADERS` | optional | `true` only behind a proxy that overwrites `X-Forwarded-For`/`X-Real-IP`. |
-| `OWNER_SETUP_SECRET` | only for the provisioning run | ≥ 32 chars; **set in your shell, never in `.env*` and never on the deployed app**. The web app never reads it. |
+### Existing accounts and links
 
-If auth is misconfigured the auth endpoints answer a generic 503 and log the variable **names** with fixed reasons (never values). `npm run check:env` only validates the database variables; auth variables are checked at the first auth request.
+Existing customers with `emailVerified: true` keep password-only login. A missing or false flag requires verification even for older customers without the checkout flag. Sessions belonging to unverified customers cannot authenticate. Once verified, sessions created before `otpSessionsFrom` remain invalid. The provisioned owner stays on its separate password-only path.
 
-## Setup (local)
+The retired `/verify-email` page clears the old fragment and provides sign-in links. It never submits the token. The confirmation API rejects the legacy token payload. OTP issuance and consumption clear legacy verification fields on the affected user. No bulk account rewrite or deletion is needed.
+
+## Request limits
+
+The MongoDB limiter uses fixed windows shared by server instances. The IP check runs before body parsing and the address check runs after validation. Keys are hashed and email addresses are trimmed and lowercased. A counter-store error returns `503`.
+
+| Action | Per IP | Per email | Window |
+| --- | ---: | ---: | --- |
+| Register | 10 | 6 | 1 hour |
+| Log in | 20 | 8 | 15 minutes |
+| Resend | 20 | 5 | 1 hour |
+| Confirm | 30 | 15 | 15 minutes |
+
+The 30-second resend cooldown and five-guess limit apply separately. A shared network can exhaust the IP budget. Fixed windows allow a burst across a boundary. See `src/lib/auth/constants.ts` for the rules.
+
+## Passwords, cookies and request protection
+
+- Passwords use NFKC normalization, Node scrypt with N = 2^17, r = 8 and p = 1, a 16-byte salt and constant-time comparison. Existing hashes can be upgraded during login. New customer passwords are 10–128 characters and owner passwords are 14–128. The default hasher permits two concurrent operations and six queued requests per instance.
+- MongoDB stores the SHA-256 hash of each opaque 256-bit session token. Successful password login or code confirmation issues a fresh token and revokes the presented token. Sessions expire after 30 days or 7 days of inactivity. The server checks expiry and revocation on every request. TTL cleanup is separate.
+- The cookie uses `HttpOnly`, `SameSite=Lax`, `Path=/` and a 30-day maximum age. Production uses `__Host-ul_session` with `Secure` and no `Domain`. Development uses `ul_session`.
+- Auth writes check the request origin. If present, `Sec-Fetch-Site` must be `same-origin`. The server checks `Origin` against the configured origins and falls back to `Referer` only when `Origin` is absent. Authenticated writes also require the session-bound `X-CSRF-Token` from `GET /api/auth/me`. Pending OTP requests carry their challenge before a session exists.
+
+## Server configuration
+
+Keep secrets in the host's secret store or a private, ignored local environment file. Never expose them through `NEXT_PUBLIC_*`. The OTP implementation uses the existing auth secret and requires no additional OTP key.
+
+| Variable | Use |
+| --- | --- |
+| `AUTH_SECRET` | Required random secret of at least 32 characters. Used for CSRF, code digests and pending challenges. Rotation invalidates existing challenges, codes and CSRF tokens. Session hashes remain valid. |
+| `APP_ORIGIN` | Exact HTTPS site origin in production, without a path. Development defaults to `http://localhost:3000`. On Vercel, valid platform-provided deployment and branch origins are also accepted. |
+| `RESEND_API_KEY` | Server-only delivery credential. The provider is configured only when both mail variables are nonempty. |
+| `RESEND_FROM_EMAIL` | Sole source of the sender address. Use a sender on a verified domain for customer delivery. The current test sender is limited to the account owner's inbox. |
+| `TRUST_PROXY_HEADERS` | Enable only behind a trusted proxy that overwrites forwarding headers. Vercel enables proxy trust automatically. |
+| `OWNER_SETUP_SECRET` | Private provisioning shell only, at least 32 characters. Keep it out of environment files and the deployed application. |
+
+If the mail provider is missing, new registration, unverified login and resend return `503`. Verified customers and the owner can still sign in. A valid outstanding code can still be confirmed while the provider is unavailable. A successful database health check does not test email delivery.
+
+### Local and production setup
+
+1. Configure the intended MongoDB environment and server variables privately. Use an isolated development database for local testing.
+2. For a new database, run `npm run db:indexes` against the intended target before accepting traffic. Production checks required indexes and refuses authentication when they are missing.
+3. Run `npm run dev` for local HTTP testing. The production configuration requires a non-local HTTPS origin.
+4. For initial owner setup only, run `npm run owner:provision` in a private shell with a securely generated setup secret. Follow the hidden prompts and clear the shell variable afterward. The script refuses a second owner or an existing customer address. Never reprovision an existing owner during an OTP rollout.
+
+## Validation
+
+Run these checks from the repository root with project dependencies installed. The two frontend test files use the actual auth handlers with an in-memory mailbox. They run separately from the unit test runner.
 
 ```powershell
-# 1. add to .env.local (never commit it)
-#    AUTH_SECRET=<48 random bytes, see above>
-#    APP_ORIGIN=http://localhost:3000
-npm install                 # no new dependencies in Milestone 3
-npm run db:indexes          # creates users/sessions/rate-limit indexes (required once per database)
-npm run dev
+npm.cmd run check:preview
+node --import tsx --test tests/frontend/otp-next.test.cjs tests/frontend/otp-storefront.test.cjs
+npm.cmd run test:unit
+npm.cmd run typecheck
+npm.cmd run build
 ```
 
-### Provision the owner (once)
-PowerShell:
-```powershell
-$env:OWNER_SETUP_SECRET = [Convert]::ToBase64String((1..48 | ForEach-Object { Get-Random -Maximum 256 }) -as [byte[]])
-# keep that value for the prompt below (it is only in this shell), then:
-npm run owner:provision
-Remove-Item Env:OWNER_SETUP_SECRET
-```
-Bash: `export OWNER_SETUP_SECRET="$(openssl rand -base64 48)"; npm run owner:provision; unset OWNER_SETUP_SECRET`
-(`Get-Random` is not cryptographic; for production generate the secret with `openssl` or Node's `crypto.randomBytes`.)
-The script asks (hidden input) for the setup secret, then name, email, password (14+ chars) twice. It refuses when an owner already exists, when the email is already registered (it **never promotes** an account), when the setup secret is missing/short/placeholder or found in an `.env` file, and when the required indexes are missing (it creates them first). It prints no secret and no hash.
+The build runs the preview synchronization script first. Edit the storefront source under `preview/` and keep generated copies under `public/preview/` synchronized. The optional `npm run test:integration` suite requires a dedicated test MongoDB URI. Never target production with test fixtures.
 
-### Production
-1. Set `AUTH_SECRET`, `APP_ORIGIN=https://your-domain`, `MONGODB_*` in the host's secret store (not `NEXT_PUBLIC_*`). Do **not** set `OWNER_SETUP_SECRET` there.
-2. Run `npm run db:indexes` against the production database (autoIndex is off in production; the app **checks** the unique email / one-owner / session indexes and refuses auth requests if they are missing).
-3. Provision the owner from your own machine with the production `MONGODB_URI` set in the shell for that one command, then unset both.
-4. Rotating `AUTH_SECRET` invalidates outstanding CSRF tokens (clients re-fetch `/api/auth/me`) but not sessions.
-5. **Lost owner password:** provisioning refuses once an owner exists. Recovery is a deliberate manual database operation (remove the owner document, re-run provisioning); a proper reset flow needs email delivery (not in this milestone).
+### Browser checks before release
 
-## Testing
-`npm test` (unit + typecheck) runs everything that needs no database. `npm run test:integration` runs the MongoDB-backed tests **only if** `TEST_MONGODB_URI` is set; they use a throwaway `unbox_love_test_<random>` database and drop it. Manual smoke test with curl (needs `Origin`):
-```bash
-curl -i -X POST localhost:3000/api/auth/register -H "Content-Type: application/json" -H "Origin: http://localhost:3000" \
-  -d '{"name":"Test User","email":"test@example.com","password":"a-long-unusual-passphrase-1"}' -c jar.txt
-curl -i localhost:3000/api/auth/me -b jar.txt          # 200, includes csrfToken
-curl -i localhost:3000/api/admin/session-check -b jar.txt   # 403 for a customer
-```
+Use an isolated test environment and an inbox authorized for the configured sender. Do not delete or reset an existing verified account to test registration.
 
-## Security review (Milestone 3)
-Done by reading the implementation against these questions; fixes were applied and tested (see mutation list in `MILESTONE-3.md`).
+1. In a signed-out browser, register a fresh test customer. Check that the code screen appears, resend is disabled for 30 seconds and `/api/auth/me` returns `401`.
+2. Confirm receipt, request a replacement after the cooldown and verify that the first code fails. The newest code should sign in once and restore the intended destination.
+3. Sign out and log in again. A verified customer should need only the password.
+4. Leave a separate test registration unfinished, then sign in with its correct password. Confirm the code prompt appears without a session. Exercise both storefronts.
+5. Open the retired verification page and check that it directs the customer to sign in without sending a link token. Confirm checkout has no legacy verification banner.
 
-| Area | Result |
-|---|---|
-| scrypt | **Fixed:** unbounded concurrent hashing (memory exhaustion) → bounded pool + 503; stored-cost bound tightened 20→18. Verified: OWASP cost, per-hash random salt, `timingSafeEqual`, 128-char cap, NFKC. |
-| Sessions | Absolute and idle expiry both enforced per request; revocation checked per request; rotation on login/register. **Residual:** no password-change flow yet to exercise `revokeAllSessionsForUser`; no per-user session cap or "sign out everywhere" UI. |
-| CSRF | HMAC bound to the session hash; missing/`null`/foreign/same-site Origin rejected before body parsing. **Residual:** token is readable by same-origin script, so XSS defeats it (like any CSRF token); `APP_ORIGIN` must match each deployment's URL exactly. |
-| Owner | One-owner rule is a **database** guarantee (partial unique index; script verifies it exists first). **Fixed:** script now refuses a setup secret loaded from an `.env` file. Web code never references `OWNER_SETUP_SECRET` (structural test). **Residual:** the real index behaviour under concurrency is covered only by the opt-in integration test. |
-| Rate limiting | Atomic per-window upsert; correctness does not rely on TTL cleanup; keys hashed and normalised; **fixed:** IPv6 now bucketed by /64. Fails closed. **Residual:** fixed windows allow 2× bursts at a boundary; an attacker can lock a victim's account for up to 15 min with 8 bad attempts (account lockout DoS); shared NATs share an IP bucket; one extra DB write per attempt. |
-| Cookies | Verified dev/prod attribute sets and `__Host-` prerequisites; production requires https `APP_ORIGIN`. **Note:** `next start` on http://localhost has `NODE_ENV=production`, so auth answers 503 there by design — test with `npm run dev` or behind https. |
-| Mass assignment | Strict schemas reject unknown fields (also `__proto__`/`constructor` payloads); customers created through a role-less repo method; role immutable in the model. |
-
-## Known limitations
-- No email verification, password reset, MFA, or "remember me" options; registration reveals whether an email is taken (409, rate limited) — unavoidable without an email flow.
-- Frontend preview not wired to the API yet.
-- Mongoose/Next-dependent files and all database behaviour must be verified on your machine (see `MILESTONE-3.md`).
+Record only pass/fail outcomes and sanitized errors. A passing local build does not establish deployed delivery or database behavior.

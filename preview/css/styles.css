@@ -356,6 +356,29 @@ button { cursor: pointer; }
 .auth-wrap { max-width: 480px; margin: 2.5rem auto 4rem; }
 .auth-wrap h1 { font-size: 2.1rem; text-align: center; }
 .form-foot { text-align: center; margin-top: 1rem; font-size: .93rem; color: var(--muted); }
+/* Email code step shares the existing auth layout and palette. */
+.otp-card { text-align: center; box-shadow: var(--shadow-sm); }
+.otp-letter { display: block; width: 88px; margin: 0 auto 1rem; }
+.otp-card h1 { font-size: clamp(1.55rem, 6.5vw, 2rem); text-wrap: balance; }
+.otp-address { color: var(--muted); font-size: .94rem; }
+.otp-address strong { display: block; overflow-wrap: anywhere; color: var(--ink); }
+.otp-card input {
+  width: 100%; min-width: 0; padding: .65rem 0 .65rem .48em; border: 2px solid var(--line);
+  color: var(--ink); background: white; border-radius: var(--radius-sm); text-align: center;
+  font: 600 clamp(1.4rem, 6vw, 1.85rem)/1.4 ui-monospace, monospace; letter-spacing: .48em;
+}
+.otp-card input::placeholder { color: #B999A3; }
+.otp-card input:focus { outline: 2px solid var(--maroon); outline-offset: 2px; }
+.otp-card input[aria-invalid=true] { border-color: var(--bad); }
+.otp-card .hint, .otp-card .field-error { margin-top: .65rem; }
+.otp-card .btn { margin: 1.2rem 0 .3rem; }
+.otp-link { background: none; border: 0; font-weight: 600; padding: .45rem .2rem; font-size: .9rem;
+  min-height: 44px; color: var(--maroon); text-decoration: underline; text-underline-offset: 3px; }
+.otp-link:disabled { color: var(--muted); cursor: default; text-decoration: none; }
+.otp-card [data-otp-status]:empty { display: none; }
+.otp-options { display: flex; flex-wrap: wrap; gap: 0 .8rem; align-items: center; justify-content: center;
+  margin-top: .75rem; padding-top: .45rem; border-top: 1px solid var(--line); font-size: .9rem; }
+.otp-options a { padding: .65rem 0; }
 .success { text-align: center; padding: 2rem 1rem; }
 .success .big { font-size: 3.4rem; display: block; animation: bounce 1s; }
 .checkout-layout { display: grid; grid-template-columns: 1.4fr 1fr; gap: 2rem; padding: 2rem 0 4rem; align-items: start; }

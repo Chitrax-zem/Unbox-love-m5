@@ -462,6 +462,8 @@ export async function shopWorld(o: { jitter?: boolean; razorpay?: RazorpayConfig
     if (!r.ok) throw new Error('fixture user not created');
     // Existing shop-flow fixtures model legacy customers unless a test explicitly opts them into the new gate.
     if (role === 'customer') { const stored = a.store.users.get(r.user.id); if (stored) stored.contactVerificationRequired = false; }
+    // These fixtures model callers with a valid, already authenticated customer session.
+    if (role === 'customer') a.store.users.get(r.user.id)!.emailVerified = true;
     const login = await handleLogin(a.provider, new Request(ORIGIN + '/api/auth/login', { method: 'POST', headers: { origin: ORIGIN, 'content-type': 'application/json' }, body: JSON.stringify({ email, password: PASSWORD }) }));
     if (login.status !== 200) throw new Error('fixture login failed');
     return { cookie: cookieFrom(login.headers), csrf: csrfTokenFor(hashSessionToken(tokenFrom(login.headers)), SECRET), id: r.user.id };
