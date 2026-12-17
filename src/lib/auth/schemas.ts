@@ -90,3 +90,13 @@ export const loginSchema = z
   })
   .strict();
 export type LoginInput = z.infer<typeof loginSchema>;
+
+// Only credentials, never a user ID, role, URL token or verification flag.
+export const otpResendSchema = z.object({
+  email: emailSchema, challenge: z.string().regex(/^[a-f0-9]{96}$/),
+}).strict();
+export const otpConfirmSchema = otpResendSchema.extend({
+  // The OTP store counts malformed guesses against this issue too.
+  code: z.unknown(),
+  next: loginSchema.shape.next,
+}).strict();

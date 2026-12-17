@@ -17,7 +17,7 @@
   };
   /** Only these in-app destinations are honoured after login (never an arbitrary URL). */
   const NEXT = { checkout: '#/checkout', cart: '#/cart', account: '#/account', orders: '#/account', favourites: '#/favourites' };
-  const afterAuth = (next) => { location.hash = NEXT[next] || '#/account'; };
+  const afterAuth = (next) => { location.hash = Object.hasOwn(NEXT, next) ? NEXT[next] : '#/account'; };
 
   /* ---------- customise enquiry: NO backend exists, so nothing is "sent" ---------- */
   UL.forms.enquiry = (form) => {
@@ -54,6 +54,7 @@
 
   /* ---------- login ---------- */
   UL.forms.login = async (form) => {
+    if (form.querySelector('[type=submit]').disabled) return;
     const f = Object.fromEntries(new FormData(form));
     const errors = {};
     if (!UL.v.email(f.email)) errors.email = 'Enter a valid email address.';
@@ -62,19 +63,21 @@
     if (!UL.showErrors(form, errors)) return;
     busy(form, true, 'Logging in…');
     const r = await UL.auth.signIn({ email: f.email.trim(), password: f.password });
+    if (!form.isConnected) return;
     busy(form, false);
     if (!r.ok) {
       const fieldErrs = UL.problemsToErrors(r.error, { email: ['email', 'Email'], password: ['password', 'Password'] });
       if (Object.keys(fieldErrs).length) UL.showErrors(form, fieldErrs); else formError(form, r.error.message);
       return;
     }
-    await UL.cart.load();
+    if (r.status === 202) return showOtp(form, f.email.trim(), r.data);
     UL.toast('Welcome back!');
     afterAuth(form.dataset.next);
   };
 
   /* ---------- register ---------- */
   UL.forms.register = async (form) => {
+    if (form.querySelector('[type=submit]').disabled) return;
     const f = Object.fromEntries(new FormData(form));
     const errors = {};
     if (String(f.name || '').trim().length < 2) errors.name = 'Please enter your name.';
@@ -87,37 +90,110 @@
     busy(form, true, 'Creating account…');
     // The role is never sent: the server always creates a "customer".
     const r = await UL.auth.register({ name: f.name.trim(), email: f.email.trim(), password: f.password });
+    if (!form.isConnected) return;
     busy(form, false);
     if (!r.ok) {
-      if (r.status === 409) { UL.showErrors(form, { email: r.error.message }); return; }
       const fieldErrs = UL.problemsToErrors(r.error, { name: ['name', 'Name'], email: ['email', 'Email'], password: ['password', 'Password'] });
       if (Object.keys(fieldErrs).length) UL.showErrors(form, fieldErrs); else formError(form, r.error.message);
       return;
     }
-    await UL.cart.load();
-    UL.toast('Account created — welcome!');
-    if (r.data?.emailVerification?.required === true) {
-      location.hash = '#/account';
-      return;
-    }
-    afterAuth(form.dataset.next);
+    showOtp(form, f.email.trim(), r.data);
   };
 
-  /* ---------- email verification ---------- */
-  UL.forms.resendVerification = async (form) => {
-    const out = form.querySelector('[data-verification-status]');
-    if (!UL.auth.needsVerification() || !out) return;
-    out.textContent = '';
-    busy(form, true, 'Requesting…');
-    try {
-      const r = await UL.net.post('/api/auth/verification/resend', {});
-      out.textContent = r.ok
-        ? 'Request accepted. Check your inbox and spam folder when delivery is available.'
-        : r.error.message;
-    } finally {
-      busy(form, false);
+  /* ---------- pending email verification (in memory for this form only) ---------- */
+  const pendingForms = new WeakMap();
+  const resendAt = data => Date.now() + 1000 * Math.max(30, Number(data.resendAfterSec) || 30);
+  function updateResend(form, state) {
+    const button = form.querySelector('[data-action=otp-resend]');
+    clearTimeout(state.timer);
+    if (!form.isConnected || pendingForms.get(form) !== state) return;
+    const seconds = Math.max(0, Math.ceil((state.availableAt - Date.now()) / 1000));
+    button.disabled = state.busy || seconds > 0;
+    const label = state.sending ? 'Requesting…' : seconds ? `Resend code in ${seconds}s` : 'Resend code';
+    if (button.textContent !== label) button.textContent = label;
+    if (seconds) state.timer = setTimeout(() => updateResend(form, state), 500);
+  }
+
+  function showOtp(previous, email, data) {
+    const wrap = previous.closest('.auth-wrap');
+    const next = Object.hasOwn(NEXT, previous.dataset.next) ? previous.dataset.next : '';
+    const registering = previous.dataset.form === 'register';
+    previous.reset();
+    wrap.innerHTML = UL.parts.otp(email, registering, next);
+    document.title = 'Verify email — Unbox Love';
+    const form = wrap.querySelector('form');
+    const state = { email, challenge: data.challenge, next, availableAt: resendAt(data), busy: false };
+    pendingForms.set(form, state);
+    updateResend(form, state);
+    const input = form.elements.namedItem('code');
+    input.addEventListener('input', () => {
+      input.removeAttribute('aria-invalid');
+      formError(form, '');
+    });
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    input.focus();
+  }
+
+  async function otpRequest(form, resend) {
+    const state = pendingForms.get(form);
+    if (!state || state.busy || (resend && Date.now() < state.availableAt)) return;
+    const input = form.elements.namedItem('code');
+    const status = form.querySelector('[data-otp-status]');
+    const back = form.querySelector('[data-action=otp-back]');
+    const code = input.value;
+    formError(form, '');
+    status.textContent = '';
+    if (!resend && !/^[0-9]{6}$/.test(code)) {
+      input.setAttribute('aria-invalid', 'true');
+      formError(form, 'Enter all six digits from the email.');
+      input.focus();
+      return;
     }
-  };
+    state.busy = true;
+    state.sending = resend;
+    input.readOnly = back.disabled = true;
+    busy(form, true, resend ? '' : 'Verifying…');
+    updateResend(form, state);
+    try {
+      const { email, challenge } = state;
+      const r = resend ? await UL.auth.resendOtp({ email, challenge })
+        : await UL.auth.verifyOtp({ email, challenge, code });
+      if (!form.isConnected) return;
+      if (!r.ok) {
+        if (resend && r.status === 429 && r.retryAfterSec > 0) state.availableAt = Date.now() + r.retryAfterSec * 1000;
+        formError(form, r.error.message);
+        if (!resend && r.status === 400) {
+          input.setAttribute('aria-invalid', 'true');
+          input.value = '';
+        }
+        return;
+      }
+      input.value = '';
+      if (resend) {
+        state.challenge = r.data.challenge;
+        state.availableAt = resendAt(r.data);
+        input.removeAttribute('aria-invalid');
+        status.textContent = 'Check your inbox for the latest code. If no email arrives, try logging in again.';
+      } else {
+        pendingForms.delete(form);
+        clearTimeout(state.timer);
+        UL.toast('Email verified. You’re signed in!');
+        afterAuth(state.next);
+      }
+    } catch {
+      if (form.isConnected) formError(form, 'Could not complete the request. Please try again.');
+    } finally {
+      if (form.isConnected && pendingForms.has(form)) {
+        state.busy = state.sending = false;
+        input.readOnly = back.disabled = false;
+        busy(form, false);
+        updateResend(form, state);
+        input.focus();
+      }
+    }
+  }
+  UL.forms.verifyOtp = form => otpRequest(form, false);
+  UL.forms.resendOtp = form => otpRequest(form, true);
 
   /* ---------- forgot password: no backend flow exists ---------- */
   UL.forms.forgot = () => {};

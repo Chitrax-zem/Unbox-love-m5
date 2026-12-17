@@ -1,26 +1,27 @@
 import assert from 'node:assert/strict';
+import { makeOtpDeps as makeDeps } from '../helpers/otp-fixtures';
+import { registerAndVerify } from '../helpers/otp-http';
 import { describe, it } from 'node:test';
 import { handleLogin, handleLogout, handleMe, handleRegister } from '../../src/lib/auth/handlers';
 import { csrfTokenFor, hashSessionToken } from '../../src/lib/auth/tokens';
-import { registerCustomer } from '../../src/lib/auth/service';
-import { countingHasher, cookieFrom, makeDeps, PASSWORD, req, tokenFrom, validRegistration, ORIGIN } from '../helpers/auth-fixtures';
+import { beginOtpRegistration } from '../../src/lib/auth/service';
+import { countingHasher, cookieFrom, PASSWORD, req, tokenFrom, validRegistration, ORIGIN } from '../helpers/auth-fixtures';
 
 type Body = { user?: Record<string, unknown>; error?: { code: string; problems?: { field: string; reason: string }[] }; csrfToken?: string; redirectTo?: string };
 const body = (r: { body: unknown }) => r.body as Body;
 
 async function registered(over: Parameters<typeof makeDeps>[0] = {}) {
   const t = makeDeps(over);
-  const r = await handleRegister(t.provider, req('/api/auth/register', { body: validRegistration() }));
-  assert.equal(r.status, 201);
+  const r = await registerAndVerify(t);
   return { ...t, cookie: cookieFrom(r.headers), token: tokenFrom(r.headers), headers: r.headers };
 }
 
 describe('registration', () => {
-  it('creates a CUSTOMER, returns only the safe profile and sets a session cookie', async () => {
+  it('creates a CUSTOMER, returns the profile and session cookie only after OTP', async () => {
     const t = makeDeps();
-    const r = await handleRegister(t.provider, req('/api/auth/register', { body: validRegistration({ email: '  Asha@Example.com ' }) }));
-    assert.equal(r.status, 201);
-    assert.deepEqual(Object.keys(body(r).user!).sort(), ['email', 'id', 'name', 'role']);
+    const r = await registerAndVerify(t, '  Asha@Example.com ');
+    assert.equal(body(r).user!.emailVerified, true);
+    assert.deepEqual(Object.keys(body(r).user!).sort(), ['contactVerificationRequired', 'email', 'emailVerified', 'id', 'name', 'role']);
     assert.equal(body(r).user!.role, 'customer');
     assert.equal(body(r).user!.email, 'asha@example.com');
     assert.match(r.headers['Set-Cookie'], /^__Host-ul_session=/);
@@ -39,12 +40,13 @@ describe('registration', () => {
     }
   });
 
-  it('a duplicate email — in any letter case — is a safe 409 with no database detail', async () => {
+  it('a duplicate email — in any letter case — is an opaque 202 with no database detail', async () => {
     const t = await registered();
     for (const email of ['asha@example.com', 'ASHA@EXAMPLE.COM', ' Asha@Example.com ']) {
       const r = await handleRegister(t.provider, req('/api/auth/register', { body: validRegistration({ email }) }));
-      assert.equal(r.status, 409, email);
-      assert.equal(body(r).error!.code, 'email_taken');
+      assert.equal(r.status, 202, email);
+      assert.deepEqual(Object.keys(r.body as object).sort(), ['challenge', 'otpRequired', 'resendAfterSec']);
+      assert.equal(t.messages.length, 1);
       assert.equal(/E11000|duplicate|mongo|stack/i.test(JSON.stringify(r.body)), false);
       assert.equal(r.headers['Set-Cookie'], undefined);
     }
@@ -54,7 +56,9 @@ describe('registration', () => {
   it('concurrent registrations of the same email create exactly one account', async () => {
     const t = makeDeps();
     const results = await Promise.all(Array.from({ length: 6 }, () => handleRegister(t.provider, req('/api/auth/register', { body: validRegistration() }))));
-    assert.deepEqual(results.map((r) => r.status).sort(), [201, 409, 409, 409, 409, 409]);
+    assert.deepEqual(results.map((r) => r.status).sort(), [202, 202, 202, 202, 202, 202]);
+    assert.equal(t.messages.length, 1);
+    assert.equal(t.store.sessions.size, 0);
     assert.equal(t.store.users.size, 1);
   });
 
@@ -81,8 +85,9 @@ describe('registration', () => {
 
   it('even a buggy caller that passes a role into the service still gets a customer (no role parameter exists)', async () => {
     const t = makeDeps();
-    const r = await registerCustomer(t.deps, { ...validRegistration({ email: 'x@example.com' }), role: 'owner' } as never);
-    assert.equal(r.ok && r.user.role, 'customer');
+    const r = await beginOtpRegistration(t.deps, { ...validRegistration({ email: 'x@example.com' }), role: 'owner' } as never);
+    assert.equal(r.kind, 'otp_required');
+    assert.equal([...t.store.users.values()][0].role, 'customer');
     assert.equal(await t.deps.repo.countOwners(), 0);
   });
 
@@ -102,7 +107,7 @@ describe('login', () => {
     const a = await handleLogin(t.provider, req('/api/auth/login', { body: { email: 'ASHA@example.com', password: PASSWORD } }));
     const b = await handleLogin(t.provider, req('/api/auth/login', { body: { email: 'asha@example.com', password: PASSWORD } }));
     assert.equal(a.status, 200);
-    assert.deepEqual(Object.keys(body(a).user!).sort(), ['email', 'id', 'name', 'role']);
+    assert.deepEqual(Object.keys(body(a).user!).sort(), ['contactVerificationRequired', 'email', 'emailVerified', 'id', 'name', 'role']);
     assert.notEqual(tokenFrom(a.headers), tokenFrom(b.headers));
     assert.notEqual(tokenFrom(a.headers), t.token);
   });

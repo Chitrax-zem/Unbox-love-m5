@@ -11,6 +11,16 @@
  */
 import mongoose, { Schema, type InferSchemaType, type Model } from 'mongoose';
 import { EMAIL_MAX, NAME_MAX, NAME_MIN, ROLES } from '@/lib/auth/constants';
+import { OTP_MAX_FAILURES } from '@/lib/auth/verification/otp';
+
+// A challenge belongs to a user. Never put a TTL index on the user document.
+const emailOtpSchema = new Schema({
+  issueId: { type: String, required: true, match: /^[a-f0-9]{48}$/ },
+  codeHash: { type: String, required: true, match: /^[a-f0-9]{64}$/ },
+  sentAt: { type: Date, required: true },
+  expiresAt: { type: Date, required: true },
+  failedAttempts: { type: Number, required: true, min: 0, max: OTP_MAX_FAILURES },
+}, { _id: false, strict: 'throw' });
 
 const userSchema = new Schema(
   {
@@ -19,9 +29,11 @@ const userSchema = new Schema(
     passwordHash: { type: String, required: true, select: false },
     role: { type: String, enum: ROLES, default: 'customer', required: true, immutable: true },
     emailVerified: { type: Boolean, required: true, default: false },
+    otpSessionsFrom: { type: Date, default: null },
     emailVerifiedAt: { type: Date, default: null },
     // Only newly registered customers are explicitly enrolled; legacy missing fields remain false.
     contactVerificationRequired: { type: Boolean, default: false },
+    emailOtp: { type: emailOtpSchema, select: false, default: undefined },
     emailVerificationTokenHash: { type: String, default: null, select: false },
     emailVerificationExpiresAt: { type: Date, default: null, select: false },
     emailVerificationSentAt: { type: Date, default: null, select: false },

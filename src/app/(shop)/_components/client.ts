@@ -2,11 +2,11 @@
 import { CSRF_HEADER } from '@/lib/auth/constants';
 
 export type ApiProblem = { field: string; reason: string };
-export type ApiResult<T> = { ok: true; data: T } | { ok: false; status: number; code: string; message: string; problems: ApiProblem[] };
+export type ApiResult<T> = { ok: true; status: number; data: T } | { ok: false; status: number; code: string; message: string; problems: ApiProblem[] };
 
 async function parse<T>(res: Response): Promise<ApiResult<T>> {
   const json: unknown = await res.json().catch(() => null);
-  if (res.ok) return { ok: true, data: json as T };
+  if (res.ok) return { ok: true, status: res.status, data: json as T };
   const e = (json as { error?: { code?: string; message?: string; problems?: ApiProblem[] } } | null)?.error;
   return { ok: false, status: res.status, code: e?.code ?? 'error', message: e?.message ?? 'Something went wrong. Please try again.', problems: e?.problems ?? [] };
 }

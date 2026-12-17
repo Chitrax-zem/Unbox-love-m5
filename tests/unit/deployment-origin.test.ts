@@ -7,13 +7,15 @@
  */
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { handleLogin, handleLogout, handleMe, handleRegister } from '../../src/lib/auth/handlers';
+import { handleConfirmEmailVerification, handleLogin, handleLogout, handleMe, handleRegister } from '../../src/lib/auth/handlers';
 import { parseAuthEnv } from '../../src/lib/auth/env';
 import { checkRequestOrigin, deploymentOrigins } from '../../src/lib/auth/origin';
 import * as h from '../../src/lib/shop/handlers';
 import { resolveRazorpay } from '../../src/lib/shop/env';
 import { CSRF_HEADER } from '../../src/lib/auth/handlers';
-import { cookieFrom, makeDeps, ORIGIN, PASSWORD, req, tokenFrom, validRegistration } from './helpers/auth-fixtures';
+import { makeOtpDeps } from '../helpers/otp-fixtures';
+import { withReviewedQuote } from './helpers/shop-quote';
+import { cookieFrom, ORIGIN, PASSWORD, req, tokenFrom, validRegistration } from './helpers/auth-fixtures';
 import { checkoutBody, RZP, shopWorld } from './helpers/shop-fixtures';
 import { webhookRequest } from './helpers/shop-flow';
 
@@ -25,7 +27,7 @@ const goodAuthEnv = { AUTH_SECRET: 'x'.repeat(40), NODE_ENV: 'production', APP_O
 
 /** Auth deps configured exactly as `parseAuthEnv` would on that Vercel deployment. */
 function vercelDeps(env: Record<string, string | undefined> = VERCEL_ENV) {
-  const w = makeDeps();
+  const w = makeOtpDeps();
   const parsed = parseAuthEnv({ ...goodAuthEnv, ...env });
   assert.ok(parsed.ok);
   if (parsed.ok) w.deps.config = { ...w.deps.config, appOrigin: parsed.config.appOrigin, allowedOrigins: parsed.config.allowedOrigins };
@@ -33,6 +35,23 @@ function vercelDeps(env: Record<string, string | undefined> = VERCEL_ENV) {
 }
 const post = (path: string, origin: string, body: unknown, extra: { cookie?: string; headers?: Record<string, string> } = {}) =>
   req(path, { method: 'POST', origin, body, cookie: extra.cookie, headers: { 'sec-fetch-site': 'same-origin', ...(extra.headers ?? {}) } });
+
+async function verifiedRegistration(w: ReturnType<typeof vercelDeps>, origin: string, email = 'asha@example.com') {
+  const reg = await handleRegister(w.provider, post('/api/auth/register', origin, validRegistration({ email })));
+  assert.equal(reg.status, 202);
+  assert.equal(reg.headers['Set-Cookie'], undefined);
+  assert.equal(w.store.sessions.size, 0);
+  assert.equal(w.messages.length, 1);
+  const { challenge, otpRequired } = reg.body as { challenge: string; otpRequired: boolean };
+  assert.equal(otpRequired, true);
+  const signed = await handleConfirmEmailVerification(w.provider, post('/api/auth/verification/confirm', origin, {
+    email, challenge, code: w.latestCode(),
+  }));
+  assert.equal(signed.status, 200);
+  assert.ok(signed.headers['Set-Cookie']);
+  assert.equal(w.store.sessions.size, 1);
+  return signed;
+}
 
 describe('allowed origins (Vercel)', () => {
   it('deploymentOrigins: only exact, platform-provided *.vercel.app hosts, only on Vercel', () => {
@@ -72,13 +91,13 @@ describe('allowed origins (Vercel)', () => {
 
 describe('login + registration on canonical and unique deployment hosts', () => {
   for (const [label, origin] of [['canonical URL', CANON], ['unique deployment URL', UNIQUE]] as const) {
-    it(`register then login succeed from the ${label}`, async () => {
+    it(`registration, email confirmation and password login succeed from the ${label}`, async () => {
       const w = vercelDeps();
       const email = `user-${label.split(' ')[0]}@example.com`;
-      const reg = await handleRegister(w.provider, post('/api/auth/register', origin, validRegistration({ email })));
-      assert.equal(reg.status, 201);
+      await verifiedRegistration(w, origin, email);
       const login = await handleLogin(w.provider, post('/api/auth/login', origin, { email, password: PASSWORD }));
       assert.equal(login.status, 200);
+      assert.equal(w.messages.length, 1);
       assert.ok(cookieFrom(login.headers).length > 10);
     });
   }
@@ -96,7 +115,16 @@ describe('login + registration on canonical and unique deployment hosts', () => 
   it('without VERCEL=1 the unique host is NOT accepted (local/other hosting stays strictly APP_ORIGIN)', async () => {
     const w = vercelDeps({ VERCEL_URL: UNIQUE_HOST });
     assert.equal((await handleRegister(w.provider, post('/api/auth/register', UNIQUE, validRegistration()))).status, 403);
-    assert.equal((await handleRegister(w.provider, post('/api/auth/register', CANON, validRegistration()))).status, 201);
+    assert.equal(w.messages.length, 0);
+    const reg = await handleRegister(w.provider, post('/api/auth/register', CANON, validRegistration()));
+    assert.equal(reg.status, 202);
+    assert.equal(reg.headers['Set-Cookie'], undefined);
+    const { challenge } = reg.body as { challenge: string };
+    const body = { email: 'asha@example.com', challenge, code: w.latestCode() };
+    const confirm = (origin: string) => handleConfirmEmailVerification(w.provider, post('/api/auth/verification/confirm', origin, body));
+    assert.equal((await confirm(UNIQUE)).status, 403);
+    assert.equal(w.store.sessions.size, 0);
+    assert.equal((await confirm(CANON)).status, 200);
   });
   it('a request cannot add its own allowed origin through headers (Host / X-Forwarded-Host are ignored)', async () => {
     const w = vercelDeps();
@@ -109,22 +137,22 @@ describe('session cookie, /api/auth/me and CSRF tokens (unique deployment host)'
   it('cookie is __Host-, HttpOnly, Secure, SameSite=Lax, Path=/ with no Domain; /me is 401 anonymous and 200 with the session', async () => {
     const w = vercelDeps();
     assert.equal((await handleMe(w.provider, req('/api/auth/me', { method: 'GET', origin: UNIQUE }))).status, 401);
-    const reg = await handleRegister(w.provider, post('/api/auth/register', UNIQUE, validRegistration()));
-    const sc = reg.headers['Set-Cookie'];
+    const signed = await verifiedRegistration(w, UNIQUE);
+    const sc = signed.headers['Set-Cookie'];
     assert.match(sc, /^__Host-ul_session=/);
     for (const flag of ['HttpOnly', 'Secure', 'SameSite=Lax', 'Path=/']) assert.ok(sc.includes(flag), flag);
     assert.ok(!/Domain=/i.test(sc));
-    const me = await handleMe(w.provider, req('/api/auth/me', { method: 'GET', origin: UNIQUE, cookie: cookieFrom(reg.headers) }));
+    const me = await handleMe(w.provider, req('/api/auth/me', { method: 'GET', origin: UNIQUE, cookie: cookieFrom(signed.headers) }));
     assert.equal(me.status, 200);
     const body = me.body as { user: { email: string }; csrfToken: string };
     assert.equal(body.user.email, 'asha@example.com');
     assert.ok(body.csrfToken.length > 20);
-    assert.ok(!JSON.stringify(me.body).includes(tokenFrom(reg.headers))); // the session token itself is never returned
+    assert.ok(!JSON.stringify(me.body).includes(tokenFrom(signed.headers))); // the session token itself is never returned
   });
   it('logout: CSRF token missing / invalid / valid; a forged cookie is simply anonymous; origin still enforced', async () => {
     const w = vercelDeps();
-    const reg = await handleRegister(w.provider, post('/api/auth/register', UNIQUE, validRegistration()));
-    const cookie = cookieFrom(reg.headers);
+    const signed = await verifiedRegistration(w, UNIQUE);
+    const cookie = cookieFrom(signed.headers);
     const token = ((await handleMe(w.provider, req('/api/auth/me', { method: 'GET', origin: UNIQUE, cookie }))).body as { csrfToken: string }).csrfToken;
     const logout = (extra: { cookie?: string; headers?: Record<string, string> }, origin = UNIQUE) => handleLogout(w.provider, post('/api/auth/logout', origin, undefined, extra));
     assert.equal((await logout({ cookie })).status, 403); // missing token
@@ -170,7 +198,8 @@ describe('Razorpay configuration guard (checkout 503 payments_not_configured)', 
     const w = await shopWorld();
     const p = w.mem.addProduct();
     await h.handleAddToCart(w.provider, w.request('/api/cart/items', { who: 'a', body: { productId: p.id, quantity: 1 } }));
-    const r = await h.handleCheckout(w.provider, w.request('/api/checkout', { who: 'a', body: checkoutBody() }));
+    const body = await withReviewedQuote(w.deps, w.userA.id, checkoutBody());
+    const r = await h.handleCheckout(w.provider, w.request('/api/checkout', { who: 'a', body }));
     assert.equal(r.status, 201);
     const b = r.body as { order: { status: string }; payment: { keyId: string } };
     assert.equal(b.order.status, 'pending_payment');
@@ -195,7 +224,10 @@ describe('Razorpay webhook signature (HMAC over the raw body)', () => {
     const w = await shopWorld();
     const p = w.mem.addProduct();
     await h.handleAddToCart(w.provider, w.request('/api/cart/items', { who: 'a', body: { productId: p.id, quantity: 1 } }));
-    const co = (await h.handleCheckout(w.provider, w.request('/api/checkout', { who: 'a', body: checkoutBody() }))).body as { order: { id: string; totalPaise: number } };
+    const body = await withReviewedQuote(w.deps, w.userA.id, checkoutBody());
+    const placed = await h.handleCheckout(w.provider, w.request('/api/checkout', { who: 'a', body }));
+    assert.equal(placed.status, 201);
+    const co = placed.body as { order: { id: string; totalPaise: number } };
     const order = (await w.mem.repo.findOrder(co.order.id))!;
     const hook = (opt: Parameters<typeof webhookRequest>[2] = {}) => webhookRequest(w, { event: 'payment.captured', rzpOrderId: order.razorpayOrderId, amount: order.totalPaise }, { eventId: 'evt_dep_0001', ...opt }).request;
 

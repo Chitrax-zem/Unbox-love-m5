@@ -9,8 +9,8 @@ import { User } from '../models/user';
 import { findMissingAuthIndexes } from './indexes';
 import { mongoAuthRepo } from './mongo-repo';
 import { mongoRateLimiter } from './mongo-rate-limiter';
-import { mongoEmailVerificationRepo } from './mongo-verification-repo';
-import { generateEmailToken } from '@/lib/auth/verification/crypto';
+import { after } from 'next/server';
+import { mongoEmailOtpStore } from './mongo-otp-repo';
 import { createResendEmailProvider } from '@/lib/auth/verification/providers';
 
 let indexCheck: Promise<void> | null = null;
@@ -41,5 +41,9 @@ export async function getAuthDeps(): Promise<AuthDeps> {
   const resendKey = process.env.RESEND_API_KEY?.trim();
   const resendFrom = process.env.RESEND_FROM_EMAIL?.trim();
   const email = resendKey && resendFrom ? createResendEmailProvider(resendKey, resendFrom) : null;
-  return { repo: mongoAuthRepo, hasher: defaultHasher, limiter: mongoRateLimiter, config: env.config, now: () => new Date(), newToken: generateSessionToken, verification: { repo: mongoEmailVerificationRepo, email, newToken: generateEmailToken } };
+  return {
+    repo: mongoAuthRepo, hasher: defaultHasher, limiter: mongoRateLimiter, config: env.config,
+    now: () => new Date(), newToken: generateSessionToken,
+    otp: { store: mongoEmailOtpStore, email, defer: work => after(work) },
+  };
 }

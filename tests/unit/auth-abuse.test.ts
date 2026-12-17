@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import { makeOtpDeps as makeDeps } from '../helpers/otp-fixtures';
+import { registerAndVerify } from '../helpers/otp-http';
 import { describe, it } from 'node:test';
 import { RATE_RULES } from '../../src/lib/auth/constants';
 import { handleLogin, handleLogout, handleRegister } from '../../src/lib/auth/handlers';
 import { checkLimits, createMemoryRateLimiter, type RateLimiter } from '../../src/lib/auth/rate-limit';
-import { cookieFrom, makeDeps, ORIGIN, PASSWORD, quietly, req, validRegistration } from '../helpers/auth-fixtures';
+import { cookieFrom, ORIGIN, PASSWORD, quietly, req, validRegistration } from '../helpers/auth-fixtures';
 
 const login = (t: ReturnType<typeof makeDeps>, email: string, password = 'Wrong-Password-1', headers: Record<string, string> = {}) =>
   handleLogin(t.provider, req('/api/auth/login', { body: { email, password }, headers }));
@@ -37,10 +39,10 @@ describe('CSRF protection on state-changing auth routes', () => {
   it('accepts the genuine same-origin browser request (Origin or Referer, Sec-Fetch-Site same-origin)', async () => {
     const t = makeDeps();
     const r = await handleRegister(t.provider, req('/api/auth/register', { body: validRegistration(), headers: { 'sec-fetch-site': 'same-origin' } }));
-    assert.equal(r.status, 201);
+    assert.equal(r.status, 202);
     const t2 = makeDeps();
     const r2 = await handleRegister(t2.provider, req('/api/auth/register', { body: validRegistration(), origin: null, headers: { referer: ORIGIN + '/register' } }));
-    assert.equal(r2.status, 201);
+    assert.equal(r2.status, 202);
   });
   it('a CSRF failure is rejected before the body is even parsed or hashed', async () => {
     const t = makeDeps();
@@ -49,7 +51,7 @@ describe('CSRF protection on state-changing auth routes', () => {
   });
   it('an authenticated logout additionally needs the per-session token (a stolen cookie is not enough from a forged page)', async () => {
     const t = makeDeps();
-    const reg = await handleRegister(t.provider, req('/api/auth/register', { body: validRegistration() }));
+    const reg = await registerAndVerify(t);
     const out = await handleLogout(t.provider, req('/api/auth/logout', { method: 'POST', cookie: cookieFrom(reg.headers) }));
     assert.equal(out.status, 403);
   });
@@ -77,8 +79,8 @@ describe('rate limiting', () => {
   });
   it('the correct password is also refused once limited (no oracle after lockout) and successful logins count too', async () => {
     const t = makeDeps({ trustProxy: true });
-    await handleRegister(t.provider, req('/api/auth/register', { body: validRegistration(), headers: { 'x-real-ip': '192.0.2.1' } }));
-    for (let i = 0; i < RATE_RULES.loginAccount.limit; i++) await login(t, 'asha@example.com', PASSWORD, { 'x-real-ip': `192.0.2.${10 + i}` });
+    await registerAndVerify(t);
+    for (let i = 0; i < RATE_RULES.loginAccount.limit; i++) assert.equal((await login(t, 'asha@example.com', PASSWORD, { 'x-real-ip': `192.0.2.${10 + i}` })).status, 200);
     assert.equal((await login(t, 'asha@example.com', PASSWORD, { 'x-real-ip': '192.0.2.99' })).status, 429);
   });
   it('registration is limited per IP', async () => {
@@ -86,7 +88,7 @@ describe('rate limiting', () => {
     const ip = { 'x-real-ip': '203.0.113.50' };
     for (let i = 0; i < RATE_RULES.registerIp.limit; i++) {
       const r = await handleRegister(t.provider, req('/api/auth/register', { body: validRegistration({ email: `u${i}@example.com` }), headers: ip }));
-      assert.equal(r.status, 201, 'attempt ' + i);
+      assert.equal(r.status, 202, 'attempt ' + i);
     }
     const r = await handleRegister(t.provider, req('/api/auth/register', { body: validRegistration({ email: 'late@example.com' }), headers: ip }));
     assert.equal(r.status, 429);

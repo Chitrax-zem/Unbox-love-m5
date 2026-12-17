@@ -33,5 +33,7 @@ export const RATE_RULES = {
   registerIp: { name: 'register-ip', limit: 10, windowMs: 60 * 60 * 1000 },
   emailVerifyResendUser: { name: 'email-verify-resend-user', limit: 5, windowMs: 60 * 60 * 1000 },
   emailVerifyResendIp: { name: 'email-verify-resend-ip', limit: 20, windowMs: 60 * 60 * 1000 },
+  registerAccount: { name: 'register-account', limit: 6, windowMs: 60 * 60 * 1000 },
+  emailVerifyConfirmAccount: { name: 'otp-confirm-account', limit: 15, windowMs: 15 * 60 * 1000 },
   emailVerifyConfirmIp: { name: 'email-verify-confirm-ip', limit: 30, windowMs: 15 * 60 * 1000 },
 } as const;

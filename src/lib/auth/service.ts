@@ -9,7 +9,8 @@
 import { SESSION_ABSOLUTE_MS, SESSION_IDLE_MS, SESSION_TOUCH_INTERVAL_MS } from './constants';
 import type { LoginInput, RegisterInput } from './schemas';
 import { hashSessionToken, TOKEN_FORMAT } from './tokens';
-import type { AuthDeps, SessionRecord, UserRecord } from './types';
+import type { AuthDeps, SessionRecord, UserRecord, UserWithHash } from './types';
+import { beginChallenge, consumeChallenge, opaquePending, type OtpDeps, type PendingOtp } from './verification/challenge';
 
 async function issueSession(deps: AuthDeps, userId: string): Promise<{ token: string; session: SessionRecord }> {
   const token = deps.newToken();
@@ -23,16 +24,10 @@ async function issueSession(deps: AuthDeps, userId: string): Promise<{ token: st
   return { token, session };
 }
 
-export type RegisterResult =
-  | { ok: true; user: UserRecord; token: string; session: SessionRecord }
-  | { ok: false; code: 'email_taken' };
-
-export async function registerCustomer(deps: AuthDeps, input: RegisterInput): Promise<RegisterResult> {
+async function createAccount(deps: AuthDeps, input: RegisterInput) {
   const passwordHash = await deps.hasher.hash(input.password);
   const created = await deps.repo.createCustomer({ name: input.name, email: input.email, passwordHash });
-  if (!created.ok) return { ok: false, code: 'email_taken' }; // unique index decided; never a pre-check race
-  const { token, session } = await issueSession(deps, created.user.id);
-  return { ok: true, user: created.user, token, session };
+  return { created, passwordHash };
 }
 
 // A real hash of a throw-away password, computed once per hasher, so a login for an unknown email
@@ -44,23 +39,56 @@ function dummyHashFor(deps: AuthDeps): Promise<string> {
   return p;
 }
 
-export type LoginResult =
-  | { ok: true; user: UserRecord; token: string; session: SessionRecord }
-  | { ok: false; code: 'invalid_credentials' };
+type Credentials = Pick<LoginInput, 'email' | 'password'>;
 
-export async function loginUser(deps: AuthDeps, input: Pick<LoginInput, 'email' | 'password'>): Promise<LoginResult> {
+async function checkPassword(deps: AuthDeps, input: Credentials): Promise<UserWithHash | null> {
   const user = await deps.repo.findUserByEmail(input.email);
   const stored = user ? user.passwordHash : await dummyHashFor(deps);
   const valid = await deps.hasher.verify(input.password, stored);
-  if (!user || !valid) return { ok: false, code: 'invalid_credentials' };
-
-  if (deps.hasher.needsRehash(user.passwordHash)) {
-    await deps.repo.updatePasswordHash(user.id, await deps.hasher.hash(input.password)).catch(() => undefined);
+  if (!user || !valid) return null;
+  if (!deps.hasher.needsRehash(user.passwordHash)) return user;
+  const passwordHash = await deps.hasher.hash(input.password);
+  try {
+    await deps.repo.updatePasswordHash(user.id, passwordHash);
+    return { ...user, passwordHash };
+  } catch {
+    return user;
   }
-  // Always a NEW token on login (session fixation defence). Callers revoke any previous one.
-  const { token, session } = await issueSession(deps, user.id);
+}
+
+// OTP entry points. Pending results contain no session or account profile.
+type SignedIn = { kind: 'signed_in'; user: UserRecord; token: string; session: SessionRecord };
+type Unavailable = { kind: 'unavailable' };
+
+export async function beginOtpRegistration(deps: OtpDeps, input: RegisterInput): Promise<PendingOtp | Unavailable> {
+  if (!deps.otp.email) return { kind: 'unavailable' };
+  const { created, passwordHash } = await createAccount(deps, input);
+  if (!created.ok) return opaquePending();
+  return beginChallenge(deps, { ...created.user, passwordHash });
+}
+
+export async function beginOtpLogin(deps: AuthDeps, input: Credentials):
+  Promise<SignedIn | PendingOtp | Unavailable | { kind: 'invalid_credentials' }> {
+  const user = await checkPassword(deps, input);
+  if (!user) return { kind: 'invalid_credentials' };
+  if (user.role === 'customer' && !user.emailVerified) {
+    if (!deps.otp?.email) return { kind: 'unavailable' };
+    return beginChallenge({ ...deps, otp: deps.otp }, user);
+  }
+  if (user.role !== 'owner' && user.role !== 'customer') return { kind: 'invalid_credentials' };
   const { passwordHash: _omit, ...safe } = user;
-  return { ok: true, user: safe, token, session };
+  return { kind: 'signed_in', user: safe, ...await issueSession(deps, user.id) };
+}
+
+export async function completeOtpLogin(deps: OtpDeps, email: string, challenge: unknown, code: unknown):
+  Promise<SignedIn | { kind: 'invalid_or_expired' }> {
+  const verifiedId = await consumeChallenge(deps, email, challenge, code);
+  if (verifiedId === null) return { kind: 'invalid_or_expired' };
+  const user = await deps.repo.findUserById(verifiedId);
+  if (!user || user.id !== verifiedId || user.email !== email || user.role !== 'customer' || !user.emailVerified) {
+    return { kind: 'invalid_or_expired' };
+  }
+  return { kind: 'signed_in', user, ...await issueSession(deps, user.id) };
 }
 
 export type Authenticated = { user: UserRecord; session: SessionRecord };
@@ -82,6 +110,11 @@ export async function authenticateToken(deps: AuthDeps, token: string | undefine
 
   const user = await deps.repo.findUserById(session.userId);
   if (!user || (user.role !== 'customer' && user.role !== 'owner')) return null;
+
+  if (user.role === 'customer') {
+    if (!user.emailVerified) return null;
+    if (user.otpSessionsFrom && session.createdAt.getTime() < user.otpSessionsFrom.getTime()) return null;
+  }
 
   if (now - session.lastSeenAt.getTime() > SESSION_TOUCH_INTERVAL_MS) {
     await deps.repo.touchSession(session.id, deps.now()).catch(() => undefined); // best effort

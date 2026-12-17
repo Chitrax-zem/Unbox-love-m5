@@ -1,11 +1,20 @@
-import { checkoutWithQuote } from './helpers/shop-quote';
-import { withReviewedQuote } from './helpers/shop-quote';
+import { checkoutWithQuote, withReviewedQuote } from './helpers/shop-quote';
+import { handleConfirmEmailVerification, handleLogin, handleMe } from '../../src/lib/auth/handlers';
+import { toSafeUser } from '../../src/lib/auth/dto';
+import { withTestMailbox } from '../helpers/otp-fixtures';
+import { cookieFrom, PASSWORD, req } from './helpers/auth-fixtures';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import * as h from '../../src/lib/shop/handlers';
 import { ADDRESS, checkoutBody, shopWorld } from './helpers/shop-fixtures';
 
 type W = Awaited<ReturnType<typeof shopWorld>>;
+function checkoutAsPending(w: W) {
+  const { newOrderNumber } = w.deps;
+  assert.ok(newOrderNumber);
+  const customer = toSafeUser(w.auth.store.users.get(w.userA.id)!);
+  return checkoutWithQuote({ ...w.deps, now: w.now, newOrderNumber }, customer, checkoutBody());
+}
 const addTo = (w: W, productId: string, quantity: number, who: 'a' | 'b' = 'a') => h.handleAddToCart(w.provider, w.request('/api/cart/items', { who, body: { productId, quantity } }));
 const pay = async (w: W, body: unknown = checkoutBody(), who: 'a' | 'b' = 'a') => {
   const reviewed = await withReviewedQuote(
@@ -20,7 +29,7 @@ const out = (b: unknown) => b as Out;
 const errCode = (b: unknown) => (b as { error: { code: string } }).error.code;
 
 describe('checkout: validation', () => {
-  it('blocks only new orders for enrolled unverified customers before reservation or payment setup', async () => {
+  it('rejects unverified sessions and independently guards new orders before reservation or payment setup', async () => {
     const w = await shopWorld();
     const p = w.mem.addProduct();
     await addTo(w, p.id, 1);
@@ -28,8 +37,14 @@ describe('checkout: validation', () => {
     stored.contactVerificationRequired = true;
     stored.emailVerified = false;
     const r = await pay(w);
-    assert.equal(r.status, 409);
-    assert.equal(errCode(r.body), 'email_verification_required');
+    assert.equal(r.status, 401);
+    assert.equal(errCode(r.body), 'unauthenticated');
+    // The checkout service must enforce its own gate even when called without HTTP middleware.
+    const direct = await checkoutAsPending(w);
+    assert.ok(!direct.ok);
+    assert.equal(direct.kind, 'conflict');
+    assert.equal(direct.code, 'email_verification_required');
+    assert.equal(w.mem.calls.reserve, 0);
     assert.equal(w.mem.orders.size, 0);
     assert.equal(w.mem.stockOf(p.id), 5);
     assert.equal(w.rzp.calls.length, 0);
@@ -325,7 +340,7 @@ describe('checkout: duplicate orders and Razorpay failures', () => {
     assert.equal(w.rzp.calls.length, 1);
   });
 
-  it('an existing idempotent pending order remains resumable after the account is marked verification-pending', async () => {
+  it('an unverified session cannot resume an order, but fresh OTP login resumes it without a second reservation', async () => {
     const w = await shopWorld();
     const p = w.mem.addProduct({ stock: 5 });
     await addTo(w, p.id, 1);
@@ -334,8 +349,38 @@ describe('checkout: duplicate orders and Razorpay failures', () => {
     const stored = w.auth.store.users.get(w.userA.id)!;
     stored.contactVerificationRequired = true;
     stored.emailVerified = false;
-    const retry = await pay(w);
+    assert.equal((await pay(w)).status, 401);
+    assert.equal(w.mem.calls.reserve, 1);
+    assert.equal(w.rzp.calls.length, 1);
+
+    // Preserve the service-level idempotency guarantee, independently of the HTTP session gate.
+    const existing = await checkoutAsPending(w);
+    assert.ok(existing.ok);
+    assert.equal(existing.data.created, false);
+    assert.equal(existing.data.order.id, out(first.body).order.id);
+
+    const mailbox = withTestMailbox(w.auth);
+    mailbox.advance(1000);
+    const email = stored.email;
+    const login = await handleLogin(mailbox.provider, req('/api/auth/login', { body: { email, password: PASSWORD } }));
+    assert.equal(login.status, 202);
+    assert.equal(login.headers['Set-Cookie'], undefined);
+    const { challenge } = login.body as { challenge: string };
+    const signed = await handleConfirmEmailVerification(mailbox.provider, req('/api/auth/verification/confirm', {
+      body: { email, challenge, code: mailbox.latestCode() },
+    }));
+    assert.equal(signed.status, 200);
+    assert.equal((await pay(w)).status, 401); // the original cookie stays invalid
+    const cookie = cookieFrom(signed.headers);
+    const me = await handleMe(mailbox.provider, req('/api/auth/me', { cookie }));
+    assert.equal(me.status, 200);
+    const { csrfToken } = me.body as { csrfToken: string };
+    const retry = await h.handleCheckout(w.provider, req('/api/checkout', {
+      cookie, headers: { 'x-csrf-token': csrfToken }, body: await withReviewedQuote(w.deps, stored.id, checkoutBody()),
+    }));
     assert.equal(retry.status, 200);
+    assert.equal(w.mem.calls.reserve, 1);
+    assert.equal(w.rzp.calls.length, 1);
     assert.equal(out(retry.body).order.id, out(first.body).order.id);
     assert.equal(w.mem.orders.size, 1);
     assert.equal(w.mem.stockOf(p.id), 4);

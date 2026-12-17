@@ -10,6 +10,8 @@ export type UserRecord = {
   email: string;
   role: Role;
   emailVerified: boolean;
+  /** Reject sessions issued before the customer completed the new OTP flow. */
+  otpSessionsFrom?: Date | null;
   /** Explicit opt-in for the new-customer checkout verification gate; absent legacy values are false. */
   contactVerificationRequired: boolean;
   createdAt: Date;
@@ -55,5 +57,9 @@ export type AuthDeps = {
   config: AuthConfig;
   now: () => Date;
   newToken: () => string;
-  verification?: import("./verification/types").EmailVerificationDeps;
+  otp?: {
+    store: import('./verification/otp-store').EmailOtpStore;
+    email: import('./verification/providers').EmailProvider | null;
+    defer?: (work: () => Promise<void>) => void;
+  };
 };

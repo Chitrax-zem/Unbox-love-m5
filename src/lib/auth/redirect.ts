@@ -13,7 +13,7 @@ export function safeRedirectPath(input: string | null | undefined, fallback = '/
   try {
     const base = 'https://redirect-check.invalid';
     const u = new URL(input, base);
-    if (u.origin !== base) return fallback;
+    if (u.origin !== base || u.pathname.startsWith('//')) return fallback;
     return u.pathname + u.search + u.hash;
   } catch {
     return fallback;

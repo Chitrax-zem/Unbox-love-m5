@@ -62,6 +62,19 @@ def login_ui(p, email, pw=PW, nxt=''):
     p.fill('#f-email', email); p.fill('#f-password', pw)
     p.click('form[data-form=login] button[type=submit]')
 
+def complete_otp(p, email):
+    p.wait_for_selector('#f-code')
+    check('pending form has no session', p.evaluate('UL.auth.user()') is None and
+          not any('ul_session' in c['name'] for c in p.context.cookies()))
+    check('resend starts disabled', p.is_disabled('[data-action=otp-resend]'))
+    message = p.context.request.post(BASE + '/__test/inbox', headers={'x-test-mailbox': 'local'}).json()
+    assert message.get('to') == email and re.fullmatch(r'[0-9]{6}', message.get('code', ''))
+    p.fill('#f-code', message['code'])
+    with p.expect_response('**/api/auth/verification/confirm') as confirmation:
+        p.click('form[data-form=verifyOtp] button[type=submit]')
+    check('the real OTP handler accepts the fixture email code', confirmation.value.status == 200)
+    p.wait_for_function('UL.auth.user()?.emailVerified === true')
+
 def user_name(p): return p.evaluate("UL.auth.user() && UL.auth.user().name")
 
 def cart_lines(p): return p.evaluate("UL.cart.lines().map(l => ({id: l.productId, qty: l.qty, name: l.product.name, unit: l.unitPaise}))")
@@ -87,7 +100,8 @@ with sync_playwright() as pw:
     p.fill('#f-password', PW); p.fill('#f-confirm', PW)
     with p.expect_response('**/api/auth/register') as ri:
         p.click('form[data-form=register] button[type=submit]')
-    check('register: real POST /api/auth/register -> 201', ri.value.status == 201, ri.value.status)
+    check('register: real POST /api/auth/register -> 202', ri.value.status == 202, ri.value.status)
+    complete_otp(p, email)
     p.wait_for_function("UL.auth.user() !== null"); p.wait_for_timeout(300)
     check('register: logged in as the real user', user_name(p) == 'Nina Newcustomer')
     check('register: lands on account page showing real email', email in p.inner_text('#app'), p.inner_text('#app')[:200])
@@ -95,7 +109,7 @@ with sync_playwright() as pw:
 
     # cookie + storage hygiene
     cks = [c for c in ctx.cookies() if 'ul_session' in c['name']]
-    check('session cookie is HttpOnly + SameSite=Lax + __Host- prefixed', len(cks) == 1 and cks[0]['httpOnly'] and cks[0]['sameSite'] == 'Lax' and cks[0]['name'].startswith('__Host-'), cks)
+    check('session cookie is HttpOnly + SameSite=Lax + __Host- prefixed', len(cks) == 1 and cks[0]['httpOnly'] and cks[0]['sameSite'] == 'Lax' and cks[0]['name'].startswith('__Host-'))
     check('session cookie not readable from JavaScript', 'ul_session' not in p.evaluate('document.cookie'))
     store = p.evaluate("JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)])")
     check('no password / session / csrf token in web storage', PW not in store and cks[0]['value'] not in store and 'csrf' not in store.lower(), store[:200])
@@ -106,8 +120,9 @@ with sync_playwright() as pw:
     go(q, '#/register'); q.fill('#f-name', 'Nina Again'); q.fill('#f-email', email.upper()); q.fill('#f-password', PW); q.fill('#f-confirm', PW)
     with q.expect_response('**/api/auth/register') as ri:
         q.click('form[data-form=register] button[type=submit]')
-    check('duplicate email: server answers 409', ri.value.status == 409, ri.value.status)
-    check('duplicate email: message shown on email field, still logged out', 'already exist' in q.inner_text('[data-field=email]') and q.evaluate('UL.auth.user()') is None)
+    check('duplicate registration has the same pending response', ri.value.status == 202, ri.value.status)
+    q.wait_for_selector('#f-code')
+    check('duplicate email: no enumeration or session', 'already exist' not in q.inner_text('#app') and q.evaluate('UL.auth.user()') is None)
     c2.close()
 
     # ============ 3. session persistence after refresh ============
@@ -319,7 +334,8 @@ with sync_playwright() as pw:
     c5 = br.new_context(); a = new_page(c5); a.goto(ALT + '/preview/index.html?nosplash=1#/register'); a.wait_for_selector('#f-name')
     a.fill('#f-name', 'Dee Deployment'); a.fill('#f-email', f'dee{RUN}@example.com'); a.fill('#f-password', PW); a.fill('#f-confirm', PW)
     with a.expect_response('**/api/auth/register') as ri: a.click('form[data-form=register] button[type=submit]')
-    check('alternate allowed host: registration works (no "could not be verified")', ri.value.status == 201, ri.value.status)
+    check('alternate allowed host: registration works (no "could not be verified")', ri.value.status == 202, ri.value.status)
+    complete_otp(a, f'dee{RUN}@example.com')
     a.wait_for_function('UL.auth.user() !== null'); a.reload(); a.wait_for_function('UL.catalogue.loaded !== undefined'); a.wait_for_timeout(400)
     check('alternate allowed host: session survives refresh', 'Dee' in (a.evaluate('UL.auth.user() && UL.auth.user().name') or ''))
     a.evaluate("location.hash = '#/account'"); a.wait_for_selector('[data-action=logout]'); a.click('[data-action=logout]'); a.wait_for_timeout(400)

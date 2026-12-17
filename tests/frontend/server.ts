@@ -12,7 +12,8 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
-import { handleLogin, handleLogout, handleMe, handleRegister } from '../../src/lib/auth/handlers';
+import { withTestMailbox } from '../helpers/otp-fixtures';
+import { handleConfirmEmailVerification, handleResendEmailVerification, handleLogin, handleLogout, handleMe, handleRegister } from '../../src/lib/auth/handlers';
 import { handleGetProduct, handleListCategories, handleListProducts } from '../../src/lib/catalogue/handlers';
 import {
   handleAddToCart, handleCheckout, handleGetCart, handleGetMyOrder, handleListMyOrders, handleOrderPayment, handleRemoveFromCart, handleSetCartQuantity, handleVerifyPayment,
@@ -39,7 +40,11 @@ async function main() {
   ];
   const catalogue = memoryRepo(seeds.map((p) => product({ id: p.id, slug: p.slug, name: p.name, sku: p.sku, pricePaise: p.pricePaise, stock: p.stock })));
   const shop = world.provider;
-  const auth = world.auth.provider;
+  // Advance the fixture clock with the browser so the real resend cooldown can elapse.
+  const started = Date.now();
+  world.auth.deps.now = () => new Date(world.auth.clock.ms + Date.now() - started);
+  const inbox = withTestMailbox(world.auth);
+  const auth = inbox.provider;
   const cat = async () => catalogue;
 
   async function api(req: IncomingMessage, path: string, search: URLSearchParams, body: string | undefined): Promise<{ status: number; body: unknown; headers: Record<string, string> }> {
@@ -49,6 +54,8 @@ async function main() {
     const m = req.method ?? 'GET';
     let x: RegExpMatchArray | null;
     if (path === '/api/auth/register' && m === 'POST') return handleRegister(auth, request);
+    if (path === '/api/auth/verification/resend' && m === 'POST') return handleResendEmailVerification(auth, request);
+    if (path === '/api/auth/verification/confirm' && m === 'POST') return handleConfirmEmailVerification(auth, request);
     if (path === '/api/auth/login' && m === 'POST') return handleLogin(auth, request);
     if (path === '/api/auth/logout' && m === 'POST') return handleLogout(auth, request);
     if (path === '/api/auth/me' && m === 'GET') return handleMe(auth, request);
@@ -78,6 +85,13 @@ async function main() {
         const r = await api(req, url.pathname, url.searchParams, chunks.length ? Buffer.concat(chunks).toString('utf8') : undefined);
         res.writeHead(r.status, { 'content-type': 'application/json', ...r.headers });
         res.end(JSON.stringify(r.body));
+        return;
+      }
+      // Loopback fixture only. The browser test runner reads its fake inbox out of band.
+      if (url.pathname === '/__test/inbox' && req.method === 'POST' && req.headers['x-test-mailbox'] === 'local') {
+        const message = inbox.messages.at(-1);
+        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        res.end(JSON.stringify(message ? { to: message.to, code: inbox.latestCode() } : {}));
         return;
       }
       if (url.pathname.startsWith('/__test/') && url.pathname !== '/__test/seeds') {

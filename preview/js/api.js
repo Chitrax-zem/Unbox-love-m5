@@ -35,7 +35,7 @@
     }
     if (res.ok) return { ok: true, status: res.status, data, error: null };
     const e = (data && data.error) || {};
-    return { ok: false, status: res.status, data, error: { code: e.code || 'error', message: e.message || 'Something went wrong. Please try again.', problems: e.problems || [] } };
+    return { ok: false, status: res.status, retryAfterSec: Number(res.headers.get('Retry-After')) || 0, data, error: { code: e.code || 'error', message: e.message || 'Something went wrong. Please try again.', problems: e.problems || [] } };
   }
 
   UL.net = {

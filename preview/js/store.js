@@ -179,41 +179,58 @@
     return r;
   };
 
+  const authError = message => ({ ok: false, status: 0, error: { message, problems: [] } });
+  const otpResponse = r => {
+    if (!r.ok) return r;
+    if (r.status === 202 && r.data?.otpRequired === true && typeof r.data.challenge === 'string' &&
+        /^[a-f0-9]{96}$/.test(r.data.challenge)) return r;
+    return authError('Could not start verification. Please log in again.');
+  };
+
+  // A successful request alone is not a session. Confirm the cookie and load the CSRF token.
+  async function signedIn(r) {
+    if (!r.ok) return r;
+    if (r.status !== 200 || !r.data?.user?.id) return authError('Please log in again.');
+    const user = await UL.auth.load();
+    if (!user || user.id !== r.data.user.id || !UL.net.hasCsrf()) {
+      me = null;
+      UL.net.setCsrf(null);
+      UL.emit('auth');
+      return authError('We could not confirm your session. Please log in again.');
+    }
+    UL.emit('auth');
+    await UL.auth.ready;
+    return r;
+  }
+
   UL.auth = {
     user: () => me,
     loadError: null,
-    verificationDelivery: null,
-    needsVerification: () => me?.role === 'customer' && me.contactVerificationRequired === true && me.emailVerified !== true,
-    /** Asks the server who we are. Called at boot, so a refresh keeps the session (the cookie does the work). */
+    ready: Promise.resolve(),
     async load() {
-      const previous = me?.id;
       const r = await refreshSession();
       UL.auth.loadError = !r.ok && r.status !== 401 ? r.error.message : null;
-      if (!me || me.id !== previous || me.emailVerified) UL.auth.verificationDelivery = null;
       return me;
     },
     async register({ name, email, password }) {
-      const r = await UL.net.post('/api/auth/register', { name, email, password });
-      if (!r.ok) return r;
-      await UL.auth.load();
-      UL.auth.verificationDelivery = r.data?.emailVerification?.required === true
-        ? r.data.emailVerification.emailSent === true : null;
-      UL.emit('auth');
-      return r;
+      return otpResponse(await UL.net.post('/api/auth/register', { name, email, password }));
     },
     async signIn({ email, password, next }) {
       const r = await UL.net.post('/api/auth/login', { email, password, next: next || undefined });
-      if (!r.ok) return r;
-      UL.auth.verificationDelivery = null;
-      await UL.auth.load();
-      UL.emit('auth');
-      return r;
+      return r.status === 202 ? otpResponse(r) : signedIn(r);
+    },
+    async resendOtp({ email, challenge }) {
+      return otpResponse(await UL.net.post('/api/auth/verification/resend', { email, challenge }));
+    },
+    async verifyOtp({ email, challenge, code }) {
+      const r = await UL.net.post('/api/auth/verification/confirm', { email, challenge, code });
+      if (r.ok && r.data?.verified !== true) return authError('Please log in again.');
+      return signedIn(r);
     },
     async signOut() {
       const r = await UL.net.post('/api/auth/logout');
       // Whatever the server said, this browser no longer treats itself as signed in.
       me = null; UL.net.setCsrf(null);
-      UL.auth.verificationDelivery = null;
       UL.auth.loadError = null;
       UL.emit('auth');
       return r;

@@ -15,9 +15,9 @@ import { checkRequestOrigin, clientIp } from './origin';
 import { HasherBusyError } from './password';
 import { checkLimits } from './rate-limit';
 import { safeRedirectPath } from './redirect';
-import { loginSchema, problemsFrom, registerSchema, type Problem } from './schemas';
-import { loginUser, registerCustomer, revokeToken } from './service';
-import { confirmEmailVerification, sendEmailVerification } from './verification/service';
+import { otpConfirmSchema, otpResendSchema, loginSchema, problemsFrom, registerSchema, type Problem } from './schemas';
+import { beginOtpLogin, beginOtpRegistration, completeOtpLogin, revokeToken } from './service';
+import { resendOtp, type PendingOtp } from './verification/challenge';
 import type { AuthDeps } from './types';
 
 export type ApiResult = { status: number; body: unknown; headers: Record<string, string> };
@@ -35,9 +35,9 @@ const unavailable = () => fail(503, 'unavailable', 'This service is temporarily 
 const csrfFailed = () => fail(403, 'csrf_failed', 'The request could not be verified.');
 const unauthenticated = () => fail(401, 'unauthenticated', 'Authentication required.');
 
-function logFailure(where: string, err: unknown) {
-  const e = err as { name?: string; code?: string | number };
-  console.error(`[auth] ${where} failed:`, e?.name ?? 'Error', e?.code ?? ''); // never the message: it can hold hosts/URIs
+function logFailure(where: string, _err: unknown) {
+  // Even error.name and error.code can come from external systems.
+  console.error('[auth] failure', where);
 }
 
 async function run(getDeps: DepsProvider, fn: (deps: AuthDeps) => Promise<ApiResult>): Promise<ApiResult> {
@@ -119,40 +119,38 @@ export function handleRegister(getDeps: DepsProvider, request: Request): Promise
     const parsed = registerSchema.safeParse(body.data);
     if (!parsed.success) return fail(400, 'invalid_input', 'Please check the highlighted fields.', problemsFrom(parsed.error));
 
-    const result = await registerCustomer(deps, parsed.data);
-    if (!result.ok) {
-      // Registration necessarily reveals that an email is taken (409 is the documented trade-off); it is rate limited.
-      return fail(409, 'email_taken', 'An account with this email may already exist. Try signing in instead.');
-    }
-    // Email delivery is deliberately non-blocking for account creation. Missing provider or delivery failure
-    // leaves the account pending; it never marks the address verified or claims that mail was sent.
-    const emailResult = await sendEmailVerification(deps, result.user.id).catch(() => ({ ok: false as const, reason: 'delivery_failed' as const }));
-    await revokeToken(deps, sessionTokenFrom(deps, request)); // rotate: never keep an older session alive
-    return json(201, { user: toSafeUser(result.user), emailVerification: { required: result.user.contactVerificationRequired, emailSent: emailResult.ok === true } }, { 'Set-Cookie': sessionCookie(deps, result.token) });
+    const accountLimit = await limited(deps, [{ rule: RATE_RULES.registerAccount, value: parsed.data.email }]);
+    if (accountLimit) return accountLimit;
+    if (!deps.otp) return unavailable();
+    const result = await beginOtpRegistration({ ...deps, otp: deps.otp }, parsed.data);
+    return result.kind === 'unavailable' ? unavailable() : pending(result);
   });
 }
 
+function pending(result: PendingOtp): ApiResult {
+  return json(202, { otpRequired: true, challenge: result.challenge, resendAfterSec: result.resendAfterSec });
+}
 
-// ---------------------------------------------------------------- email verification resend
+const badCode = () => fail(400, 'invalid_or_expired', 'The code is invalid or expired. Please try again.');
+
 export function handleResendEmailVerification(getDeps: DepsProvider, request: Request): Promise<ApiResult> {
   return run(getDeps, async (deps) => {
-    const auth = await requireUser(deps, request);
-    if (!auth.ok) return unauthenticated();
-    if (requireCsrf(deps, request, auth)) return csrfFailed();
+    if (!checkRequestOrigin(request.headers, allowedOriginsOf(deps.config))) return csrfFailed();
     const ip = clientIp(request.headers, deps.config.trustProxy);
-    const limit = await limited(deps, [
-      { rule: RATE_RULES.emailVerifyResendIp, value: ip },
-      { rule: RATE_RULES.emailVerifyResendUser, value: auth.ctx.user.id },
-    ]);
+    const limit = await limited(deps, [{ rule: RATE_RULES.emailVerifyResendIp, value: ip }]);
     if (limit) return limit;
-    const result = await sendEmailVerification(deps, auth.ctx.user.id);
-    if (!result.ok && result.reason === 'unavailable') return unavailable();
-    // Same response for unknown/already-verified/cooldown accounts prevents account-state disclosure.
-    return json(202, { accepted: true, message: 'If your account needs verification, instructions will be sent when delivery is available.' }, result.ok ? { 'Retry-After': String(result.resendAfterSec) } : {});
+    const body = await readJsonBody(request);
+    if (!body.ok) return body.result;
+    const parsed = otpResendSchema.safeParse(body.data);
+    if (!parsed.success) return badCode();
+    const { email, challenge } = parsed.data;
+    const accountLimit = await limited(deps, [{ rule: RATE_RULES.emailVerifyResendUser, value: email }]);
+    if (accountLimit) return accountLimit;
+    if (!deps.otp?.email) return unavailable();
+    return pending(await resendOtp({ ...deps, otp: deps.otp }, email, challenge));
   });
 }
 
-// ---------------------------------------------------------------- email verification confirmation (token is supplied in POST body, never URL query/logs)
 export function handleConfirmEmailVerification(getDeps: DepsProvider, request: Request): Promise<ApiResult> {
   return run(getDeps, async (deps) => {
     if (!checkRequestOrigin(request.headers, allowedOriginsOf(deps.config))) return csrfFailed();
@@ -161,9 +159,17 @@ export function handleConfirmEmailVerification(getDeps: DepsProvider, request: R
     if (limit) return limit;
     const body = await readJsonBody(request);
     if (!body.ok) return body.result;
-    const token = (body.data as { token?: unknown } | null)?.token;
-    if (await confirmEmailVerification(deps, token)) return json(200, { verified: true });
-    return fail(400, 'invalid_or_expired', 'This verification link is invalid or has expired.');
+    const parsed = otpConfirmSchema.safeParse(body.data);
+    if (!parsed.success) return badCode();
+    const { email, challenge, code, next } = parsed.data;
+    const accountLimit = await limited(deps, [{ rule: RATE_RULES.emailVerifyConfirmAccount, value: email }]);
+    if (accountLimit) return accountLimit;
+    if (!deps.otp) return unavailable();
+    const result = await completeOtpLogin({ ...deps, otp: deps.otp }, email, challenge, code);
+    if (result.kind !== 'signed_in') return badCode();
+    await revokeToken(deps, sessionTokenFrom(deps, request));
+    return json(200, { verified: true, user: toSafeUser(result.user), redirectTo: safeRedirectPath(next) },
+      { 'Set-Cookie': sessionCookie(deps, result.token) });
   });
 }
 
@@ -184,8 +190,10 @@ export function handleLogin(getDeps: DepsProvider, request: Request): Promise<Ap
     const acctLimit = await limited(deps, [{ rule: RATE_RULES.loginAccount, value: parsed.data.email }]);
     if (acctLimit) return acctLimit;
 
-    const result = await loginUser(deps, parsed.data);
-    if (!result.ok) return fail(401, 'invalid_credentials', 'Incorrect email or password.'); // same for unknown email and wrong password
+    const result = await beginOtpLogin(deps, parsed.data);
+    if (result.kind === 'otp_required') return pending(result);
+    if (result.kind === 'unavailable') return unavailable();
+    if (result.kind === 'invalid_credentials') return fail(401, 'invalid_credentials', 'Incorrect email or password.'); // same for unknown email and wrong password
 
     await revokeToken(deps, sessionTokenFrom(deps, request)); // session fixation defence: old token dies on login
     return json(
