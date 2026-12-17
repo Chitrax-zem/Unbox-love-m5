@@ -384,13 +384,15 @@
   // Ask the server who we are (the HTTP-only cookie is what keeps a refresh signed in), then load the
   // real catalogue and this customer's cart, then draw the first page.
   (async () => {
+    // Public catalogue reads do not depend on the customer session.
+    const catalogueReady = Promise.resolve().then(() => UL.catalogue.load()).catch(() => false);
     try {
       await UL.auth.load();
     } catch (_) {
       UL.auth.loadError = 'Could not check your session. Please try again.';
     }
     try {
-      await Promise.allSettled([UL.catalogue.load(), UL.cart.load({ silent: true }), UL.wish.load()]);
+      await Promise.allSettled([catalogueReady, UL.cart.load({ silent: true }), UL.wish.load()]);
       updateChrome();
     } finally {
       booting = false;
