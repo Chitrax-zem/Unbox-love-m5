@@ -68,11 +68,17 @@ const shortText = (max: number) => z.string('must be text').trim().max(max, `mus
 
 // ---------- category ----------
 
+const categoryImageSchema = imageSchema.extend({
+  publicId: z.string().trim().min(1).max(200),
+  alt: shortText(200).default(''),
+});
+
 export const categoryInputSchema = z
   .object({
     name: z.string('must be text').trim().min(2, 'must be 2-80 characters').max(80, 'must be 2-80 characters'),
     slug: slugSchema,
     description: shortText(300).default(''),
+    image: categoryImageSchema.nullable().optional(),
     visible: z.boolean('must be true or false').default(true),
     order: z.number('must be a number').int('must be a whole number').min(0, 'must be 0-9999').max(9999, 'must be 0-9999').default(0),
   })

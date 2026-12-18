@@ -14,7 +14,7 @@
 | `/admin` | Overview: Total, Published, Drafts, Archived, Low stock (1–3), Out of stock, Categories. Archived products are excluded from stock counts. |
 | `/admin/products` | Search (name/SKU), filter by status (draft/published/archived/active), category, stock (in/low/out); pagination (default 20, max 50). |
 | `/admin/products/new`, `/admin/products/[id]` | Create/edit form with image upload. |
-| `/admin/categories` | Create, rename, hide/show, delete categories. |
+| `/admin/categories` | Create, rename, set a cover photo, hide/show or delete categories. |
 | `/admin/inventory` | Quick stock editing. |
 
 ## 3. Products
@@ -53,3 +53,13 @@ Owner session check on every page and API; CSRF on writes; fixed generic error s
 
 ## 9. Errors
 `401` not signed in · `403` not owner / CSRF · `400 invalid_input|invalid_query|invalid_identifier` · `404 not_found` · `409 slug_taken|sku_taken|category_in_use|category_unavailable|category_busy|archive_first|product_in_orders` · `413` upload too large · `502 upload_failed` · `503` DB or uploads unavailable · `500` unexpected.
+
+## Category cover photos
+
+Under **Categories**, use **Choose image** when creating a category, or **Edit** to add or replace a cover later. A square JPEG, PNG or WebP up to 4 MB works best. Check the round preview and enter optional alt text. The category name supplies the default alt text.
+
+**Create category** and **Save** upload the selected file using the existing owner-only product upload endpoint. If uploading fails, correct the error and retry, or remove the selection before saving. Categories still work without Cloudinary configured.
+
+The storefront uses the saved cover even for an empty category. Without a cover it uses the first available published product photo for that category, then the illustration. **Remove image** restores this automatic choice when saved. Hidden categories remain private to the dashboard.
+
+A category stores one optional image with a URL, Cloudinary public ID and alt text. Public listings omit the public ID. Existing categories need no migration. Removing a cover unlinks it and leaves the asset in Cloudinary. As with product uploads, an upload followed by an abandoned save can leave an unused asset. Product cleanup checks category references before deleting a shared asset.

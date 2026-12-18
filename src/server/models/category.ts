@@ -8,11 +8,18 @@
 import mongoose, { Schema, type InferSchemaType, type Model } from 'mongoose';
 import { SLUG_RE } from '@/lib/catalogue/schemas';
 
+const categoryImageSchema = new Schema({
+  url: { type: String, required: true, maxlength: 500, match: /^https:\/\/res\.cloudinary\.com\// },
+  publicId: { type: String, required: true, maxlength: 200 },
+  alt: { type: String, default: '', trim: true, maxlength: 200 },
+}, { _id: false, strict: 'throw' });
+
 const categorySchema = new Schema(
   {
     name: { type: String, required: true, trim: true, minlength: 2, maxlength: 80 },
     slug: { type: String, required: true, unique: true, trim: true, lowercase: true, match: SLUG_RE, maxlength: 100 },
     description: { type: String, default: '', trim: true, maxlength: 300 },
+    image: { type: categoryImageSchema, default: null },
     visible: { type: Boolean, default: true },
     /** Set while an owner deletion of this category is in flight (see AdminRepo / service.deleteCategory). Stale locks expire. */
     deleteLockedAt: { type: Date, default: null },

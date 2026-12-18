@@ -8,7 +8,8 @@
  */
 import { LOW_STOCK_THRESHOLD, type Occasion, type ProductStatus } from './constants';
 
-export type CategoryRecord = { id: string; slug: string; name: string; description: string; order: number };
+export type CategoryImage = { url: string; publicId: string; alt: string };
+export type CategoryRecord = { image?: CategoryImage | null; id: string; slug: string; name: string; description: string; order: number };
 
 export type ProductRecord = {
   id: string;
@@ -30,7 +31,7 @@ export type ProductRecord = {
   images: { url: string; alt: string; publicId?: string }[];
 };
 
-export type PublicCategory = { slug: string; name: string; description: string; order: number };
+export type PublicCategory = { image?: { url: string; alt: string }; slug: string; name: string; description: string; order: number };
 
 export type PublicProduct = {
   id: string;
@@ -53,7 +54,10 @@ export type PublicProduct = {
 };
 
 export function toPublicCategory(c: CategoryRecord): PublicCategory {
-  return { slug: c.slug, name: c.name, description: c.description, order: c.order };
+  return {
+    slug: c.slug, name: c.name, description: c.description, order: c.order,
+    ...(c.image ? { image: { url: c.image.url, alt: c.image.alt || c.name } } : {}),
+  };
 }
 
 export function toPublicProduct(p: ProductRecord, category: Pick<CategoryRecord, 'slug' | 'name'>): PublicProduct {

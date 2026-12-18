@@ -32,7 +32,10 @@ const toObjectId = (id: string) => new Types.ObjectId(id);
 const asMongoosePipeline = (stages: ListPipelineStage[]): PipelineStage[] => stages as unknown as PipelineStage[];
 
 export function toCategory(d: Lean): CategoryRecord {
-  return { id: String(d._id), slug: d.slug, name: d.name, description: d.description ?? '', order: d.order ?? 0 };
+  return {
+    id: String(d._id), slug: d.slug, name: d.name, description: d.description ?? '', order: d.order ?? 0,
+    ...(d.image ? { image: { url: d.image.url, publicId: d.image.publicId, alt: d.image.alt ?? '' } } : {}),
+  };
 }
 
 export function toProduct(d: Lean): ProductRecord {

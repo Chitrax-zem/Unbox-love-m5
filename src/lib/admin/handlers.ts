@@ -147,14 +147,14 @@ export const handleCreateCategory = (g: AdminProvider, r: Request) =>
   owner(g, r, async (d) => {
     const body = await readJsonBody(r, MAX_ADMIN_BODY_BYTES);
     if (!body.ok) return body.result;
-    return fromResult(await svc.createCategory(d.repo, body.data), 201);
+    return fromResult(await svc.createCategory(d.repo, body.data, ctxOf(d).policy), 201);
   });
 
 export const handleUpdateCategory = (g: AdminProvider, r: Request, id: string) =>
   owner(g, r, async (d) => {
     const body = await readJsonBody(r, MAX_ADMIN_BODY_BYTES);
     if (!body.ok) return body.result;
-    return fromResult(await svc.updateCategory(d.repo, id, body.data));
+    return fromResult(await svc.updateCategory(d.repo, id, body.data, ctxOf(d).policy));
   });
 
 export const handleDeleteCategory = (g: AdminProvider, r: Request, id: string) =>

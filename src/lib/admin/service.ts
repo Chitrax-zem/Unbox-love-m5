@@ -4,7 +4,8 @@
  * decides authorization. Validation is the shared catalogue schemas; persistence is `AdminRepo`.
  */
 import { parseCategoryInput, parseProductInput, isObjectIdString, type Problem } from '../catalogue/schemas';
-import { checkImages, removedPublicIds, type ImagePolicy } from './cloudinary';
+import type { CategoryImage } from '../catalogue/dto';
+import { isOwnedImage, checkImages, removedPublicIds, type ImagePolicy } from './cloudinary';
 import { toAdminCategory, toAdminProduct } from './dto';
 import { buildPagination, type Pagination } from './pagination';
 import {
@@ -158,15 +159,26 @@ export async function listCategories(repo: AdminRepo, params: URLSearchParams): 
   return done({ items: items.map((c) => toAdminCategory(c, counts[c.id] ?? 0)), pagination: buildPagination(query.page, query.limit, total) });
 }
 
-export async function createCategory(repo: AdminRepo, body: unknown): Promise<Result<{ category: AdminCategory }>> {
+// Permit edits to an existing cover while uploads are offline. New assets must belong to this shop.
+function categoryImageProblem(image: CategoryImage | null | undefined, policy: ImagePolicy, previous?: CategoryImage | null) {
+  if (!image || (previous && image.url === previous.url && image.publicId === previous.publicId)) return;
+  if (!policy.cloudName || !isOwnedImage(image, policy.cloudName) ||
+      !['jpg', 'jpeg', 'png', 'webp'].some((ext) => image.url.endsWith('/' + image.publicId + '.' + ext))) {
+    return invalid([{ field: 'image', reason: 'Choose a photo uploaded through this dashboard.' }]);
+  }
+}
+
+export async function createCategory(repo: AdminRepo, body: unknown, policy: ImagePolicy = { cloudName: null }): Promise<Result<{ category: AdminCategory }>> {
   const parsed = parseCategoryInput(body);
   if (!parsed.ok) return invalid(parsed.problems);
+  const problem = categoryImageProblem(parsed.value.image, policy);
+  if (problem) return problem;
   const r = await repo.createCategory(parsed.value);
   if (!r.ok) return takenConflict('slug_taken');
   return done({ category: toAdminCategory(r.category, 0) });
 }
 
-export async function updateCategory(repo: AdminRepo, rawId: string, patch: unknown): Promise<Result<{ category: AdminCategory }>> {
+export async function updateCategory(repo: AdminRepo, rawId: string, patch: unknown, policy: ImagePolicy = { cloudName: null }): Promise<Result<{ category: AdminCategory }>> {
   const id = normaliseId(rawId);
   if (!id) return badId();
   const current = await repo.findCategory(id);
@@ -175,6 +187,8 @@ export async function updateCategory(repo: AdminRepo, rawId: string, patch: unkn
   if (!m.ok) return invalid(m.problems);
   const parsed = parseCategoryInput(m.merged);
   if (!parsed.ok) return invalid(parsed.problems);
+  const problem = categoryImageProblem(parsed.value.image, policy, current.image);
+  if (problem) return problem;
   const r = await repo.updateCategory(id, parsed.value);
   if (!r.ok) return r.reason === 'not_found' ? notFound('Category') : takenConflict('slug_taken');
   return done({ category: toAdminCategory(r.category, await repo.countProductsInCategory(id)) });

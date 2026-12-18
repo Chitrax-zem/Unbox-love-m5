@@ -136,3 +136,19 @@ a.adm-strong:hover { text-decoration: underline; }
 .adm-list { list-style: none; margin: .75rem 0 0; padding: 0; display: grid; gap: .9rem; }
 .adm-inline-form { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-top: .4rem; }
 .adm-inline-form .adm-field { flex: 1 1 14rem; }
+
+/* Category covers use the same square crop as Shop by category. */
+fieldset.adm-catfields { border: 0; min-width: 0; margin: 0; padding: 0; }
+.adm-cover { display: flex; align-items: center; gap: 1rem; padding: 1rem; min-width: 0; background: var(--cream); border-radius: var(--radius-sm); border: 1px dashed var(--pink-2); }
+.adm-cover__preview, .adm-cat__thumb { width: 88px; height: 88px; border-radius: 50%; object-fit: cover; flex: none; }
+.adm-cover__preview { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; color: var(--rose-ink); background: var(--blush); overflow: hidden; box-shadow: 0 0 0 3px white, var(--shadow-sm); }
+.adm-cover__preview img { width: 100%; height: 100%; object-fit: cover; min-width: 0; min-height: 0; }
+.adm-cover__body { display: grid; min-width: 0; gap: .4rem; flex: 1; overflow-wrap: anywhere; }
+.adm-cover__body strong { color: var(--maroon); font-size: .9rem; }
+.adm-cover__body strong span { font-weight: 400; }
+.adm-cat__thumb { width: 56px; height: 56px; }
+.adm-cat__info { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 520px) {
+  .adm-cover { align-items: flex-start; flex-direction: column; gap: .75rem; }
+  .adm-cover__body { width: 100%; }
+}

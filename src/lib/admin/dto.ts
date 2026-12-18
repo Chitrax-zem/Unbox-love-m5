@@ -25,6 +25,7 @@ export function toAdminProduct(p: StoredProduct, categoryName: string | null): A
 export function toAdminCategory(c: StoredCategory, productCount: number): AdminCategory {
   return {
     id: c.id, slug: c.slug, name: c.name, description: c.description, order: c.order, visible: c.visible,
+    ...(c.image ? { image: { url: c.image.url, alt: c.image.alt, publicId: c.image.publicId } } : {}),
     productCount, createdAt: c.createdAt.toISOString(), updatedAt: c.updatedAt.toISOString(),
   };
 }
