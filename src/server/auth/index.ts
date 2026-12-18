@@ -30,7 +30,7 @@ async function verifyIndexesOnce(): Promise<void> {
  * "insecure fallback": no default secret, and the shared MongoDB rate limiter is always used.
  */
 export async function getAuthDeps(): Promise<AuthDeps> {
-  const env = parseAuthEnv(process.env);
+  const env = parseAuthEnv(process.env, process.env.UL_NETLIFY_DEPLOY_ORIGINS);
   if (!env.ok) {
     console.error('[auth] configuration problem:', env.problems.map((p) => `${p.name} ${p.reason}`).join('; ')); // names + fixed reasons only
     throw new Error('auth not configured');

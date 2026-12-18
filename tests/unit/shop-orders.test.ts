@@ -242,13 +242,37 @@ describe('paid cancellation resolution workflow', () => {
     await patch(w, o.id, { status: 'cancelled' });
     const missingRef = await h.handleAdminRecordRefund(w.provider, w.request(`/api/admin/orders/${o.id}/refund`, { who: 'owner', method: 'POST', body: {} }), o.id);
     assert.equal(missingRef.status, 400);
-    const r = await h.handleAdminRecordRefund(w.provider, w.request(`/api/admin/orders/${o.id}/refund`, { who: 'owner', method: 'POST', body: { reference: 'rfnd_fixture_123', note: 'Refund confirmed in Razorpay' } }), o.id);
+    const record = (reference: string) => h.handleAdminRecordRefund(w.provider,
+      w.request(`/api/admin/orders/${o.id}/refund`, { who: 'owner', method: 'POST',
+        body: { reference, note: 'Refund confirmed in Razorpay' } }), o.id);
+    const ref = 'rfnd_Fixture123';
+    const invalid = await record('rfnd_fixture_123');
+    assert.equal(invalid.status, 409);
+    assert.equal(code(invalid.body), 'invalid_reference');
+    const unavailable = await record(ref);
+    assert.equal(unavailable.status, 409);
+    assert.equal(code(unavailable.body), 'refund_verification_unavailable');
+    const evidence = { entity: 'refund', id: ref, payment_id: 'pay_FixturePay0001',
+      amount: o.totalPaise, currency: 'INR', status: 'processed' };
+    w.deps.refundEvidenceReader = async () => ({ ...evidence, amount: o.totalPaise - 1 });
+    const mismatch = await record(ref);
+    assert.equal(mismatch.status, 409);
+    assert.equal(code(mismatch.body), 'refund_mismatch');
+    const pending = (await w.mem.repo.findOrder(o.id))!;
+    assert.deepEqual([pending.refundStatus, pending.refundRequired, pending.refundReference], ['pending', true, null]);
+    let requested = '';
+    w.deps.refundEvidenceReader = async id => { requested = id; return evidence; };
+    const r = await record(ref);
+    assert.equal(requested, ref);
     assert.equal(r.status, 200);
     const saved = (await w.mem.repo.findOrder(o.id))!;
-    assert.deepEqual([saved.refundStatus, saved.refundRequired, saved.refundReference, saved.refundRecordedBy, saved.refundNote], ['refunded', false, 'rfnd_fixture_123', w.owner.id, 'Refund confirmed in Razorpay']);
+    assert.deepEqual([saved.refundStatus, saved.refundRequired, saved.refundReference, saved.refundRecordedBy, saved.refundNote], ['refunded', false, ref, w.owner.id, 'Refund confirmed in Razorpay']);
     assert.equal(saved.restockStatus, 'pending_approval');
     assert.equal(w.mem.stockOf(p.id), 8);
-    assert.equal((await h.handleAdminRecordRefund(w.provider, w.request(`/api/admin/orders/${o.id}/refund`, { who: 'owner', method: 'POST', body: { reference: 'rfnd_duplicate' } }), o.id)).status, 409);
+    const duplicate = await record('rfnd_duplicate');
+    assert.equal(duplicate.status, 409);
+    assert.equal(code(duplicate.body), 'refund_not_pending');
+    assert.equal((await w.mem.repo.findOrder(o.id))!.refundReference, ref);
   });
 
   it('customers cannot approve restock or record refunds', async () => {

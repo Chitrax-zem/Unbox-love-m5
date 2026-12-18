@@ -18,9 +18,9 @@ describe('inventory stock updates', () => {
   it('sets an absolute stock and reports the stock status', async () => {
     const w = await adminWorld();
     const id = await made(w, { stock: 10 });
-    assert.equal(body(await setStock(w, id, { stock: 2 })).product!.stockStatus, 'low_stock');
-    assert.equal(body(await setStock(w, id, { stock: 0 })).product!.stockStatus, 'out_of_stock');
-    const r = await setStock(w, id, { stock: 25 });
+    assert.equal(body(await setStock(w, id, { expectedStock: 10, stock: 2 })).product!.stockStatus, 'low_stock');
+    assert.equal(body(await setStock(w, id, { expectedStock: 2, stock: 0 })).product!.stockStatus, 'out_of_stock');
+    const r = await setStock(w, id, { expectedStock: 0, stock: 25 });
     assert.equal(r.status, 200);
     assert.equal(body(r).product!.stock, 25);
     assert.equal(body(r).product!.stockStatus, 'in_stock');
@@ -29,20 +29,32 @@ describe('inventory stock updates', () => {
 
   it('accepts the boundaries 0 and the maximum', async () => {
     const w = await adminWorld();
-    const id = await made(w);
-    assert.equal((await setStock(w, id, { stock: 0 })).status, 200);
-    assert.equal((await setStock(w, id, { stock: MAX_STOCK })).status, 200);
+    const id = await made(w, { stock: MAX_STOCK });
+    assert.equal((await setStock(w, id, { expectedStock: MAX_STOCK, stock: 0 })).status, 200);
+    assert.equal(w.mem.products.get(id)!.stock, 0);
+    assert.equal((await setStock(w, id, { expectedStock: 0, stock: MAX_STOCK })).status, 200);
+    assert.equal(w.mem.products.get(id)!.stock, MAX_STOCK);
+  });
+
+  it('refuses a stale inventory edit and preserves the newer stock count', async () => {
+    const w = await adminWorld();
+    const id = await made(w, { stock: 6 });
+    assert.equal((await setStock(w, id, { expectedStock: 6, stock: 4 })).status, 200);
+    const stale = await setStock(w, id, { expectedStock: 6, stock: 7 });
+    assert.equal(stale.status, 409);
+    assert.equal((stale.body as { error: { code: string } }).error.code, 'stock_changed');
+    assert.equal(w.mem.products.get(id)!.stock, 4);
   });
 
   it('rejects negative, decimal, non-numeric, non-finite and above-maximum stock without changing anything', async () => {
     const w = await adminWorld();
     const id = await made(w, { stock: 6 });
     for (const bad of [-1, 1.5, '5', null, true, [], {}, MAX_STOCK + 1, 1e9]) {
-      const r = await setStock(w, id, { stock: bad });
+      const r = await setStock(w, id, { expectedStock: 6, stock: bad });
       assert.equal(r.status, 400, JSON.stringify(bad));
       assert.equal(body(r).error?.problems?.[0]?.field, 'stock');
     }
-    const inf = await h.handleSetStock(w.provider, w.request('/api/admin/inventory/' + id, { method: 'PATCH', rawBody: '{"stock":1e999}' }), id);
+    const inf = await h.handleSetStock(w.provider, w.request('/api/admin/inventory/' + id, { method: 'PATCH', rawBody: '{"expectedStock":6,"stock":1e999}' }), id);
     assert.equal(inf.status, 400);
     assert.equal(w.mem.products.get(id)!.stock, 6);
   });
@@ -50,7 +62,9 @@ describe('inventory stock updates', () => {
   it('rejects missing stock and any other field (stock updates cannot change price, status, ...)', async () => {
     const w = await adminWorld();
     const id = await made(w);
-    for (const bad of [{}, { stock: 3, pricePaise: 1 }, { stock: 3, status: 'published' }, { stock: 3, _id: 'x' }, { price: 3 }, [], 5]) {
+    const expectedStock = w.mem.products.get(id)!.stock;
+    for (const bad of [{}, { stock: 3 }, { expectedStock }, { expectedStock, stock: 3, pricePaise: 1 },
+      { expectedStock, stock: 3, status: 'published' }, { expectedStock, stock: 3, _id: 'x' }, { price: 3 }, [], 5]) {
       assert.equal((await setStock(w, id, bad)).status, 400, JSON.stringify(bad));
     }
   });
@@ -59,22 +73,23 @@ describe('inventory stock updates', () => {
     const w = await adminWorld();
     const id = await made(w, { stock: 4, comparePricePaise: 59900 });
     const before = { ...w.mem.products.get(id)! };
-    await setStock(w, id, { stock: 9 });
+    assert.equal((await setStock(w, id, { expectedStock: 4, stock: 9 })).status, 200);
     const after = w.mem.products.get(id)!;
+    assert.equal(after.stock, 9);
     assert.deepEqual({ ...after, stock: 0, updatedAt: before.updatedAt }, { ...before, stock: 0 });
   });
 
   it('404 for a missing product, 400 for a malformed id', async () => {
     const w = await adminWorld();
-    assert.equal((await setStock(w, 'c'.repeat(24), { stock: 1 })).status, 404);
-    assert.equal((await setStock(w, 'nope', { stock: 1 })).status, 400);
+    assert.equal((await setStock(w, 'c'.repeat(24), { expectedStock: 0, stock: 1 })).status, 404);
+    assert.equal((await setStock(w, 'nope', { expectedStock: 0, stock: 1 })).status, 400);
   });
 
   it('unauthorised updates are rejected and change nothing', async () => {
     const w = await adminWorld();
     const id = await made(w, { stock: 6 });
-    assert.equal((await setStock(w, id, { stock: 99 }, { who: 'anon' })).status, 401);
-    assert.equal((await setStock(w, id, { stock: 99 }, { who: 'customer' })).status, 403);
+    assert.equal((await setStock(w, id, { expectedStock: 6, stock: 99 }, { who: 'anon' })).status, 401);
+    assert.equal((await setStock(w, id, { expectedStock: 6, stock: 99 }, { who: 'customer' })).status, 403);
     assert.equal(w.mem.products.get(id)!.stock, 6);
   });
 });

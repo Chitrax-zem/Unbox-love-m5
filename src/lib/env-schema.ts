@@ -4,7 +4,8 @@
  * Error messages never expose connection strings or passwords.
  */
 import { z } from 'zod/v4';
-import { pointsAtLocalHost, pointsAtProduction } from './mongo-host';
+import { pointsAtLocalHost } from './mongo-host';
+import { previewMongoProblem, usesPreviewDatabase } from './db-target';
 
 const MONGO_SCHEME = /^mongodb(\+srv)?:\/\/.+/;
 
@@ -19,6 +20,12 @@ export const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   VERCEL_ENV: z.enum(['development', 'preview', 'production']).optional(),
 
+  // Include the platform fields in the parsed result used by resolveMongoTarget.
+  NETLIFY: z.string().optional(),
+  CONTEXT: z.string().optional(),
+  SITE_ID: z.string().optional(),
+  SITE_NAME: z.string().optional(),
+
   MONGODB_URI: mongoUriSchema.optional(),
   PREVIEW_MONGODB_URI: mongoUriSchema.optional(),
 
@@ -26,32 +33,9 @@ export const envSchema = z.object({
     .regex(/^[A-Za-z0-9_-]{1,38}$/, 'must be 1-38 letters, numbers, "_" or "-"')
     .default('unbox_love'),
 }).superRefine((env, ctx) => {
-  if (env.VERCEL_ENV === 'preview') {
-    if (!env.PREVIEW_MONGODB_URI) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['PREVIEW_MONGODB_URI'],
-        message: 'is required for Vercel Preview; Production URI fallback is forbidden',
-      });
-      return;
-    }
-
-    if (pointsAtLocalHost(env.PREVIEW_MONGODB_URI)) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['PREVIEW_MONGODB_URI'],
-        message: 'must not point to a local MongoDB host',
-      });
-    }
-
-    if (pointsAtProduction(env.PREVIEW_MONGODB_URI)) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['PREVIEW_MONGODB_URI'],
-        message: 'must not point to the Production MongoDB host',
-      });
-    }
-
+  if (usesPreviewDatabase(env)) {
+    const problem = previewMongoProblem(env);
+    if (problem) ctx.addIssue({ code: 'custom', path: ['PREVIEW_MONGODB_URI'], message: problem });
     return;
   }
 

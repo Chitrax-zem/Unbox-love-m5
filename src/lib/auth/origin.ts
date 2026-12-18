@@ -5,7 +5,7 @@
  * it was sent by OUR pages:
  *   - If the browser sent `Sec-Fetch-Site`, it must be `same-origin` (not `same-site`, which would
  *     allow a sibling subdomain, and not `cross-site`).
- *   - `Origin` must EXACTLY equal one of the configured allowed origins (APP_ORIGIN plus, on Vercel, this deployment's own
+ *   - `Origin` must EXACTLY equal one of the configured allowed origins (APP_ORIGIN plus this deployment's own
  *     platform-provided host - see `deploymentOrigins`); `Origin: null` is rejected. No wildcards, no suffix matching.
  *   - Only if `Origin` is absent do we fall back to the `Referer`'s origin.
  *   - Neither header present => rejected (a legitimate browser fetch always sends one).
@@ -36,13 +36,25 @@ export function checkRequestOrigin(headers: Headers, allowed: string | readonly 
 /** Hosts Vercel assigns look like `project-abc123-team.vercel.app`. Anything else (or anything with a scheme/path) is ignored. */
 const VERCEL_HOST = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.vercel\.app$/i;
 
-/**
- * Extra origins that are legitimately THIS deployment, derived from variables Vercel itself injects at runtime
- * (never from the request): VERCEL_URL (this deployment's unique host) and VERCEL_BRANCH_URL (its branch alias).
- * Only active when VERCEL=1. Each is an exact https origin, so another project's `*.vercel.app` host or any other
- * origin is still rejected, and a request cannot choose its own entry.
- */
-export function deploymentOrigins(source: Record<string, string | undefined>): string[] {
+type Source = Record<string, string | undefined>;
+const DNS_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/** Require server-side runtime metadata, not a request header or a development proxy. */
+export function netlifySite(source: Source): string | undefined {
+  const site = source.SITE_NAME;
+  if (source.NODE_ENV !== 'production' || source.NETLIFY_DEV === 'true' || source.VERCEL === '1') return;
+  if (source.SITE_ID?.trim() && site && DNS_LABEL.test(site)) return site;
+}
+
+/** Match only exact URLs from this build for this site. Never match arbitrary branch URLs. */
+export function deploymentOrigins(source: Source, builtOrigins = ''): string[] {
+  const site = netlifySite(source);
+  if (site) {
+    return builtOrigins.split(' ').filter((origin) => {
+      const label = /^https:\/\/([a-z0-9-]+)\.netlify\.app$/.exec(origin)?.[1];
+      return !!label && DNS_LABEL.test(label) && (label === site || label.endsWith('--' + site));
+    });
+  }
   if (source.VERCEL !== '1') return [];
   const out: string[] = [];
   for (const name of ['VERCEL_URL', 'VERCEL_BRANCH_URL'] as const) {
@@ -52,12 +64,14 @@ export function deploymentOrigins(source: Record<string, string | undefined>): s
   return out;
 }
 
-/**
- * Client IP for rate limiting. Proxy headers are only honoured when explicitly trusted
- * (automatically on Vercel, which overwrites them; otherwise via TRUST_PROXY_HEADERS=true),
- * because on a directly exposed server a client could forge them to dodge the limiter.
- */
-export function clientIp(headers: Headers, trustProxy: boolean): string {
+export type ProxyTrust = boolean | 'netlify';
+
+/** Keep the Netlify connection address separate from generic forwarding headers. */
+export function clientIp(headers: Headers, trustProxy: ProxyTrust): string {
+  if (trustProxy === 'netlify') {
+    const ip = headers.get('x-nf-client-connection-ip')?.trim();
+    return ip && !ip.includes('%') && isIP(ip) ? normalizeIp(ip) : 'unknown';
+  }
   if (!trustProxy) return 'unknown';
   const candidates = [
     headers.get('x-vercel-forwarded-for'),

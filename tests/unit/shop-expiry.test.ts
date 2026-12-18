@@ -7,7 +7,7 @@ import { describe, it } from 'node:test';
 import { runExpiry } from '../../src/lib/shop/expiry';
 import * as h from '../../src/lib/shop/handlers';
 import { CRON_SECRET, shopWorld } from './helpers/shop-fixtures';
-import { placeOrder, signedCheckout, type World } from './helpers/shop-flow';
+import { expireWorld, expiryEvidence, placeOrder, signedCheckout, type World } from './helpers/shop-flow';
 
 const MIN = 60_000;
 const uid = (n: number) => `c${n}`.padEnd(24, '0');
@@ -26,10 +26,10 @@ describe('expiry worker: basics', () => {
     const { p, orders } = await manyOrders(w, 3, 10);
     assert.equal(w.mem.stockOf(p.id), 7);
     w.advance(29 * MIN + 59_000);
-    assert.equal((await runExpiry(w.mem.repo, w.now())).released, 0);
+    assert.equal((await expireWorld(w)).released, 0);
     assert.equal(w.mem.stockOf(p.id), 7);
     w.advance(1_000); // exactly 30:00 -> due (boundary is inclusive)
-    const r = await runExpiry(w.mem.repo, w.now());
+    const r = await expireWorld(w);
     assert.equal(r.released, 3); assert.equal(w.mem.stockOf(p.id), 10);
     for (const o of orders) { const s = (await w.mem.repo.findOrder(o.id))!; assert.deepEqual([s.status, s.stockState, s.paymentStatus], ['expired', 'released', 'pending']); assert.ok(s.history.some((x) => x.status === 'expired' && x.by === 'system')); }
   });
@@ -37,18 +37,35 @@ describe('expiry worker: basics', () => {
     const w = await shopWorld();
     const { p } = await manyOrders(w, 4, 10);
     w.advance(31 * MIN);
-    await runExpiry(w.mem.repo, w.now());
+    await expireWorld(w);
     const restored = w.mem.calls.restoredUnits;
-    for (let i = 0; i < 3; i += 1) { const r = await runExpiry(w.mem.repo, w.now()); assert.equal(r.scanned, 0); }
+    for (let i = 0; i < 3; i += 1) { const r = await expireWorld(w); assert.equal(r.scanned, 0); }
     assert.equal(w.mem.stockOf(p.id), 10); assert.equal(w.mem.calls.restoredUnits, restored); assert.equal(restored, 4);
   });
   it('calling the release step directly twice returns the stock once (idempotent), the second is not_pending', async () => {
     const w = await shopWorld();
     const { p, orders } = await manyOrders(w, 1, 5);
     w.advance(31 * MIN);
-    assert.equal(await w.mem.repo.releaseReservation({ orderId: orders[0].id, reason: 'expired', now: w.now() }), 'released');
-    assert.equal(await w.mem.repo.releaseReservation({ orderId: orders[0].id, reason: 'expired', now: w.now() }), 'not_pending');
+    const request = { orderId: orders[0].id, reason: 'expired' as const, now: w.now() };
+    assert.equal(await w.mem.repo.releaseReservation(request), 'ambiguous');
+    assert.equal(w.mem.stockOf(p.id), 4);
+    const expirySnapshot = await expiryEvidence(w, orders[0]);
+    assert.equal(await w.mem.repo.releaseReservation({ ...request, expirySnapshot }), 'released');
+    assert.equal(await w.mem.repo.releaseReservation({ ...request, expirySnapshot }), 'not_pending');
     assert.equal(w.mem.stockOf(p.id), 5);
+  });
+  it('keeps reserved units until a successful provider check permits release', async () => {
+    const w = await shopWorld();
+    const { p } = await manyOrders(w, 1, 5);
+    w.advance(31 * MIN);
+    const missing = await runExpiry(w.mem.repo, w.now());
+    assert.deepEqual([missing.released, missing.deferred, w.mem.stockOf(p.id)], [0, 1, 4]);
+    w.rzp.state.readFailure = 'network';
+    const unavailable = await expireWorld(w);
+    assert.deepEqual([unavailable.released, unavailable.deferred, w.mem.stockOf(p.id)], [0, 1, 4]);
+    w.rzp.state.readFailure = false;
+    const recovered = await expireWorld(w);
+    assert.deepEqual([recovered.released, recovered.deferred, w.mem.stockOf(p.id)], [1, 0, 5]);
   });
   it('an order that is not yet due is never released, even if asked directly', async () => {
     const w = await shopWorld();
@@ -61,7 +78,7 @@ describe('expiry worker: basics', () => {
     const { p, orders } = await manyOrders(w, 2, 5);
     await w.mem.repo.markPaymentFailed(orders[0].id, w.now());
     w.advance(45 * MIN);
-    await runExpiry(w.mem.repo, w.now());
+    await expireWorld(w);
     assert.equal(w.mem.stockOf(p.id), 5);
   });
   it('one failing order does not stop the others; the error is counted and logged without details', async () => {
@@ -72,25 +89,25 @@ describe('expiry worker: basics', () => {
     w.mem.repo.releaseReservation = async (i) => { if (i.orderId === orders[1].id) throw Object.assign(new Error('mongodb://u:secret@host'), { name: 'MongoNetworkError' }); return orig(i); };
     let logged = '';
     const q = console.error; console.error = (...a: unknown[]) => { logged += JSON.stringify(a); };
-    let r; try { r = await runExpiry(w.mem.repo, w.now()); } finally { console.error = q; }
+    let r; try { r = await expireWorld(w); } finally { console.error = q; }
     assert.equal(r.released, 2); assert.equal(r.errors, 1); assert.equal(w.mem.stockOf(p.id), 4);
     assert.equal(logged.includes('secret'), false); assert.equal(logged.includes('mongodb://'), false);
     w.mem.repo.releaseReservation = orig; // next run picks the failed one up
-    assert.equal((await runExpiry(w.mem.repo, w.now())).released, 1); assert.equal(w.mem.stockOf(p.id), 5);
+    assert.equal((await expireWorld(w)).released, 1); assert.equal(w.mem.stockOf(p.id), 5);
   });
   it('a permanently failing repo makes the run stop (no endless loop) and report truncated', async () => {
     const w = await shopWorld();
     await manyOrders(w, 2, 5);
     w.advance(31 * MIN);
     w.mem.repo.releaseReservation = async () => { throw new Error('down'); };
-    const r = await quiet(() => runExpiry(w.mem.repo, w.now()));
+    const r = await quiet(() => expireWorld(w));
     assert.equal(r.errors, 2); assert.equal(r.truncated, true);
   });
   it('processes more than one batch per run', async () => {
     const w = await shopWorld();
     const { p } = await manyOrders(w, 7, 20);
     w.advance(31 * MIN);
-    const r = await runExpiry(w.mem.repo, w.now(), { batch: 3 });
+    const r = await expireWorld(w, { batch: 3 });
     assert.equal(r.released, 7); assert.equal(w.mem.stockOf(p.id), 20);
   });
 });
@@ -100,7 +117,7 @@ describe('expiry worker: simultaneous workers', () => {
     const w = await shopWorld({ jitter: true });
     const { p, orders } = await manyOrders(w, 8, 20);
     w.advance(31 * MIN);
-    const reports = await Promise.all(Array.from({ length: 6 }, () => runExpiry(w.mem.repo, w.now(), { batch: 3 })));
+    const reports = await Promise.all(Array.from({ length: 6 }, () => expireWorld(w, { batch: 3 })));
     assert.equal(reports.reduce((s, r) => s + r.released, 0), 8);
     assert.equal(w.mem.calls.restoredUnits, 8); assert.equal(w.mem.stockOf(p.id), 20);
     for (const o of orders) assert.equal((await w.mem.repo.findOrder(o.id))!.status, 'expired');
@@ -110,7 +127,7 @@ describe('expiry worker: simultaneous workers', () => {
       const w = await shopWorld({ jitter: true });
       const { p } = await manyOrders(w, 3, 6);
       w.advance(31 * MIN);
-      await Promise.all([runExpiry(w.mem.repo, w.now()), runExpiry(w.mem.repo, w.now()), runExpiry(w.mem.repo, w.now(), { batch: 1 })]);
+      await Promise.all([expireWorld(w), expireWorld(w), expireWorld(w, { batch: 1 })]);
       assert.equal(w.mem.stockOf(p.id), 6, `round ${round}`);
       assert.equal(w.mem.calls.restoredUnits, 3, `round ${round}`);
     }
@@ -126,7 +143,7 @@ describe('expiry vs payment races', () => {
     w.advance(5 * 60 * MIN);
     assert.deepEqual(await w.mem.repo.findExpiredOrderIds(w.now(), 10), []);
     assert.equal(await w.mem.repo.releaseReservation({ orderId: o.id, reason: 'expired', now: w.now() }), 'not_pending');
-    assert.equal((await runExpiry(w.mem.repo, w.now())).released, 0);
+    assert.equal((await expireWorld(w)).released, 0);
     assert.equal(w.mem.stockOf(p.id), 3); assert.equal((await w.mem.repo.findOrder(o.id))!.status, 'confirmed');
   });
   it('payment arriving one millisecond BEFORE the boundary wins; the later expiry run does nothing', async () => {
@@ -136,7 +153,7 @@ describe('expiry vs payment races', () => {
     w.advance(30 * MIN - 1);
     assert.equal((await w.mem.repo.confirmPayment({ orderId: o.id, razorpayOrderId: o.razorpayOrderId!, amountPaise: o.totalPaise, paymentId: 'pay_FixturePay0001', now: w.now() })).kind, 'confirmed');
     w.advance(1);
-    assert.equal((await runExpiry(w.mem.repo, w.now())).released, 0);
+    assert.equal((await expireWorld(w)).released, 0);
     assert.equal(w.mem.stockOf(p.id), 4);
   });
   it('a valid payment that arrives after the deadline but BEFORE the worker ran still confirms (stock was still held)', async () => {
@@ -147,14 +164,14 @@ describe('expiry vs payment races', () => {
     const a = await w.mem.repo.findOrder(o.id);
     assert.equal(a!.stockState, 'reserved');
     assert.equal((await w.mem.repo.confirmPayment({ orderId: o.id, razorpayOrderId: o.razorpayOrderId!, amountPaise: o.totalPaise, paymentId: 'pay_FixturePay0001', now: w.now() })).kind, 'confirmed');
-    assert.equal((await runExpiry(w.mem.repo, w.now())).released, 0); assert.equal(w.mem.stockOf(p.id), 4);
+    assert.equal((await expireWorld(w)).released, 0); assert.equal(w.mem.stockOf(p.id), 4);
   });
   it('expiry wins, stock still available: a late payment RE-RESERVES the stock and confirms the order', async () => {
     const w = await shopWorld();
     const p = w.mem.addProduct({ stock: 5 });
     const o = await placeOrder(w, uid(1), p.id, 2);
     w.advance(31 * MIN);
-    await runExpiry(w.mem.repo, w.now());
+    await expireWorld(w);
     assert.equal(w.mem.stockOf(p.id), 5);
     const c = await w.mem.repo.confirmPayment({ orderId: o.id, razorpayOrderId: o.razorpayOrderId!, amountPaise: o.totalPaise, paymentId: 'pay_FixturePay0001', now: w.now() });
     assert.equal(c.kind, 'late_revived');
@@ -167,7 +184,7 @@ describe('expiry vs payment races', () => {
     const p = w.mem.addProduct({ stock: 2 });
     const o = await placeOrder(w, uid(1), p.id, 2);
     w.advance(31 * MIN);
-    await runExpiry(w.mem.repo, w.now());
+    await expireWorld(w);
     const other = await placeOrder(w, uid(2), p.id, 2); // takes all the stock
     assert.equal(w.mem.stockOf(p.id), 0);
     const c = await w.mem.repo.confirmPayment({ orderId: o.id, razorpayOrderId: o.razorpayOrderId!, amountPaise: o.totalPaise, paymentId: 'pay_FixturePay0001', now: w.now() });
@@ -181,7 +198,7 @@ describe('expiry vs payment races', () => {
     const p = w.mem.addProduct({ stock: 1 });
     const o = await placeOrder(w, w.userA.id, p.id, 1);
     w.advance(31 * MIN);
-    await runExpiry(w.mem.repo, w.now());
+    await expireWorld(w);
     await placeOrder(w, uid(9), p.id, 1);
     const r = await h.handleVerifyPayment(w.provider, w.request('/api/payments/verify', { body: signedCheckout(o, undefined, w) }));
     assert.equal(r.status, 409); assert.equal((r.body as { error: { code: string } }).error.code, 'paid_after_expiry');
@@ -196,14 +213,34 @@ describe('expiry vs payment races', () => {
   });
   it('500 randomised rounds of payment vs expiry at the boundary: stock is never double-restored, never negative, and a paid order is never released', async () => {
     const outcomes = new Set<string>();
-    for (let round = 0; round < 500; round += 1) {
+    // Exercise both write orders explicitly, then keep all 500 random races.
+    for (let round = 0; round < 502; round += 1) {
       const w = await shopWorld({ jitter: true });
       const p = w.mem.addProduct({ stock: 4 });
       const o = await placeOrder(w, uid(1), p.id, 1);
       w.advance(30 * MIN); // exactly due
-      const order = round % 2 ? [() => w.mem.repo.confirmPayment({ orderId: o.id, razorpayOrderId: o.razorpayOrderId!, amountPaise: o.totalPaise, paymentId: 'pay_FixturePay0001', now: w.now() }), () => runExpiry(w.mem.repo, w.now())]
-        : [() => runExpiry(w.mem.repo, w.now()), () => w.mem.repo.confirmPayment({ orderId: o.id, razorpayOrderId: o.razorpayOrderId!, amountPaise: o.totalPaise, paymentId: 'pay_FixturePay0001', now: w.now() })];
-      await Promise.all(order.map((f) => f()));
+      const pay = () => w.mem.repo.confirmPayment({
+        orderId: o.id, razorpayOrderId: o.razorpayOrderId!, amountPaise: o.totalPaise,
+        paymentId: 'pay_FixturePay0001', now: w.now(),
+      });
+      if (round === 0) {
+        assert.equal((await expireWorld(w)).released, 1);
+        assert.equal((await pay()).kind, 'late_revived');
+      } else if (round === 1) {
+        assert.equal((await pay()).kind, 'confirmed');
+        assert.equal((await expireWorld(w)).released, 0);
+      } else if (round % 2) {
+        // Race at the final conditional write, after the provider read.
+        const release = w.mem.repo.releaseReservation;
+        w.mem.repo.releaseReservation = async input => {
+          const [result] = await Promise.all([release(input), pay()]);
+          return result;
+        };
+        const report = await expireWorld(w);
+        assert.equal(report.errors + report.deferred, 0);
+      } else {
+        await Promise.all([pay(), expireWorld(w)]);
+      }
       const s = (await w.mem.repo.findOrder(o.id))!;
       assert.equal(s.paymentStatus, 'paid', `round ${round}: money was received`);
       assert.equal(s.refundRequired, false, `round ${round}: stock was available`);
@@ -223,7 +260,7 @@ describe('expiry vs payment races', () => {
       await w.mem.repo.setCartLine(uid(2), p.id, 1);
       await Promise.all([
         w.mem.repo.confirmPayment({ orderId: o.id, razorpayOrderId: o.razorpayOrderId!, amountPaise: o.totalPaise, paymentId: 'pay_FixturePay0001', now: w.now() }),
-        runExpiry(w.mem.repo, w.now()).then(() => placeOrder(w, uid(2), p.id, 1).catch(() => null)),
+        expireWorld(w).then(() => placeOrder(w, uid(2), p.id, 1).catch(() => null)),
       ]);
       const s = (await w.mem.repo.findOrder(o.id))!;
       const held = [...w.mem.orders.values()].filter((x) => x.stockState === 'reserved' || x.stockState === 'committed').reduce((n, x) => n + x.items[0].quantity, 0);

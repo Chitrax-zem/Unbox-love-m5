@@ -28,7 +28,16 @@ const baselineHeaders = [
   { key: 'Content-Security-Policy-Report-Only', value: csp },
 ];
 
+// Netlify supplies these public URLs at build time. Its Functions may have only
+// SITE_ID and SITE_NAME. Bake in no credentials, paths, query strings or other env.
+const netlifyOrigins = process.env.NETLIFY === 'true'
+  ? [process.env.DEPLOY_URL, process.env.DEPLOY_PRIME_URL]
+      .filter((o) => o && /^https:\/\/[a-z0-9-]{1,63}\.netlify\.app$/.test(o))
+      .join(' ')
+  : '';
+
 const config: NextConfig = {
+  env: { UL_NETLIFY_DEPLOY_ORIGINS: netlifyOrigins },
   reactStrictMode: true,
   poweredByHeader: false, // don't advertise the framework
   // Pin the Turbopack root to this project. Without it Next.js infers the root from the nearest
