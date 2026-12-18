@@ -31,7 +31,7 @@ export const EDITABLE_PRODUCT_KEYS = [
   'name', 'slug', 'sku', 'description', 'categoryId', 'occasions', 'pricePaise', 'comparePricePaise', 'status',
   'featured', 'isNewArrival', 'customizable', 'variants', 'details', 'images',
 ] as const;
-export const EDITABLE_CATEGORY_KEYS = ['name', 'slug', 'description', 'visible', 'order'] as const;
+export const EDITABLE_CATEGORY_KEYS = ['name', 'slug', 'description', 'visible', 'order', 'image'] as const;
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
@@ -49,7 +49,7 @@ export function editableProduct(p: ProductRecord): Record<string, unknown> {
 }
 
 export function editableCategory(c: StoredCategory): Record<string, unknown> {
-  return { name: c.name, slug: c.slug, description: c.description, visible: c.visible, order: c.order };
+  return { name: c.name, slug: c.slug, description: c.description, visible: c.visible, order: c.order, ...(c.image ? { image: c.image } : {}) };
 }
 
 type Merge = { ok: true; merged: Record<string, unknown> } | { ok: false; problems: Problem[] };

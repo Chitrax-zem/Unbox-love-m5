@@ -129,8 +129,10 @@
     },
   };
 
-  // Select a published product photo from this category only.
+  // A saved cover wins, including on an empty category. Otherwise use its first published photo or artwork.
   UL.categoryImages = (slug) => {
+    const cover = UL.db.categories.find((c) => c.slug === slug && c.visible !== false)?.image;
+    if (cover && typeof cover.url === 'string' && /^https:\/\/res\.cloudinary\.com\//i.test(cover.url)) return [cover];
     for (const p of UL.db.products) {
       if (p.status !== 'published' || p.categorySlug !== slug) continue;
       const image = (p.images || []).find((i) => i && typeof i.url === 'string' && /^https?:\/\//i.test(i.url.trim()));

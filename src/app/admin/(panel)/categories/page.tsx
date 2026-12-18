@@ -28,7 +28,7 @@ export default async function CategoriesPage({ searchParams }: { searchParams: S
         <label className="adm-field adm-field--grow"><span>Search categories</span><input name="q" defaultValue={params.get('q') ?? ''} maxLength={80} placeholder="Name or slug" /></label>
         <div className="adm-filters__actions"><button className="adm-btn adm-btn--primary" type="submit">Search</button>{params.get('q') ? <Link className="adm-btn adm-btn--ghost" href="/admin/categories">Clear</Link> : null}</div>
       </form>
-      <CategoryManager csrfToken={g.csrfToken} categories={res.data.items} />
+      <CategoryManager cloudinaryConfigured={!!g.deps.cloudinary} csrfToken={g.csrfToken} categories={res.data.items} />
       <Pager base="/admin/categories" params={params} pagination={res.data.pagination} />
     </>
   );

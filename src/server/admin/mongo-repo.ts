@@ -172,7 +172,11 @@ export const mongoAdminRepo: AdminRepo = {
   },
 
   async countProductsReferencingImage(publicId) {
-    return Product.countDocuments({ 'images.publicId': publicId });
+    const [products, categories] = await Promise.all([
+      Product.countDocuments({ 'images.publicId': publicId }),
+      Category.countDocuments({ 'image.publicId': publicId }),
+    ]);
+    return products + categories;
   },
 
   /** Milestone 5: true when ANY order (whatever its status) has this product as an item. Such a product can only be archived, never permanently deleted. */

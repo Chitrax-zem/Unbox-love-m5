@@ -26,6 +26,7 @@ export type AdminProduct = {
 };
 
 export type AdminCategory = {
+  image?: CategoryRecord['image'];
   id: string; slug: string; name: string; description: string; order: number; visible: boolean;
   productCount: number; createdAt: string; updatedAt: string;
 };
@@ -81,7 +82,7 @@ export interface AdminRepo {
   /** Roll back a category move. */
   setProductCategory(id: string, categoryId: string): Promise<void>;
 
-  /** How many products still reference this Cloudinary public id (any status). */
+  /** Count all references for product cleanup, including hidden categories. */
   countProductsReferencingImage(publicId: string): Promise<number>;
   /**
    * MILESTONE 5 SEAM. True when any order item references this product. Milestone 4 has no orders, so the

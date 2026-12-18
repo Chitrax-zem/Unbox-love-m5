@@ -126,7 +126,7 @@ export function memoryAdminRepo(opts: { jitter?: boolean } = {}) {
     async createCategory(i: CategoryInput) {
       calls.total += 1;
       if (catSlugTaken(i.slug)) return { ok: false, reason: 'slug_taken' };
-      const c: StoredCategory = { id: newId(), slug: i.slug, name: i.name, description: i.description, order: i.order, visible: i.visible, createdAt: now(), updatedAt: now() };
+      const c: StoredCategory = { id: newId(), slug: i.slug, name: i.name, description: i.description, order: i.order, visible: i.visible, image: i.image, createdAt: now(), updatedAt: now() };
       categories.set(c.id, c);
       return { ok: true, category: c };
     },
@@ -135,7 +135,7 @@ export function memoryAdminRepo(opts: { jitter?: boolean } = {}) {
       const cur = categories.get(id);
       if (!cur) return { ok: false, reason: 'not_found' };
       if (catSlugTaken(i.slug, id)) return { ok: false, reason: 'slug_taken' };
-      const c: StoredCategory = { ...cur, slug: i.slug, name: i.name, description: i.description, order: i.order, visible: i.visible, updatedAt: now() };
+      const c: StoredCategory = { ...cur, slug: i.slug, name: i.name, description: i.description, order: i.order, visible: i.visible, image: i.image, updatedAt: now() };
       categories.set(id, c);
       return { ok: true, category: c };
     },
@@ -169,7 +169,8 @@ export function memoryAdminRepo(opts: { jitter?: boolean } = {}) {
     async countProductsReferencingImage(publicId) {
       calls.total += 1;
       if (hooks.countThrows) throw new Error('db down');
-      return [...products.values()].filter((p) => p.images.some((i) => i.publicId === publicId)).length;
+      return [...products.values()].filter((p) => p.images.some((i) => i.publicId === publicId)).length +
+        [...categories.values()].filter((c) => c.image?.publicId === publicId).length;
     },
     async productReferencedByOrders(id) { calls.total += 1; return orderRefs.has(id); },
     async productCountsByCategory() {
@@ -273,7 +274,7 @@ export function publicCatalogueOf(mem: ReturnType<typeof memoryAdminRepo>): impo
   const visible = () => new Set([...mem.categories.values()].filter((c) => c.visible).map((c) => c.id));
   const rec = (p: StoredProduct) => { const { createdAt: _c, updatedAt: _u, ...r } = p; return r; };
   return {
-    async listVisibleCategories() { return [...mem.categories.values()].filter((c) => c.visible).map((c) => ({ id: c.id, slug: c.slug, name: c.name, description: c.description, order: c.order })); },
+    async listVisibleCategories() { return [...mem.categories.values()].filter((c) => c.visible).map((c) => ({ id: c.id, slug: c.slug, name: c.name, description: c.description, order: c.order, image: c.image })); },
     async listPublishedProducts(c) {
       const items = [...mem.products.values()].filter((p) => p.status === 'published' && c.categoryIds.includes(p.categoryId) && visible().has(p.categoryId)).map(rec);
       return { items: items.slice(c.skip, c.skip + c.limit), total: items.length };
