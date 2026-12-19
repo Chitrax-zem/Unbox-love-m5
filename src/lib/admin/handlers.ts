@@ -79,7 +79,7 @@ async function owner(getDeps: AdminProvider, request: Request, fn: Handler): Pro
 }
 
 const searchParamsOf = (request: Request) => new URL(request.url).searchParams;
-const ctxOf = (d: AdminDeps): svc.Ctx => ({ repo: d.repo, policy: { cloudName: d.cloudinary?.cloudName ?? null }, now: d.now ?? (() => new Date()) });
+const ctxOf = (d: AdminDeps): svc.Ctx => ({ repo: d.repo, policy: { cloudName: d.cloudinary?.cloudName ?? null, preview: !!d.cloudinary?.preview }, now: d.now ?? (() => new Date()) });
 
 /**
  * Image cleanup AFTER a successful write. Never changes the success of the write, but the result is

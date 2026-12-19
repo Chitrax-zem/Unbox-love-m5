@@ -1,4 +1,6 @@
 import 'server-only';
+import { PREVIEW_DB_NAME, usesPreviewDatabase } from '@/lib/db-target';
+import { getEnv } from '../env';
 import type { AdminDeps } from '@/lib/admin/handlers';
 import { parseCloudinaryEnv } from '@/lib/admin/cloudinary';
 import { getAuthDeps } from '../auth';
@@ -30,8 +32,10 @@ export async function getAdminDeps(): Promise<AdminDeps> {
   await connectDB();
   indexCheck ??= verifyIndexesOnce().catch((e) => { indexCheck = null; throw e; });
   await indexCheck;
+  const env = getEnv();
+  const preview = usesPreviewDatabase(env) || env.MONGODB_DB_NAME === PREVIEW_DB_NAME;
   const cloud = parseCloudinaryEnv(process.env);
-  return { auth, repo: mongoAdminRepo, cloudinary: cloud.ok ? cloud.config : null };
+  return { auth, repo: mongoAdminRepo, cloudinary: cloud.ok ? { ...cloud.config, preview } : null };
 }
 
 /** For the settings screen: is image upload configured? (names of missing variables only, never values) */

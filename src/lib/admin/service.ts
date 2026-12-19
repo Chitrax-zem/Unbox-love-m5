@@ -68,7 +68,7 @@ export async function createProduct(ctx: Ctx, body: unknown): Promise<Result<{ p
   const parsed = parseProductInput(body);
   if (!parsed.ok) return invalid(parsed.problems);
   const input = parsed.value;
-  const problems = checkImages(input.images, new Set(), ctx.policy);
+  const problems = checkImages(input.images, [], ctx.policy);
   const cat = await ctx.repo.findCategory(input.categoryId);
   if (!cat) problems.push({ field: 'categoryId', reason: 'category does not exist' });
   if (problems.length) return invalid(problems);
@@ -97,7 +97,7 @@ export async function updateProduct(ctx: Ctx, rawId: string, patch: unknown): Pr
   if (!parsed.ok) return invalid(parsed.problems);
   const input = parsed.value;
 
-  const problems = checkImages(input.images, new Set(current.images.map((i) => i.url)), ctx.policy);
+  const problems = checkImages(input.images, current.images, ctx.policy);
   const cat = await ctx.repo.findCategory(input.categoryId);
   if (!cat) problems.push({ field: 'categoryId', reason: 'category does not exist' });
   if (problems.length) return invalid(problems);
@@ -162,7 +162,7 @@ export async function listCategories(repo: AdminRepo, params: URLSearchParams): 
 // Permit edits to an existing cover while uploads are offline. New assets must belong to this shop.
 function categoryImageProblem(image: CategoryImage | null | undefined, policy: ImagePolicy, previous?: CategoryImage | null) {
   if (!image || (previous && image.url === previous.url && image.publicId === previous.publicId)) return;
-  if (!policy.cloudName || !isOwnedImage(image, policy.cloudName) ||
+  if (!policy.cloudName || !isOwnedImage(image, policy.cloudName, policy.preview) ||
       !['jpg', 'jpeg', 'png', 'webp'].some((ext) => image.url.endsWith('/' + image.publicId + '.' + ext))) {
     return invalid([{ field: 'image', reason: 'Choose a photo uploaded through this dashboard.' }]);
   }

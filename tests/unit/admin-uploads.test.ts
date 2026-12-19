@@ -191,8 +191,8 @@ describe('Cloudinary client', () => {
     assert.equal(isOwnedImage({ url: ownedImage(1).url }, 'demo-cloud'), false);
     assert.equal(isOwnedImage({ ...ownedImage(1), publicId: 'unbox-love/products/../x' }, 'demo-cloud'), false);
     assert.equal(isOwnedImage({ ...ownedImage(1), url: ownedImage(1).url + '?a=b' }, 'demo-cloud'), false);
-    assert.deepEqual(checkImages([ownedImage(1)], new Set(), { cloudName: null }).map((p) => p.field), ['images.0.url']);
-    assert.deepEqual(checkImages([{ url: 'https://old.example/a.jpg' }], new Set(['https://old.example/a.jpg']), { cloudName: 'demo-cloud' }), []);
+    assert.deepEqual(checkImages([ownedImage(1)], [], { cloudName: null }).map((p) => p.field), ['images.0.url']);
+    assert.deepEqual(checkImages([{ url: 'https://old.example/a.jpg' }], [{ url: 'https://old.example/a.jpg' }], { cloudName: 'demo-cloud' }), []);
     assert.deepEqual(removedPublicIds([{ publicId: 'a' }, { publicId: 'b' }, {}], [{ publicId: 'b' }]), ['a']);
   });
 
