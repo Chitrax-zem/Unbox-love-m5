@@ -388,7 +388,7 @@
   // real catalogue and this customer's cart, then draw the first page.
   (async () => {
     // Public catalogue reads do not depend on the customer session.
-    const catalogueReady = Promise.resolve().then(() => UL.catalogue.load()).catch(() => false);
+    const catalogueReady = UL.catalogue.initialRead || Promise.resolve().then(() => UL.catalogue.load()).catch(() => false);
     try {
       await UL.auth.load();
     } catch (_) {

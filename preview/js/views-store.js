@@ -466,6 +466,16 @@
     async mount(root) {
       const box = root.querySelector('#pdp-root');
       try {
+        // Show recent public artwork while the server checks price and availability.
+        const recent = UL.catalogue.loaded && !UL.catalogue.refreshError &&
+          Date.now() - UL.catalogue.loadedAt < 60000;
+        const known = recent && UL.db.products.find(x => x.status === 'published' && x.slug === ctx.params.slug);
+        if (known) {
+          box.innerHTML = `<div class="pdp" aria-busy="true">
+            <div class="pdp-media">${UL.artFor(known)}</div>
+            <div><h1>${e(known.name)}</h1><p role="status">Checking price and availability…</p></div>
+          </div>`;
+        }
         const p = await UL.api.getProduct(ctx.params.slug);
         if (!box.isConnected) return;
         if (!p) {

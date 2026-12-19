@@ -133,6 +133,11 @@
     },
   };
 
+  // Overlap public data loading with the remaining deferred UI scripts.
+  if (typeof document !== 'undefined' && document.currentScript?.hasAttribute('data-start-catalogue')) {
+    UL.catalogue.initialRead = UL.catalogue.load();
+  }
+
   // A saved cover wins, including on an empty category. Otherwise use its first published photo or artwork.
   UL.categoryImages = (slug) => {
     const cover = UL.db.categories.find((c) => c.slug === slug && c.visible !== false)?.image;
