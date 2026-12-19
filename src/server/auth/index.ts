@@ -9,6 +9,8 @@ import { User } from '../models/user';
 import { findMissingAuthIndexes } from './indexes';
 import { mongoAuthRepo } from './mongo-repo';
 import { mongoRateLimiter } from './mongo-rate-limiter';
+import { usesPreviewDatabase } from '@/lib/db-target';
+import { getEnv } from '../env';
 import { after } from 'next/server';
 import { mongoEmailOtpStore } from './mongo-otp-repo';
 import { createResendEmailProvider } from '@/lib/auth/verification/providers';
@@ -40,10 +42,12 @@ export async function getAuthDeps(): Promise<AuthDeps> {
   await indexCheck;
   const resendKey = process.env.RESEND_API_KEY?.trim();
   const resendFrom = process.env.RESEND_FROM_EMAIL?.trim();
-  const email = resendKey && resendFrom ? createResendEmailProvider(resendKey, resendFrom) : null;
+  const preview = usesPreviewDatabase(getEnv());
+  const email = resendKey && resendFrom ? createResendEmailProvider(resendKey, resendFrom, fetch,
+    preview ? outcome => console.info('[auth] otp delivery', outcome) : undefined) : null;
   return {
     repo: mongoAuthRepo, hasher: defaultHasher, limiter: mongoRateLimiter, config: env.config,
     now: () => new Date(), newToken: generateSessionToken,
-    otp: { store: mongoEmailOtpStore, email, defer: work => after(work) },
+    otp: { store: mongoEmailOtpStore, email, defer: preview ? undefined : work => after(work) },
   };
 }

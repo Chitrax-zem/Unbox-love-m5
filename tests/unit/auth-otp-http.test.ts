@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createResendEmailProvider } from '../../src/lib/auth/verification/providers';
 import { it } from 'node:test';
 import { RATE_RULES } from '../../src/lib/auth/constants';
 import {
@@ -191,3 +192,55 @@ it('deferred mail runs once after registration and duplicate registration queues
   assert.equal(t.messages.length, 1);
   assert.equal(t.store.sessions.size, 0);
 });
+
+it('waits for inline Resend acceptance before returning a pending challenge', async () => {
+  const t = makeOtpDeps();
+  const events: string[] = [];
+  let started!: () => void, finish!: () => void;
+  const request = new Promise<void>(resolve => { started = resolve; });
+  const response = new Promise<void>(resolve => { finish = resolve; });
+  t.deps.otp.email = createResendEmailProvider('"Bearer re_fixture"', '"Shop <onboarding@resend.dev>"',
+    async (_, init) => {
+      started();
+      await response;
+      assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer re_fixture');
+      assert.equal(JSON.parse(String(init?.body)).from, 'Shop <onboarding@resend.dev>');
+      return new Response('{}');
+    }, value => events.push(value));
+  const result = register(t).then(r => { events.push('pending'); return r; });
+  await Promise.race([request, result]);
+  assert.deepEqual(events, []);
+  finish();
+  pending(await result);
+  assert.deepEqual(events, ['accepted', 'pending']);
+  assert.equal(t.store.sessions.size, 0);
+});
+
+for (const [status, message, outcome] of [
+  [403, 'API key is invalid', 'key_rejected'],
+  [403, 'You can only send testing emails to your own email', 'test_recipient_restricted'],
+  [403, 'Domain is not verified', 'domain_unverified'],
+  [422, 'Unrecognized input', 'http_422'],
+  [429, 'Limit', 'rate_limited'],
+  [503, 'Unavailable', 'provider_error'],
+  [0, 'Fetch failed', 'network_error'],
+] as const) {
+  it('sanitizes OTP delivery failure ' + outcome + ' and permits a later resend', async () => {
+    const t = makeOtpDeps();
+    const events: string[] = [];
+    const mailbox = t.deps.otp.email;
+    t.deps.otp.email = createResendEmailProvider('re_fixture', 'sender@example.com', async () => {
+      if (!status) throw new Error('sensitive-fixture');
+      return Response.json({ message: message + ' sensitive-fixture' }, { status });
+    }, value => events.push(value));
+    const challenge = pending(await register(t));
+    assert.deepEqual(events, [outcome]);
+    assert.equal(t.store.sessions.size, 0);
+    assert.equal([...t.records.values()][0].failedAttempts, 5);
+    t.deps.otp.email = mailbox;
+    t.advance(31_000);
+    pending(await resend(t.provider, req(resendPath, { body: { email, challenge } })));
+    assert.equal(t.messages.length, 1);
+    assert.equal(t.store.sessions.size, 0);
+  });
+}
