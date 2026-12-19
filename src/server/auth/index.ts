@@ -44,7 +44,9 @@ export async function getAuthDeps(): Promise<AuthDeps> {
   const resendFrom = process.env.RESEND_FROM_EMAIL?.trim();
   const preview = usesPreviewDatabase(getEnv());
   const email = resendKey && resendFrom ? createResendEmailProvider(resendKey, resendFrom, fetch,
-    preview ? outcome => console.info('[auth] otp delivery', outcome) : undefined) : null;
+    preview ? outcome => {
+      if (outcome !== 'accepted') console.warn('[auth] otp delivery', outcome);
+    } : undefined) : null;
   return {
     repo: mongoAuthRepo, hasher: defaultHasher, limiter: mongoRateLimiter, config: env.config,
     now: () => new Date(), newToken: generateSessionToken,
