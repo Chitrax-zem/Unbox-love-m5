@@ -16,10 +16,10 @@ async function quietly<T>(fn: () => Promise<T>): Promise<{ result: T; logged: un
 }
 
 describe('HTTP mapping', () => {
-  it('200 for a valid list, with short public caching', async () => {
+  it('200 for a valid product list without caching stock levels', async () => {
     const r = await handleListProducts(provide, new URLSearchParams('limit=5'));
     assert.equal(r.status, 200);
-    assert.match(r.headers['Cache-Control'], /s-maxage=30/);
+    assert.equal(r.headers['Cache-Control'], 'no-store');
     assert.deepEqual((r.body as { items: { name: string }[] }).items.map((i) => i.name), ['Fixture Handler Product']);
   });
   it('400 with field problems for an invalid query, never cached', async () => {
@@ -31,7 +31,9 @@ describe('HTTP mapping', () => {
     assert.deepEqual(err.problems.map((p) => p.field).sort(), ['page', 'sort']);
   });
   it('200 for a published product, 404 for a draft and for a missing one with the SAME body', async () => {
-    assert.equal((await handleGetProduct(provide, pub.slug)).status, 200);
+    const detail = await handleGetProduct(provide, pub.slug);
+    assert.equal(detail.status, 200);
+    assert.equal(detail.headers['Cache-Control'], 'no-store');
     const d = await handleGetProduct(provide, draft.slug);
     const m = await handleGetProduct(provide, 'no-such-product');
     assert.equal(d.status, 404);
@@ -42,6 +44,8 @@ describe('HTTP mapping', () => {
   });
   it('lists visible categories only', async () => {
     const r = await handleListCategories(provide);
+    assert.equal(r.status, 200);
+    assert.match(r.headers['Cache-Control'], /s-maxage=30/);
     const slugs = (r.body as { items: { slug: string }[] }).items.map((c) => c.slug);
     assert.deepEqual(slugs, ['fixture-cat-a', 'fixture-cat-b']);
   });

@@ -24,8 +24,9 @@ function activeVars(): Record<string, string> {
 }
 
 describe('.env.example', () => {
-  it('lists exactly the variables the schema reads (no more, no fewer, besides NODE_ENV)', () => {
-    const schemaKeys = [...Object.keys(envSchema.shape), ...Object.keys(authEnvSchema.shape), ...Object.keys(cloudinaryEnvSchema.shape), ...Object.keys(razorpayEnvSchema.shape), 'CRON_SECRET', 'SHIPPING_FEE_PAISE'].filter((k) => k !== 'NODE_ENV' && k !== 'PREVIEW_MONGODB_URI' && k !== 'VERCEL_ENV').sort();
+  it('lists the application settings and excludes platform and preview-only fields', () => {
+    const managed = new Set(['NODE_ENV', 'PREVIEW_MONGODB_URI', 'VERCEL_ENV', 'NETLIFY', 'CONTEXT', 'SITE_ID', 'SITE_NAME']);
+    const schemaKeys = [...Object.keys(envSchema.shape), ...Object.keys(authEnvSchema.shape), ...Object.keys(cloudinaryEnvSchema.shape), ...Object.keys(razorpayEnvSchema.shape), 'CRON_SECRET', 'SHIPPING_FEE_PAISE'].filter((k) => !managed.has(k)).sort();
     assert.deepEqual(Object.keys(activeVars()).sort(), schemaKeys);
   });
 

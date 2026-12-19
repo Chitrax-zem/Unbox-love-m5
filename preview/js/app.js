@@ -388,7 +388,7 @@
   // real catalogue and this customer's cart, then draw the first page.
   (async () => {
     // Public catalogue reads do not depend on the customer session.
-    const catalogueReady = Promise.resolve().then(() => UL.catalogue.load()).catch(() => false);
+    const catalogueReady = UL.catalogue.initialRead || Promise.resolve().then(() => UL.catalogue.load()).catch(() => false);
     try {
       await UL.auth.load();
     } catch (_) {
@@ -400,9 +400,11 @@
     } finally {
       booting = false;
       await render();
+      document.getElementById('splash')?.remove();
     }
   })().catch(() => {
     booting = false;
+    document.getElementById('splash')?.remove();
     $app.innerHTML = '<div class="container" style="padding:3rem 0"><p>Could not load the store.</p><button class="btn btn-primary" data-action="reload-route" type="button">Try again</button></div>';
   });
 })();

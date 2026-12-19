@@ -1,8 +1,8 @@
 ﻿/**
  * MongoDB connection (Mongoose), cached across hot reloads and serverless invocations.
  *
- * Vercel Preview uses PREVIEW_MONGODB_URI and the fixed test database.
- * Production and local environments use MONGODB_URI.
+ * Vercel Preview and Netlify migration sites use the isolated preview database.
+ * Vercel Production and local environments keep their configured MongoDB target.
  */
 import 'server-only';
 import mongoose from 'mongoose';
@@ -16,7 +16,6 @@ const cache: Cache = (g.__unboxLoveMongoose ??= { conn: null, promise: null });
 
 const CONNECTED = 1;
 const DISCONNECTED = 0;
-const PREVIEW_DB_NAME = 'unbox_love_test_shop';
 
 export async function connectDB(): Promise<typeof mongoose> {
   if (cache.conn) {

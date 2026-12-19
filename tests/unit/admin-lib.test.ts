@@ -54,8 +54,15 @@ describe('admin query + patch parsing', () => {
     assert.deepEqual(m.ok && m.merged, { a: 9, b: 2 });
   });
   it('stock update schema is strict and integer-only', () => {
-    assert.deepEqual(parseStockUpdate({ stock: 5 }), { ok: true, stock: 5 });
-    for (const bad of [{ stock: -1 }, { stock: 0.5 }, { stock: '1' }, { stock: 5, x: 1 }, {}, null]) assert.equal(parseStockUpdate(bad).ok, false, JSON.stringify(bad));
+    const valid = { expectedStock: 7, stock: 5 };
+    assert.deepEqual(parseStockUpdate(valid), { ok: true, ...valid });
+    for (const value of [-1, 0.5, '1', NaN, Infinity, null]) {
+      assert.equal(parseStockUpdate({ ...valid, stock: value }).ok, false);
+      assert.equal(parseStockUpdate({ ...valid, expectedStock: value }).ok, false);
+    }
+    for (const bad of [{ stock: 5 }, { expectedStock: 7 }, { ...valid, x: 1 }, {}, null]) {
+      assert.equal(parseStockUpdate(bad).ok, false, JSON.stringify(bad));
+    }
   });
   it('stock status thresholds', () => {
     assert.deepEqual([0, -1, 1, LOW_STOCK_THRESHOLD, LOW_STOCK_THRESHOLD + 1].map(stockStatusOf), ['out_of_stock', 'out_of_stock', 'low_stock', 'low_stock', 'in_stock']);

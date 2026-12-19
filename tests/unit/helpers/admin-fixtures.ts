@@ -108,10 +108,10 @@ export function memoryAdminRepo(opts: { jitter?: boolean } = {}) {
       products.delete(id);
       return true;
     },
-    async setStock(id, stock) {
+    async setStock(id, stock, expectedStock) {
       calls.total += 1;
       const p = products.get(id);
-      if (!p) return null;
+      if (!p || (expectedStock !== undefined && p.stock !== expectedStock)) return null;
       const next = { ...p, stock, updatedAt: now() };
       products.set(id, next);
       return next;

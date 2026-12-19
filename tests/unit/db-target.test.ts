@@ -1,5 +1,6 @@
 ﻿import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { parseEnv } from '../../src/lib/env-schema';
 import { resolveMongoTarget } from '../../src/lib/db-target';
 
 describe('MongoDB deployment target isolation', () => {
@@ -14,7 +15,7 @@ describe('MongoDB deployment target isolation', () => {
         MONGODB_URI: productionUri,
         MONGODB_DB_NAME: 'unbox_love',
       }),
-      { uri: previewUri, dbName: 'unbox_love_test_shop' }
+      { uri: previewUri, dbName: 'unbox_love_preview' }
     );
   });
 
@@ -71,5 +72,80 @@ describe('MongoDB deployment target isolation', () => {
       }),
       /must not be local/
     );
+  });
+});
+
+describe('Netlify database isolation during migration', () => {
+  const preview = 'mongodb+srv://test-cluster.example.mongodb.net/';
+  const live = 'mongodb+srv://live.example.mongodb.net/';
+  const config = {
+    NODE_ENV: 'production',
+    MONGODB_URI: live,
+    MONGODB_DB_NAME: 'unbox_love',
+    PREVIEW_MONGODB_URI: preview,
+  };
+  const expected = { uri: preview, dbName: 'unbox_love_preview' };
+
+  const cases: Record<string, Record<string, string>> = {
+    'deploy preview': { NETLIFY: 'true', CONTEXT: 'deploy-preview' },
+    'branch build': { CONTEXT: 'branch-deploy' },
+    'preview context alone': { CONTEXT: 'deploy-preview' },
+    'published test site': { NETLIFY: 'true', CONTEXT: 'production' },
+    'runtime without build variables': { SITE_ID: 'example-id', SITE_NAME: 'demo-shop' },
+    'site ID alone': { SITE_ID: 'example-id' },
+    'site name alone': { SITE_NAME: 'demo-shop' },
+    'unknown build context': { NETLIFY: 'true', CONTEXT: 'future-context' },
+    'conflicting metadata': { SITE_ID: 'example-id', VERCEL_ENV: 'production' },
+  };
+  for (const [label, markers] of Object.entries(cases)) {
+    it(label + ' uses only the preview target and refuses fallback', () => {
+      const raw = { ...config, ...markers };
+      assert.deepEqual(resolveMongoTarget(raw), expected);
+      const result = parseEnv(raw);
+      assert.ok(result.ok);
+      assert.deepEqual(resolveMongoTarget(result.env), expected);
+      const missing = { ...raw, PREVIEW_MONGODB_URI: undefined };
+      assert.equal(parseEnv(missing).ok, false);
+      assert.throws(() => resolveMongoTarget(missing), /Production fallback is forbidden/);
+    });
+  }
+
+  it('works with only the preview URI and ignores the requested database name', () => {
+    const result = parseEnv({ SITE_ID: 'example-id', PREVIEW_MONGODB_URI: preview, MONGODB_DB_NAME: 'other' });
+    assert.ok(result.ok);
+    assert.deepEqual(resolveMongoTarget(result.env), expected);
+  });
+
+  it('rejects unsafe targets in both validation and direct resolution without disclosing credentials', () => {
+    const sentinel = 'FAKE_SECRET_FOR_TESTS';
+    for (const address of [
+      'localhost:27017', '[::1]:27017', '127.0.0.2', 'cluster0.cs55qvs.mongodb.net',
+      'live.example.mongodb.net', 'LIVE-shard-00-01.example.mongodb.net:27017',
+      'other.example.net:27017,live-pri.example.mongodb.net:27017',
+    ]) {
+      const raw = { ...config, SITE_ID: 'demo', PREVIEW_MONGODB_URI: 'mongodb://user:' + sentinel + '@' + address + '/' };
+      const result = parseEnv(raw);
+      assert.equal(result.ok, false);
+      assert.equal(JSON.stringify(result).includes(sentinel), false);
+      assert.throws(() => resolveMongoTarget(raw), (err: unknown) =>
+        err instanceof Error && /must not be/.test(err.message) && !err.message.includes(sentinel));
+    }
+  });
+
+  it('rejects empty and hostless preview URIs', () => {
+    for (const uri of [' ', 'mongodb:///db', 'mongodb+srv://', 'https://example.invalid']) {
+      const raw = { ...config, NETLIFY: 'true', PREVIEW_MONGODB_URI: uri };
+      assert.equal(parseEnv(raw).ok, false);
+      assert.throws(() => resolveMongoTarget(raw));
+    }
+  });
+
+  it('preserves Vercel Production and ordinary local connections', () => {
+    const prod = parseEnv({ ...config, VERCEL_ENV: 'production' });
+    assert.ok(prod.ok);
+    assert.deepEqual(resolveMongoTarget(prod.env), { uri: live, dbName: 'unbox_love' });
+    const local = parseEnv({ MONGODB_URI: 'mongodb://localhost:27017', MONGODB_DB_NAME: 'local_dev' });
+    assert.ok(local.ok);
+    assert.deepEqual(resolveMongoTarget(local.env), { uri: 'mongodb://localhost:27017', dbName: 'local_dev' });
   });
 });

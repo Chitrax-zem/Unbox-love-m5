@@ -102,6 +102,13 @@ Keep secrets in the host's secret store or a private, ignored local environment 
 
 If the mail provider is missing, new registration, unverified login and resend return `503`. Verified customers and the owner can still sign in. A valid outstanding code can still be confirmed while the provider is unavailable. A successful database health check does not test email delivery.
 
+### Netlify migration checks
+
+- Give the isolated site its own auth secret and set `APP_ORIGIN` to its exact HTTPS origin. Keep the production database credentials off the test site. Netlify uses `PREVIEW_MONGODB_URI` and the fixed `unbox_love_preview` database during this phase.
+- Next.js embeds only public Netlify addresses from `DEPLOY_URL` and `DEPLOY_PRIME_URL`. The server checks those exact addresses against the runtime site name. Custom domains must be explicitly configured through `APP_ORIGIN`. Never add a wildcard. Rebuild after a site rename.
+- Leave `TRUST_PROXY_HEADERS` unset on Netlify. With the production runtime and Netlify site metadata, auth reads only `X-NF-Client-Connection-IP`. Missing or malformed values share the existing `unknown` rate limit. Verify distinct client buckets on the isolated deployment before launch.
+- Test registration, resend, confirmation, returning customer login and an owner category edit on the intended origin. Cookies are host-only. Sign in separately on each host. Check actual deferred email delivery separately from the in-memory tests.
+
 ### Local and production setup
 
 1. Configure the intended MongoDB environment and server variables privately. Use an isolated development database for local testing.
