@@ -43,7 +43,7 @@ describe('parseCatalogueQuery — pagination', () => {
 describe('parseCatalogueQuery — filters', () => {
   it('rejects unknown sort/occasion, bad category slug, inStock other than true', () => {
     assert.ok(bad('sort=random').some((p) => p.field === 'sort'));
-    assert.ok(bad('occasion=holi').some((p) => p.field === 'occasion'));
+    assert.ok(bad('occasion=unknown-occasion').some((p) => p.field === 'occasion'));
     assert.ok(bad('category=Not%20A%20Slug').some((p) => p.field === 'category'));
     assert.ok(bad('category=$ne').some((p) => p.field === 'category'));
     assert.ok(bad('inStock=false').some((p) => p.field === 'inStock'));

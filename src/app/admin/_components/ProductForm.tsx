@@ -1,7 +1,7 @@
 'use client';
 import { useRouter } from 'next/navigation';
 import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { MAX_IMAGES, OCCASIONS } from '@/lib/catalogue/constants';
+import { MAX_IMAGES, OCCASIONS, OCCASION_LABEL } from '@/lib/catalogue/constants';
 import { MAX_UPLOAD_BYTES } from '@/lib/admin/constants';
 import { paiseToRupeeString, rupeesToPaise } from '@/lib/admin/rupees';
 import type { AdminProduct } from '@/lib/admin/types';
@@ -16,8 +16,6 @@ type Props = {
   product?: AdminProduct;
 };
 type SaveResponse = { product: { id: string }; imageCleanup?: { pending: number } };
-
-const OCCASION_LABEL: Record<string, string> = { birthday: 'Birthday', diwali: 'Diwali', navratri: 'Navratri', friendship: 'Friendship', anniversary: 'Anniversary' };
 
 export function ProductForm({ csrfToken, categories, cloudinaryConfigured, product }: Props) {
   const router = useRouter();
@@ -126,8 +124,9 @@ export function ProductForm({ csrfToken, categories, cloudinaryConfigured, produ
           </select><Err f="categoryId" />
         </label>
         <fieldset className="adm-fieldset"><legend>Occasions</legend>
+          <p className="adm-hint">Choose all that apply. The shop highlights seasonal occasions automatically.</p>
           <div className="adm-checks">{OCCASIONS.map((o) => (
-            <label key={o} className="adm-check"><input type="checkbox" checked={occasions.includes(o)} onChange={() => toggleOccasion(o)} />{OCCASION_LABEL[o] ?? o}</label>
+            <label key={o} className="adm-check"><input type="checkbox" checked={occasions.includes(o)} onChange={() => toggleOccasion(o)} />{OCCASION_LABEL[o]}</label>
           ))}</div><Err f="occasions" />
         </fieldset>
       </section>
