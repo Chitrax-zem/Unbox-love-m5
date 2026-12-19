@@ -1,42 +1,43 @@
 {
-    "name":  "unbox-love",
-    "version":  "0.2.0",
-    "private":  true,
-    "description":  "Unbox Love â€” gifting and jewellery store (Next.js + MongoDB). Milestone 1: project scaffold and database connection.",
-    "engines":  {
-                    "node":  "\u003e=20.19.0"
-                },
-    "scripts":  {
-                    "sync:preview":  "node scripts/sync-preview.mjs",
-                    "check:preview":  "node scripts/sync-preview.mjs --check",
-                    "predev":  "npm run sync:preview",
-                    "dev":  "next dev",
-                    "prebuild":  "npm run sync:preview",
-                    "build":  "next build",
-                    "start":  "next start",
-                    "typecheck":  "tsc --noEmit",
-                    "check:env":  "tsx scripts/check-env.ts",
-                    "test:unit":  "node scripts/run-unit-tests.mjs",
-                    "test:integration":  "tsx --test tests/integration/*.test.ts",
-                    "db:indexes":  "tsx scripts/create-indexes.ts",
-                    "worker:expire":  "tsx scripts/expire-reservations.ts",
-                    "owner:provision":  "tsx scripts/provision-owner.ts",
-                    "test:preview":  "bash tests/run.sh",
-                    "test":  "npm run check:preview \u0026\u0026 npm run test:unit \u0026\u0026 npm run typecheck"
-                },
-    "dependencies":  {
-                         "mongoose":  "9.13.6",
-                         "next":  "16.4.6",
-                         "react":  "^19.2.0",
-                         "react-dom":  "^19.2.0",
-                         "server-only":  "^0.0.1",
-                         "zod":  "^4.6.6"
-                     },
-    "devDependencies":  {
-                            "@types/node":  "^22.0.0",
-                            "@types/react":  "^19.0.0",
-                            "@types/react-dom":  "^19.0.0",
-                            "tsx":  "^4.19.0",
-                            "typescript":  "^5.6.0"
-                        }
+    "name": "unbox-love",
+    "version": "0.2.0",
+    "private": true,
+    "description": "Unbox Love â€” gifting and jewellery store (Next.js + MongoDB). Milestone 1: project scaffold and database connection.",
+    "engines": {
+        "node": ">=20.19.0"
+    },
+    "scripts": {
+        "sync:preview": "node scripts/sync-preview.mjs",
+        "check:preview": "node scripts/sync-preview.mjs --check",
+        "predev": "npm run sync:preview",
+        "dev": "next dev",
+        "prebuild": "npm run sync:preview",
+        "build": "next build",
+        "start": "next start",
+        "typecheck": "tsc --noEmit",
+        "check:env": "tsx scripts/check-env.ts",
+        "test:unit": "node scripts/run-unit-tests.mjs",
+        "test:integration": "tsx --test tests/integration/*.test.ts",
+        "db:indexes": "tsx scripts/create-indexes.ts",
+        "worker:expire": "tsx scripts/expire-reservations.ts",
+        "owner:provision": "tsx scripts/provision-owner.ts",
+        "test:preview": "bash tests/run.sh",
+        "test": "npm run check:preview && npm run test:unit && npm run typecheck"
+    },
+    "dependencies": {
+        "mongoose": "9.13.6",
+        "next": "16.4.6",
+        "react": "^19.2.0",
+        "react-dom": "^19.2.0",
+        "server-only": "^0.0.1",
+        "zod": "^4.6.6"
+    },
+    "devDependencies": {
+        "@inquirer/prompts": "7.10.1",
+        "@types/node": "^22.0.0",
+        "@types/react": "^19.0.0",
+        "@types/react-dom": "^19.0.0",
+        "tsx": "^4.19.0",
+        "typescript": "^5.6.0"
+    }
 }
