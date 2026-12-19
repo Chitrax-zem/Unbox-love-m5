@@ -353,7 +353,10 @@
     showLoading();
     try {
       if (path === '/' || path === '/shop' || path === '/favourites' || path.startsWith('/product/')) {
-        await UL.catalogue.refresh();
+        await Promise.all([
+          UL.catalogue.refresh(),
+          path === '/favourites' && !UL.wish.busy ? UL.wish.load() : undefined,
+        ]);
       }
       if (path === '/cart' || path === '/checkout') {
         const result = await UL.cart.load({ silent: true });
