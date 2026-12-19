@@ -400,9 +400,11 @@
     } finally {
       booting = false;
       await render();
+      document.getElementById('splash')?.remove();
     }
   })().catch(() => {
     booting = false;
+    document.getElementById('splash')?.remove();
     $app.innerHTML = '<div class="container" style="padding:3rem 0"><p>Could not load the store.</p><button class="btn btn-primary" data-action="reload-route" type="button">Try again</button></div>';
   });
 })();

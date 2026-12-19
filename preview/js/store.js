@@ -108,12 +108,16 @@
     },
     async read() {
       const seq = ++sequence;
-      const cats = await UL.net.get('/api/categories');
+      // Start both public reads together. Keep later pages and publication ordered.
+      const [cats, firstPage] = await Promise.all([
+        UL.net.get('/api/categories'),
+        UL.net.get('/api/products?limit=48&page=1'),
+      ]);
       if (!cats.ok) { UL.catalogue.refreshError = cats.error.message; if (!UL.catalogue.loaded) UL.catalogue.error = cats.error.message; return false; }
       const categories = cats.data.items.map((c) => ({ ...c, _id: c.slug, visible: true, art: catArt(c.slug, c.name) }));
       const all = [];
       for (let page = 1; page <= 20; page++) {
-        const r = await UL.net.get('/api/products?limit=48&page=' + page);
+        const r = page === 1 ? firstPage : await UL.net.get('/api/products?limit=48&page=' + page);
         if (!r.ok) { UL.catalogue.refreshError = r.error.message; if (!UL.catalogue.loaded) UL.catalogue.error = r.error.message; return false; }
         all.push(...r.data.items);
         const pg = r.data.pagination || {};
