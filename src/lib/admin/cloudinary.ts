@@ -58,9 +58,14 @@ export function signParams(params: Record<string, string | number>, apiSecret: s
 }
 
 export class CloudinaryError extends Error {
-  constructor(readonly kind: 'rejected' | 'unreachable' | 'bad_response') {
+  readonly code: string;
+  constructor(readonly kind: 'rejected' | 'unreachable' | 'bad_response',
+    detail: 'network' | 'timeout' | 'json' | 'id' | 'url' | 'key' | 'signature' | 'cloud' | 'format' | 'size' | 'other' = 'other',
+    status?: number) {
     super(`cloudinary ${kind}`); // never includes a response body, URL or credential
     this.name = 'CloudinaryError';
+    // The admin logger prints code. Never forward provider text or request parameters.
+    this.code = [kind, detail, status].filter(v => v !== undefined).join('_');
   }
 }
 
@@ -110,11 +115,19 @@ async function post(url: string, form: FormData, fetchImpl: FetchLike): Promise<
   let res: Response;
   try {
     res = await fetchImpl(url, { method: 'POST', body: form, signal: AbortSignal.timeout(TIMEOUT_MS), redirect: 'error' });
-  } catch {
-    throw new CloudinaryError('unreachable');
+  } catch (err) {
+    throw new CloudinaryError('unreachable', err instanceof Error && err.name === 'TimeoutError' ? 'timeout' : 'network');
   }
-  if (!res.ok) throw new CloudinaryError('rejected');
-  try { return await res.json(); } catch { throw new CloudinaryError('bad_response'); }
+  if (!res.ok) {
+    const hint = res.headers?.get('x-cld-error') ?? '';
+    const detail = /api[ _-]?key/i.test(hint) ? 'key'
+      : /signature|timestamp/i.test(hint) ? 'signature'
+      : /cloud name/i.test(hint) ? 'cloud'
+      : /format|invalid image/i.test(hint) ? 'format'
+      : /too large|file size/i.test(hint) ? 'size' : 'other';
+    throw new CloudinaryError('rejected', detail, res.status);
+  }
+  try { return await res.json(); } catch { throw new CloudinaryError('bad_response', 'json', res.status); }
 }
 
 const EXT: Record<AllowedImageType, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
@@ -137,8 +150,8 @@ export async function uploadImage(
   const body = (await post(`https://api.cloudinary.com/v1_1/${cfg.cloudName}/image/upload`, form, fetchImpl)) as { secure_url?: unknown; public_id?: unknown };
   const url = typeof body?.secure_url === 'string' ? body.secure_url : '';
   const publicId = typeof body?.public_id === 'string' ? body.public_id : '';
-  if (requestedId && publicId !== requestedId) throw new CloudinaryError('bad_response');
-  if (!isOwnedImage({ url, publicId }, cfg.cloudName, cfg.preview)) throw new CloudinaryError('bad_response'); // never trust the remote reply blindly
+  if (requestedId && publicId !== requestedId) throw new CloudinaryError('bad_response', 'id');
+  if (!isOwnedImage({ url, publicId }, cfg.cloudName, cfg.preview)) throw new CloudinaryError('bad_response', 'url'); // never trust the remote reply blindly
   return { url, publicId };
 }
 
