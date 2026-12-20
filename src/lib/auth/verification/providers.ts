@@ -59,6 +59,22 @@ export function createResendEmailProvider(
   };
 }
 
+// Keep provider responses out of logs, even if they include credentials or IPs.
+async function brevoFailure(response: Response): Promise<string> {
+  const fallback = 'brevo_http_' + response.status;
+  if (response.status !== 401 && response.status !== 403) return fallback;
+  const body: unknown = await response.json().catch(() => null);
+  if (!body || typeof body !== 'object' || !('message' in body) || typeof body.message !== 'string') return fallback;
+  const message = body.message;
+  if (/\bip\b/i.test(message) && /unrecogn|unauthor|not author|not allowed|block|white.?list|allow.?list|authorised_ips/i.test(message)) {
+    return fallback + '_ip_blocked';
+  }
+  if (/\b(?:api[ _-]?)?key\b/i.test(message) && /not found|invalid|missing|expired|disabled|deactivated|revoked/i.test(message)) {
+    return fallback + '_key_rejected';
+  }
+  return fallback;
+}
+
 // Only opt into Brevo when both dedicated settings are present on preview.
 // Never retry a failed send via another provider.
 export function chooseOtpEmail(
@@ -91,7 +107,7 @@ export function chooseOtpEmail(
           throw new DeliveryError('brevo');
         }
         if (response.status !== 201) {
-          report('brevo_http_' + response.status);
+          report(await brevoFailure(response));
           throw new DeliveryError('brevo');
         }
       },

@@ -298,3 +298,21 @@ for (const status of [0, 401, 403, 429, 500]) {
     assert.equal([...t.records.values()][0].failedAttempts, 5);
   });
 }
+
+for (const [status, message, label] of [
+  [401, 'We have detected you are using an unrecognised IP address 192.0.2.1', 'brevo_http_401_ip_blocked'],
+  [403, 'IP not authorized', 'brevo_http_403_ip_blocked'],
+  [401, 'Key not found', 'brevo_http_401_key_rejected'],
+  [401, 'Unauthorized', 'brevo_http_401'],
+] as const) {
+  it('classifies ' + label + ' without exposing provider details', async () => {
+    const t = makeOtpDeps();
+    const labels: string[] = [];
+    t.deps.otp.email = chooseOtpEmail(senders, true, label => labels.push(label), async () =>
+      Response.json({ message: message + ' private@example.org 123456', key: senders.BREVO_API_KEY }, { status }));
+    pending(await register(t));
+    assert.deepEqual(labels, [label]);
+    assert.equal(t.store.sessions.size, 0);
+    assert.equal([...t.records.values()][0].failedAttempts, 5);
+  });
+}
