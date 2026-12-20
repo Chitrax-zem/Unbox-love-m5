@@ -105,17 +105,7 @@
     `<div class="section-head reveal"><div><p class="eyebrow">${e(eyebrow)}</p><h2>${title}</h2>${sub ? `<p>${sub}</p>` : ''}</div>${link ? `<a class="btn btn-ghost btn-sm" href="${link[0]}">${link[1]}</a>` : ''}</div>`;
 
   /* ---------- HOME ---------- */
-  V.home = () => {
-    const pub = UL.db.products.filter((p) => p.status === 'published');
-    const featured = pub.filter((p) => p.featured).slice(0, 4);
-    const fresh = pub.filter((p) => p.isNew).slice(0, 4);
-    const cats = UL.db.categories.filter((c) => c.visible).sort((a, b) => a.order - b.order);
-    const tiles = pub.slice(0, 6).map((p) => `<div>${UL.artFor(p)}</div>`).join('');
-    const handle = UL.config.brand.instagramHandle;
-
-    return {
-      title: 'Unbox Love — a little box, a lot of love',
-      html: `${UL.catalogue.error ? `<div class="container" style="padding-top:1rem">${P.state({ error: true, emoji: '😿', title: 'Couldn’t load the shop', text: UL.catalogue.error, actions: '<button class="btn btn-primary btn-sm" type="button" onclick="location.reload()">Try again</button>' })}</div>` : ''}
+  P.homeHero = () => `
       <section class="hero" aria-labelledby="hero-title">
         <div class="hero-floaters-bg" aria-hidden="true"><span style="top:12%;left:46%">✨</span><span style="top:70%;left:44%;animation-delay:-3s">🎀</span><span style="top:84%;left:6%;animation-delay:-5s">💗</span></div>
         <div class="container hero-grid">
@@ -136,7 +126,21 @@
             <span class="ph-tag">temporary artwork — real photos coming</span>
           </div>
         </div>
-      </section>
+      </section>`;
+
+  V.home = ({ heroReady = false } = {}) => {
+    const pub = UL.db.products.filter((p) => p.status === 'published');
+    const featured = pub.filter((p) => p.featured).slice(0, 4);
+    const fresh = pub.filter((p) => p.isNew).slice(0, 4);
+    const cats = UL.db.categories.filter((c) => c.visible).sort((a, b) => a.order - b.order);
+    const tiles = pub.slice(0, 6).map((p) => `<div>${UL.artFor(p)}</div>`).join('');
+    const handle = UL.config.brand.instagramHandle;
+
+    return {
+      title: 'Unbox Love — a little box, a lot of love',
+      html: `${heroReady ? '' : P.homeHero()}
+      ${UL.catalogue.error ? `<div class="container" style="padding-top:1rem">${P.state({ error: true, emoji: '😿', title: 'Couldn’t load the shop', text: UL.catalogue.error, actions: '<button class="btn btn-primary btn-sm" type="button" onclick="location.reload()">Try again</button>' })}</div>` : ''}
+
 
       <section class="section" aria-labelledby="cats-h">
         <div class="container">

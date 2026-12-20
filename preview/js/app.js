@@ -37,10 +37,20 @@
     $app.innerHTML = '<div class="container" style="min-height:30vh;padding:3rem 0;text-align:center" role="status">Loading Unbox Love…</div>';
   };
 
+  // The public hero has no dependency on session, cart, favourites or stock.
+  function startHome() {
+    document.getElementById('splash')?.remove();
+    $app.innerHTML = P.homeHero() + '<div id="home-pending" class="container" style="padding:3rem 0;text-align:center" role="status">Loading gifts…</div>';
+    closeMobileNav();
+    UL.drawer.close(true);
+    window.scrollTo(0, 0);
+  }
+
   async function render({ keepScroll = false } = {}) {
     const my = ++token;
-    if (!keepScroll || firstRender) showLoading();
     const { path, query } = parseHash();
+    const pending = path === '/' && $app.querySelector('#home-pending');
+    if (!pending && (!keepScroll || firstRender)) showLoading();
     let params = {};
     let viewName = 'notFound';
     for (const r of ROUTES) {
@@ -48,7 +58,7 @@
       if (m) { viewName = r.view; r.keys.forEach((k, i) => (params[k] = decodeURIComponent(m[i + 1]))); break; }
     }
     current = { path, query, params, viewName };
-    const ctx = { path, query, params };
+    const ctx = { path, query, params, heroReady: !!pending };
     let res;
     try {
       res = await Promise.resolve(V[viewName](ctx));
@@ -57,7 +67,8 @@
       res = { title: 'Something went wrong — Unbox Love', html: `<div class="container" style="padding:3rem 0">${P.state({ error: true, emoji: '😿', title: 'Something went wrong', text: 'This page failed to load. Please try again.', actions: '<button class="btn btn-primary" type="button" data-action="reload-route">Try again</button>' })}</div>` };
     }
     if (my !== token) return; // a newer navigation won
-    $app.innerHTML = res.html;
+    if (pending) pending.outerHTML = res.html;
+    else $app.innerHTML = res.html;
     document.title = res.title;
     closeMobileNav();
     UL.drawer.close(true);
@@ -72,7 +83,7 @@
     if (res.mount) {
       try { res.mount($app, ctx); } catch (err) { console.error(err); }
     }
-    if (!keepScroll) {
+    if (!keepScroll && !pending) {
       window.scrollTo(0, 0);
       // Move focus to <main> after in-app navigation (so screen readers announce the new page),
       // but not on the very first load, which would skip the header and skip link.
@@ -345,12 +356,15 @@
   UL.on('catalogue', () => { renderFooter(); });
 
   window.addEventListener('hashchange', async () => {
-    if (booting) return; // boot renders the latest hash when its reads finish
     const route = location.hash;
     const path = parseHash().path;
     ++token; // prevent an earlier async view from overwriting the new route
     current = null;
-    showLoading();
+    if (path === '/') {
+      startHome();
+      if (!firstRender) $app.focus({ preventScroll: true });
+    } else showLoading();
+    if (booting) return; // boot renders the latest hash when its reads finish
     try {
       if (path === '/' || path === '/shop' || path === '/favourites' || path.startsWith('/product/')) {
         await Promise.all([
@@ -375,7 +389,7 @@
   /* ---------- boot ---------- */
   function initSplash() {
     const s = document.getElementById('splash');
-    let skip = /nosplash/.test(location.search) || UL.reduceMotion();
+    let skip = parseHash().path === '/' || /nosplash/.test(location.search) || UL.reduceMotion();
     try { if (sessionStorage.getItem('ul_splash')) skip = true; sessionStorage.setItem('ul_splash', '1'); } catch (er) { /* ignore */ }
     if (skip) { s.remove(); return; }
     document.getElementById('splash-art').innerHTML = UL.art.hamper({ hero: true, bg: '#FCE7EA' });
@@ -387,8 +401,7 @@
   renderAnnounce();
   renderFooter();
   initSplash();
-  // Ask the server who we are (the HTTP-only cookie is what keeps a refresh signed in), then load the
-  // real catalogue and this customer's cart, then draw the first page.
+  if (parseHash().path === '/') startHome();
   (async () => {
     // Public catalogue reads do not depend on the customer session.
     const catalogueReady = UL.catalogue.initialRead || Promise.resolve().then(() => UL.catalogue.load()).catch(() => false);
