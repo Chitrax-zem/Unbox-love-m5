@@ -58,3 +58,46 @@ export function createResendEmailProvider(
     },
   };
 }
+
+// Only opt into Brevo when both dedicated settings are present on preview.
+// Never retry a failed send via another provider.
+export function chooseOtpEmail(
+  env: Record<string, string | undefined>, preview: boolean,
+  report: (outcome: string) => void, transport: typeof fetch = fetch,
+): EmailProvider | null {
+  const key = cleanSetting(env.BREVO_API_KEY ?? '');
+  const sender = cleanSetting(env.BREVO_FROM_EMAIL ?? '');
+  if (preview && key && sender) {
+    if (!/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(sender)) {
+      report('brevo_sender_format');
+      return null;
+    }
+    return {
+      name: 'brevo',
+      async send(message) {
+        const signal = AbortSignal.timeout(10_000);
+        let response: Response;
+        try {
+          response = await transport('https://api.brevo.com/v3/smtp/email', {
+            method: 'POST', redirect: 'error', cache: 'no-store', signal,
+            headers: { 'api-key': key, 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify({
+              sender: { name: 'Unbox Love', email: sender },
+              to: [{ email: message.to }], subject: message.subject, textContent: message.text,
+            }),
+          });
+        } catch {
+          report(signal.aborted ? 'brevo_timeout' : 'brevo_network_error');
+          throw new DeliveryError('brevo');
+        }
+        if (response.status !== 201) {
+          report('brevo_http_' + response.status);
+          throw new DeliveryError('brevo');
+        }
+      },
+    };
+  }
+  const token = env.RESEND_API_KEY?.trim();
+  const from = env.RESEND_FROM_EMAIL?.trim();
+  return token && from ? createResendEmailProvider(token, from, transport, preview ? report : undefined) : null;
+}

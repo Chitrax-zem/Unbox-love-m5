@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createResendEmailProvider } from '../../src/lib/auth/verification/providers';
+import { chooseOtpEmail, createResendEmailProvider } from '../../src/lib/auth/verification/providers';
 import { it } from 'node:test';
 import { RATE_RULES } from '../../src/lib/auth/constants';
 import {
@@ -242,5 +242,59 @@ for (const [status, message, outcome] of [
     pending(await resend(t.provider, req(resendPath, { body: { email, challenge } })));
     assert.equal(t.messages.length, 1);
     assert.equal(t.store.sessions.size, 0);
+  });
+}
+
+const senders = {
+  BREVO_API_KEY: 'test-only', BREVO_FROM_EMAIL: 'shop@example.org',
+  RESEND_API_KEY: 're_fixture', RESEND_FROM_EMAIL: 'shop@example.com',
+};
+
+it('keeps Resend outside preview and during partial Brevo setup', () => {
+  for (const settings of [{ BREVO_API_KEY: '' }, { BREVO_FROM_EMAIL: '' }]) {
+    assert.equal(chooseOtpEmail({ ...senders, ...settings }, true, assert.fail)?.name, 'resend');
+  }
+  assert.equal(chooseOtpEmail(senders, false, assert.fail)?.name, 'resend');
+  assert.equal(chooseOtpEmail({}, true, assert.fail), null);
+});
+
+it('Brevo sends to a distinct recipient and registration stays pending until confirmation', async () => {
+  const t = makeOtpDeps();
+  const calls: Request[] = [];
+  t.deps.otp.email = chooseOtpEmail(senders, true, assert.fail, async (url, init) => {
+    calls.push(new Request(url, init));
+    return Response.json({ messageId: 'test' }, { status: 201 });
+  });
+  const challenge = pending(await register(t));
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://api.brevo.com/v3/smtp/email');
+  assert.equal(calls[0].method, 'POST');
+  assert.equal(calls[0].headers.get('api-key'), senders.BREVO_API_KEY);
+  const body = await calls[0].json();
+  assert.deepEqual(body.sender, { name: 'Unbox Love', email: senders.BREVO_FROM_EMAIL });
+  assert.deepEqual(body.to, [{ email }]);
+  assert.ok(!JSON.stringify(body).includes(senders.BREVO_API_KEY));
+  assert.equal(t.store.sessions.size, 0);
+  const code = body.textContent.match(/\b\d{6}\b/)[0];
+  const result = await confirm(t.provider, req(confirmPath, { body: { email, challenge, code } }));
+  assert.equal(result.status, 200);
+  assert.equal(t.store.sessions.size, 1);
+});
+
+for (const status of [0, 401, 403, 429, 500]) {
+  it('Brevo failure ' + status + ' stays private and never sends twice', async () => {
+    const t = makeOtpDeps();
+    const labels: string[] = [];
+    let calls = 0;
+    t.deps.otp.email = chooseOtpEmail(senders, true, label => labels.push(label), async () => {
+      calls++;
+      if (!status) throw new Error('private');
+      return new Response('private', { status });
+    });
+    pending(await register(t));
+    assert.equal(calls, 1);
+    assert.deepEqual(labels, [status ? 'brevo_http_' + status : 'brevo_network_error']);
+    assert.equal(t.store.sessions.size, 0);
+    assert.equal([...t.records.values()][0].failedAttempts, 5);
   });
 }
