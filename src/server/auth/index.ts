@@ -13,7 +13,7 @@ import { usesPreviewDatabase } from '@/lib/db-target';
 import { getEnv } from '../env';
 import { after } from 'next/server';
 import { mongoEmailOtpStore } from './mongo-otp-repo';
-import { chooseOtpEmail } from '@/lib/auth/verification/providers';
+import { serverOtpEmail } from './otp-email';
 
 let indexCheck: Promise<void> | null = null;
 
@@ -41,8 +41,9 @@ export async function getAuthDeps(): Promise<AuthDeps> {
   indexCheck ??= verifyIndexesOnce().catch((e) => { indexCheck = null; throw e; });
   await indexCheck;
   const preview = usesPreviewDatabase(getEnv());
-  const email = chooseOtpEmail(process.env, preview, outcome => {
-    if (outcome !== 'accepted') console.warn('[auth] otp delivery', outcome);
+  const email = serverOtpEmail(process.env, preview, outcome => {
+    if (outcome === 'smtp_accepted') console.info('[auth] otp delivery', outcome);
+    else if (outcome !== 'accepted') console.warn('[auth] otp delivery', outcome);
   });
   return {
     repo: mongoAuthRepo, hasher: defaultHasher, limiter: mongoRateLimiter, config: env.config,
