@@ -55,18 +55,19 @@
     const p = l.product;
     if (!p) return '';
     const unavailable = l.issue === 'unavailable';
-    const maxed = !unavailable && l.qty >= Math.min(p.stock, UL.config.maxQtyPerLine);
+    const variant = P.variantText(l.variant);
+    const maxed = !unavailable && l.qty >= Math.min(p.stock ?? Infinity, UL.config.maxQtyPerLine);
     return `<div class="line">
       <a class="line-img" href="#/product/${e(p.slug)}" tabindex="-1" aria-hidden="true">${UL.artFor(p, null, 'thumb')}</a>
       <div>
         <h3><a href="#/product/${e(p.slug)}">${e(p.name)}</a></h3>
-        <div class="meta">${P.variantText(l.variant) || '&nbsp;'}</div>
+        ${variant ? `<div class="meta">${variant}</div>` : ''}
         ${unavailable ? '<div class="line-warn">No longer available — please remove.</div>' : l.issue === 'insufficient_stock' ? `<div class="line-warn">Only ${p.stock} in stock — please lower the quantity.</div>` : l.issue === 'quantity_limit' ? `<div class="line-warn">The most you can order of one item is ${UL.config.maxQtyPerLine} — please lower the quantity.</div>` : `<div class="meta">${UL.formatINR(l.unitPaise)} each</div>`}
       </div>
       <div class="line-side">
         ${unavailable ? '' : `<div class="qty" role="group" aria-label="Quantity for ${e(p.name)}">
-          <button type="button" data-action="qty-dec" data-key="${e(l.key)}" data-busy-lock aria-label="Decrease quantity">${UL.icon('minus')}</button>
-          <output aria-live="polite">${l.qty}</output>
+          <button type="button" data-action="qty-dec" data-key="${e(l.key)}" aria-label="Decrease quantity" ${l.qty <= 1 ? 'disabled' : ''}>${UL.icon('minus')}</button>
+          <output tabindex="-1" aria-live="polite">${l.qty}</output>
           <button type="button" data-action="qty-inc" data-key="${e(l.key)}" aria-label="Increase quantity" ${maxed ? 'disabled title="That is all we have in stock"' : ''}>${UL.icon('plus')}</button>
         </div>`}
         <div class="line-total">${unavailable ? '—' : UL.formatINR(l.linePaise)}</div>
@@ -344,11 +345,14 @@
       </div></div>
       <div class="container">
         <div class="toolbar">
-          <div class="search"><label class="sr" for="shop-search">Search gifts</label>${UL.icon('search')}<input id="shop-search" type="search" placeholder="Search keychains, hampers, tulips…" value="${e(st.q)}" autocomplete="off"></div>
+          <div class="search"><label class="sr" for="shop-search">Search gifts</label>${UL.icon('search')}<input id="shop-search" type="search" enterkeyhint="search" placeholder="Search gifts…" value="${e(st.q)}" autocomplete="off"></div>
+          <select class="select mobile-filter" data-select="cat" aria-label="Filter by category"></select>
+          <select class="select mobile-filter" data-select="occ" aria-label="Filter by occasion"></select>
           <label class="sr" for="shop-sort">Sort</label>
           <select class="select" id="shop-sort">
-            ${[['featured', 'Featured first'], ['newest', 'Newest'], ['price-asc', 'Price: low to high'], ['price-desc', 'Price: high to low'], ['name', 'Name A–Z']].map(([v, l]) => `<option value="${v}" ${st.sort === v ? 'selected' : ''}>${l}</option>`).join('')}
+            ${[['featured', 'Featured'], ['newest', 'Newest'], ['price-asc', 'Price: low to high'], ['price-desc', 'Price: high to low'], ['name', 'Name A–Z']].map(([v, l]) => `<option value="${v}" ${st.sort === v ? 'selected' : ''}>${l}</option>`).join('')}
           </select>
+          <button type="button" class="link-btn filter-reset" hidden>Clear filters</button>
         </div>
         <div class="chips" role="group" aria-label="Filter by category">${chip('cat', '', 'All')}${cats.map((c) => chip('cat', c.slug, c.name)).join('')}</div>
         <div class="chips" role="group" aria-label="Filter by occasion">${chip('occasion', '', 'Any occasion')}${occasions.map(o => chip('occasion', o.slug, `${o.emoji} ${o.name}`)).join('')}</div>
@@ -356,10 +360,21 @@
         <div id="results" style="margin-bottom:4rem"></div>
       </div>`,
 
-      mount(root, ctx2) {
+      mount(root) {
         const out = root.querySelector('#results');
         const meta = root.querySelector('#result-meta');
         const input = root.querySelector('#shop-search');
+        const sort = root.querySelector('#shop-sort');
+        const reset = root.querySelector('.filter-reset');
+        const selects = root.querySelectorAll('[data-select]');
+        // Use the same options for desktop buttons and the mobile native pickers.
+        selects.forEach(select => {
+          const key = select.dataset.select === 'cat' ? 'cat' : 'occasion';
+          root.querySelectorAll(`[data-filter="${key}"]`).forEach(b => {
+            const label = b.dataset.val ? b.textContent : (key === 'cat' ? 'Category' : 'Occasion');
+            select.add(new Option(label, b.dataset.val));
+          });
+        });
         let reqId = 0;
 
         const syncUrl = () => {
@@ -368,10 +383,12 @@
           Object.entries(st).forEach(([k, v]) => { if (v && !(k === 'sort' && v === 'featured')) qs.set(k, v); });
           history.replaceState(null, '', '#/shop' + (qs.toString() ? '?' + qs : ''));
           root.querySelectorAll('[data-filter]').forEach((b) => b.setAttribute('aria-pressed', String(pressed(b.dataset.filter, b.dataset.val))));
+          selects.forEach(select => { select.value = st[select.dataset.select] || ''; });
+          reset.hidden = !qs.toString();
           const cat = UL.db.categories.find((c) => c.slug === st.cat);
           const occ = occasions.find(o => o.slug === st.occ) || UL.db.occasions.find((o) => o.slug === st.occ);
           root.querySelector('#shop-title').textContent = cat ? cat.name : occ ? `${occ.name} gifts` : 'Shop gifts';
-          root.querySelector('#shop-sub').textContent = cat ? cat.description : occ ? occ.blurb : 'Cute, thoughtful and ready to be unboxed.';
+          root.querySelector('#shop-sub').textContent = cat ? cat.description || '' : occ ? occ.blurb : 'Cute, thoughtful and ready to be unboxed.';
         };
 
         async function load() {
@@ -401,22 +418,40 @@
           }
         }
 
-        input.addEventListener('input', UL.debounce(() => { st.q = input.value; syncUrl(); load(); }, 280));
-        root.querySelector('#shop-sort').addEventListener('change', (ev) => { st.sort = ev.target.value; syncUrl(); load(); });
-        root.querySelectorAll('[data-filter]').forEach((b) => b.addEventListener('click', () => {
-          const { filter, val } = b.dataset;
-          if (filter === 'occasion') st.occ = val;
-          else st[filter] = val;
+        function update(changes) {
+          const next = { ...st, q: input.value, ...changes };
+          if (Object.keys(st).every(key => st[key] === next[key])) return;
+          Object.assign(st, next);
           syncUrl();
           load();
+        }
+        input.addEventListener('input', UL.debounce(() => update(), 280));
+        input.addEventListener('keydown', ev => {
+          if (ev.key !== 'Enter' || ev.isComposing) return;
+          ev.preventDefault();
+          update();
+          input.blur();
+        });
+        sort.addEventListener('change', () => update({ sort: sort.value }));
+        selects.forEach(select => select.addEventListener('change', () =>
+          update({ [select.dataset.select]: select.value })));
+        root.querySelectorAll('[data-filter]').forEach(b => b.addEventListener('click', () => {
+          const { filter, val } = b.dataset;
+          update({ [filter === 'occasion' ? 'occ' : filter]: val });
         }));
-        out.addEventListener('click', (ev) => {
+        function clearFilters() {
+          input.value = '';
+          sort.value = 'featured';
+          update({ cat: '', occ: '', sort: 'featured' });
+          sort.focus({ preventScroll: true });
+        }
+        reset.addEventListener('click', clearFilters);
+        out.addEventListener('click', ev => {
           if (ev.target.closest('[data-retry]')) load();
-          if (ev.target.closest('[data-filter-clear]')) { st.q = st.cat = st.occ = ''; st.sort = 'featured'; input.value = ''; root.querySelector('#shop-sort').value = 'featured'; syncUrl(); load(); }
+          if (ev.target.closest('[data-filter-clear]')) clearFilters();
         });
         syncUrl();
         load();
-        if (ctx2.query.focus) input.focus();
       },
     };
   };
@@ -445,7 +480,7 @@
             <output id="pdp-qty" aria-live="polite">1</output>
             <button type="button" data-action="pdp-inc" data-max="${p.stock}" aria-label="Increase quantity">${UL.icon('plus')}</button>
           </div>
-          <button class="btn btn-primary" type="button" data-action="add" data-id="${e(p._id)}" data-from="pdp" style="flex:1 1 180px">Add to box</button>`}
+          <button class="btn btn-primary" type="button" data-action="add" data-id="${e(p._id)}" data-from="pdp">Add to box</button>`}
         </div>
         ${p.customizable ? `<div class="buy-row" style="margin-top:-.4rem"><a class="btn btn-soft btn-sm" href="#/customize?product=${e(p.slug)}">💌 Ask for customisation</a>${wa ? `<a class="btn btn-ghost btn-sm" href="${e(wa)}" target="_blank" rel="noopener noreferrer">${UL.icon('chat')} WhatsApp us</a>` : '<button class="btn btn-ghost btn-sm" type="button" disabled title="The owner hasn’t supplied a WhatsApp number yet">WhatsApp — not set up yet</button>'}</div>` : ''}
         <ul class="info-list">
@@ -534,6 +569,16 @@
       title: 'Checkout — Unbox Love',
       html: `<div class="page-head"><div class="container"><h1>Checkout</h1><p>Almost there — just a few details.</p></div></div>
       <div class="container"><div class="checkout-layout">
+        <aside class="summary" aria-label="Order summary">
+          <details ${window.matchMedia('(max-width: 1020px)').matches ? '' : 'open'}>
+          <summary>Order summary <strong>${UL.formatINR(t.totalPaise)}</strong></summary>
+          ${lines.map((l) => `<div class="mini-line"><span>${e(l.product ? l.product.name : 'Item')} × ${l.qty}</span><strong>${l.issue ? '—' : UL.formatINR(l.linePaise)}</strong></div>`).join('')}
+          <div class="sum-row" style="border-top:1px solid var(--line);margin-top:.6rem"><span>Subtotal</span><strong>${UL.formatINR(t.subtotalPaise)}</strong></div>
+          <div class="sum-row"><span>Shipping</span><strong>${t.shippingPaise === 0 ? 'Free' : UL.formatINR(t.shippingPaise)}</strong></div>
+          <div class="sum-row total"><span>Total</span><span>${UL.formatINR(t.totalPaise)}</span></div>
+          <p class="hint">If your cart or prices change, you must review the updated total before continuing.</p>
+          </details>
+        </aside>
         <form class="form-card" data-form="checkout" novalidate>
           <input type="hidden" name="reviewedQuote" value="${e(JSON.stringify({
             items: lines.map(l => ({
@@ -549,7 +594,7 @@
           <h2 style="font-size:1.35rem">Contact</h2>
           <div class="form-grid">
             ${UL.field({ name: 'fullName', label: 'Full name', required: true, value: user.name, autocomplete: 'name' })}
-            ${UL.field({ name: 'phone', label: 'Mobile number', required: true, type: 'tel', autocomplete: 'tel', placeholder: '98765 43210', hint: 'For delivery updates. 10 digits, starting 6–9.' })}
+            ${UL.field({ name: 'phone', label: 'Mobile number', required: true, type: 'tel', autocomplete: 'tel', attrs: 'enterkeyhint="next"', placeholder: '98765 43210', hint: 'For delivery updates. 10 digits, starting 6–9.' })}
           </div>
           <h2 style="font-size:1.35rem;margin-top:.6rem">Delivery address</h2>
           <div class="form-grid">
@@ -557,22 +602,14 @@
             <div class="full">${UL.field({ name: 'line2', label: 'Address line 2 / landmark', autocomplete: 'address-line2' })}</div>
             ${UL.field({ name: 'city', label: 'City', required: true, autocomplete: 'address-level2' })}
             ${UL.field({ name: 'state', label: 'State / UT', required: true, options: [['', 'Select…'], ...STATES], autocomplete: 'address-level1' })}
-            ${UL.field({ name: 'pin', label: 'PIN code', required: true, attrs: 'inputmode="numeric" maxlength="6"', autocomplete: 'postal-code', hint: 'We deliver Pan India — 6-digit PIN.' })}
+            ${UL.field({ name: 'pin', label: 'PIN code', required: true, attrs: 'inputmode="numeric" maxlength="6" enterkeyhint="done"', autocomplete: 'postal-code', hint: 'We deliver Pan India — 6-digit PIN.' })}
           </div>
           <div class="note-box policy"><strong>Cancellation, returns &amp; refunds.</strong> Change-of-mind cancellations, returns and refunds aren’t offered after purchase. This does not affect your rights under applicable Indian consumer law; damaged, defective, incorrect, misdescribed or late orders are reviewed. <a href="#/policy/refunds" target="_blank" rel="noopener">Read the full policy</a> <em>(draft)</em>.</div>
-          <label class="check" data-field="ack"><input type="checkbox" name="ack" id="f-ack"><span>I have read and accept the cancellation, return &amp; refund policy (version <code>${e(UL.config.policyVersion)}</code>).</span></label>
+          <label class="check" data-field="ack"><input type="checkbox" name="ack" id="f-ack" required aria-describedby="f-ack-err"><span>I have read and accept the cancellation, return &amp; refund policy (version <code>${e(UL.config.policyVersion)}</code>).</span></label>
           <p class="field-error" id="f-ack-err" role="alert"></p>
           <p class="field-error" data-form-error role="alert"></p>
           <button class="btn btn-primary btn-block" type="submit" ${unavailable || !t.canCheckout ? 'disabled' : ''}>Place order — ${UL.formatINR(t.totalPaise)}</button>
         </form>
-        <aside class="summary" aria-label="Order summary">
-          <h2>Your box</h2>
-          ${lines.map((l) => `<div class="mini-line"><span>${e(l.product ? l.product.name : 'Item')} × ${l.qty}</span><strong>${l.issue ? '—' : UL.formatINR(l.linePaise)}</strong></div>`).join('')}
-          <div class="sum-row" style="border-top:1px solid var(--line);margin-top:.6rem"><span>Subtotal</span><strong>${UL.formatINR(t.subtotalPaise)}</strong></div>
-          <div class="sum-row"><span>Shipping</span><strong>${t.shippingPaise === 0 ? 'Free' : UL.formatINR(t.shippingPaise)}</strong></div>
-          <div class="sum-row total"><span>Total</span><span>${UL.formatINR(t.totalPaise)}</span></div>
-          <p class="hint">If your cart or prices change, you must review the updated total before continuing.</p>
-        </aside>
       </div></div>`,
     };
   };

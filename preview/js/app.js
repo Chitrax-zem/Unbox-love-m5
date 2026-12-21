@@ -63,7 +63,7 @@
     const my = ++token;
     const { path, query } = parseHash();
     const pending = path === '/' && $app.querySelector('#home-pending');
-    if (!pending && (!keepScroll || firstRender)) showLoading();
+    // Initial markup and hashchange already provide a loading state.
     let params = {};
     let viewName = 'notFound';
     for (const r of ROUTES) {
@@ -83,8 +83,7 @@
     if (pending) pending.outerHTML = res.html;
     else $app.innerHTML = res.html;
     document.title = res.title;
-    closeMobileNav();
-    UL.drawer.close(true);
+    if (!keepScroll) { closeMobileNav(); UL.drawer.close(true); }
     UL.modal.isOpen() && path !== '/' && UL.modal.close();
     markNav(path, query);
     if (!$app.querySelector('h1')) {
@@ -97,10 +96,11 @@
       try { res.mount($app, ctx); } catch (err) { console.error(err); }
     }
     if (!keepScroll && !pending) {
-      window.scrollTo(0, 0);
+      window.scrollTo({ top: 0, behavior: 'instant' });
       // Move focus to <main> after in-app navigation (so screen readers announce the new page),
       // but not on the very first load, which would skip the header and skip link.
-      if (!firstRender) $app.focus({ preventScroll: true });
+      if (viewName === 'shop' && query.focus) focusSearch();
+      else if (!firstRender) $app.focus({ preventScroll: true });
     }
     firstRender = false;
   }
@@ -183,15 +183,50 @@
   }
 
   /* ---------- mobile nav ---------- */
+  function focusSearch() {
+    const input = $app.querySelector('#shop-search');
+    input?.focus({ preventScroll: true });
+    input?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+  }
+
+  const mobileNav = document.getElementById('mobile-nav');
+  const burger = document.getElementById('burger');
+  function sizeNav() {
+    if (!mobileNav.classList.contains('open')) return;
+    if (!burger.offsetWidth) return closeMobileNav();
+    const bottom = document.getElementById('header').getBoundingClientRect().bottom;
+    mobileNav.style.maxHeight = Math.max(0, window.innerHeight - bottom) + 'px';
+  }
+  window.addEventListener('resize', sizeNav);
+  window.addEventListener('scroll', sizeNav, { passive: true });
+  document.addEventListener('focusin', ev => {
+    if (!mobileNav.contains(ev.target) && ev.target !== burger) closeMobileNav();
+  });
+
   function closeMobileNav() {
-    document.getElementById('mobile-nav').classList.remove('open');
-    const b = document.getElementById('burger');
-    b.setAttribute('aria-expanded', 'false');
-    b.setAttribute('aria-label', 'Open menu');
-    b.innerHTML = UL.icon('menu');
+    if (!mobileNav.classList.contains('open')) return;
+    mobileNav.classList.remove('open');
+    burger.setAttribute('aria-expanded', 'false');
+    burger.setAttribute('aria-label', 'Open menu');
+    burger.innerHTML = UL.icon('menu');
   }
 
   /* ---------- cart drawer ---------- */
+  function captureCartFocus(container) {
+    const active = document.activeElement;
+    if (!container.contains(active) || !active.dataset.key) return () => {};
+    const { key, action } = active.dataset;
+    return () => {
+      const buttons = [...container.querySelectorAll('button[data-key]')];
+      const same = buttons.find(b => b.dataset.key === key && b.dataset.action === action);
+      // At a limit, keep focus on the quantity so another Enter cannot reverse it.
+      const target = (same?.disabled ? same.closest('.qty')?.querySelector('output') : same)
+        || container.querySelector('.line h3 a, a[href]:not([tabindex="-1"])')
+        || document.querySelector('.drawer-head button');
+      target?.focus({ preventScroll: true });
+    };
+  }
+
   let drawerFocus = null;
   UL.drawer = {
     isOpen: () => !!document.getElementById('drawer-root').firstChild,
@@ -207,7 +242,15 @@
       document.body.classList.add('no-scroll');
       root.querySelector('.drawer-head button').focus();
     },
-    render() { const c = document.getElementById('drawer-content'); if (c) c.innerHTML = P.drawerBody(); },
+    render() {
+      const c = document.getElementById('drawer-content');
+      if (!c) return;
+      const scroll = c.querySelector('.drawer-body')?.scrollTop || 0;
+      const focus = captureCartFocus(c);
+      c.innerHTML = P.drawerBody();
+      c.querySelector('.drawer-body').scrollTop = scroll;
+      focus();
+    },
     close(silent) {
       const root = document.getElementById('drawer-root');
       if (!root.firstChild) return;
@@ -282,8 +325,8 @@
         el.disabled = false;
       }
     },
-    async 'qty-inc'(el) { const r = await UL.cart.setQty(el.dataset.key, UL.cart.qtyOf(el.dataset.key) + 1); if (!r.ok) UL.toast(r.reason, 'error'); },
-    async 'qty-dec'(el) { const r = await UL.cart.setQty(el.dataset.key, UL.cart.qtyOf(el.dataset.key) - 1); if (!r.ok) UL.toast(r.reason, 'error'); },
+    async 'qty-inc'(el) { const r = await UL.cart.adjustQty(el.dataset.key, +1); if (!r.ok) UL.toast(r.reason, 'error'); },
+    async 'qty-dec'(el) { const r = await UL.cart.adjustQty(el.dataset.key, -1); if (!r.ok) UL.toast(r.reason, 'error'); },
     async remove(el) { const r = await UL.cart.remove(el.dataset.key); UL.toast(r.ok ? 'Removed from your box' : r.reason, r.ok ? 'info' : 'error'); },
     async 'clear-cart'() { const r = await UL.cart.clear(); UL.toast(r.ok ? 'Your box is empty' : r.reason, r.ok ? 'info' : 'error'); },
     async 'pay-order'(el) { await UL.payOrder(el); },
@@ -296,12 +339,13 @@
     'drawer-open'() { UL.drawer.open(); },
     'drawer-close'() { UL.drawer.close(); },
     'menu-toggle'() {
-      const nav = document.getElementById('mobile-nav');
-      const open = nav.classList.toggle('open');
-      const b = document.getElementById('burger');
-      b.setAttribute('aria-expanded', String(open));
-      b.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
-      b.innerHTML = UL.icon(open ? 'close' : 'menu');
+      if (mobileNav.classList.contains('open')) return closeMobileNav();
+      mobileNav.classList.add('open');
+      mobileNav.scrollTop = 0;
+      burger.setAttribute('aria-expanded', 'true');
+      burger.setAttribute('aria-label', 'Close menu');
+      burger.innerHTML = UL.icon('close');
+      sizeNav();
     },
     'dismiss-note'() { document.getElementById('preview-note').hidden = true; try { sessionStorage.setItem('ul_note', '1'); } catch (er) { /* ignore */ } },
     'modal-close'() { UL.modal.close(); },
@@ -324,6 +368,13 @@
   };
 
   document.addEventListener('click', (ev) => {
+    if (!burger.contains(ev.target)) closeMobileNav();
+    if (ev.target.closest('a[href="#/shop?focus=1"]') && $app.querySelector('#shop-search') &&
+        !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && !ev.altKey) {
+      ev.preventDefault();
+      focusSearch();
+      return;
+    }
     if (ev.target.classList && ev.target.classList.contains('modal-backdrop')) return UL.modal.close();
     const el = ev.target.closest('[data-action]');
     if (!el) return;
@@ -343,7 +394,7 @@
     if (ev.key === 'Escape') {
       if (UL.modal.isOpen()) UL.modal.close();
       else if (UL.drawer.isOpen()) UL.drawer.close();
-      else closeMobileNav();
+      else if (mobileNav.classList.contains('open')) { closeMobileNav(); burger.focus(); }
     }
     if (ev.key === 'Tab') {
       const box = UL.modal.isOpen() ? document.querySelector('.modal') : UL.drawer.isOpen() ? document.querySelector('.drawer') : null;
@@ -360,7 +411,10 @@
   UL.on('cart', () => {
     updateChrome();
     UL.drawer.render();
-    if (!booting && current && current.viewName === 'cart') UL.router.refresh();
+    if (!booting && current && current.viewName === 'cart') {
+      const focus = captureCartFocus($app);
+      UL.router.refresh().then(focus);
+    }
   });
   UL.on('auth', async () => {
     UL.cart.reset({ silent: true });
@@ -390,6 +444,7 @@
       if (!firstRender) $app.focus({ preventScroll: true });
     } else {
       closeMobileNav();
+      UL.drawer.close(true);
       showLoading();
     }
     if (booting) return; // boot renders the latest hash when its reads finish
@@ -420,7 +475,7 @@
   /* ---------- boot ---------- */
   function initSplash() {
     const s = document.getElementById('splash');
-    let skip = parseHash().path === '/' || /nosplash/.test(location.search) || UL.reduceMotion();
+    let skip = matchMedia('(max-width: 860px)').matches || parseHash().path === '/' || /nosplash/.test(location.search) || UL.reduceMotion();
     try { if (sessionStorage.getItem('ul_splash')) skip = true; sessionStorage.setItem('ul_splash', '1'); } catch (er) { /* ignore */ }
     if (skip) { s.remove(); return; }
     document.getElementById('splash-art').innerHTML = UL.art.hamper({ hero: true, bg: '#FCE7EA' });

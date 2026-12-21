@@ -51,6 +51,7 @@
       if (!valid(id, gen)) return stale();
       const r = await request();
       if (!valid(id, gen)) return stale();
+      if (r.stale) return r;
       if (r.ok && apply(r.data)) {
 
         if (!silent) UL.emit('cart');
@@ -75,6 +76,19 @@
     async add(productId, qty = 1) {
       qty = Math.max(1, Math.floor(Number(qty) || 1));
       return perform(() => UL.net.post('/api/cart/items', { productId, quantity: qty }));
+    },
+    // Resolve each tap against the latest server reply, inside the account queue.
+    async adjustQty(productId, delta) {
+      return perform(() => {
+        const line = view?.lines.find(l => l.productId === productId);
+        if (!line || line.issue === 'unavailable') return stale();
+        const quantity = line.quantity + delta;
+        if (quantity < 1 || (delta > 0 && quantity > Math.min(line.stock ?? Infinity, UL.config.maxQtyPerLine))) {
+          // The previous queued tap has already reached the limit.
+          return { ok: true, data: view };
+        }
+        return UL.net.patch('/api/cart/items/' + encodeURIComponent(productId), { quantity });
+      });
     },
     async setQty(productId, qty) {
       qty = Math.floor(Number(qty) || 0);

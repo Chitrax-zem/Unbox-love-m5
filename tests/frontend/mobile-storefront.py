@@ -1,0 +1,129 @@
+"""Run with Python and Playwright Chromium. Set CHROMIUM_PATH for a custom binary."""
+import os
+from pathlib import Path
+from time import sleep
+from urllib.parse import urlsplit
+
+from playwright.sync_api import sync_playwright
+
+PREVIEW = Path(__file__).resolve().parents[2] / "preview"
+
+
+def check(browser, width, height):
+    mobile = width <= 860
+    page = browser.new_page(viewport={"width": width, "height": height},
+                            is_mobile=mobile, has_touch=mobile, reduced_motion="reduce")
+    page.set_default_timeout(6000)
+    errors, writes = [], []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    names = ["Gift Hampers", "Handmade Gifts", "Crochet Gifts", "Crochet-Collection",
+             "Jewellery", "Candles", "Keychains", "Bouquets", "Cloudinary Test"]
+    categories = [dict(name=n, slug=n.lower().replace(" ", "-"), order=i,
+                       description="Find your gift.") for i, n in enumerate(names)]
+    gifts = ["Pastel Pink Surprise Hamper", "Evil-Eye Tulip Bouquet", "Crochet Flower Candle Holder",
+             "Pearl strawberry keychain with pearl detailing and golden-tone clasp", "Gift"]
+    items = [dict(name=n, slug=f"gift{i}", id=str(i), category=categories[i], pricePaise=129900,
+                  comparePricePaise=159900, availability="low_stock", stockLeft=3, isNew=True,
+                  featured=True, images=[]) for i, n in enumerate(gifts)]
+    lines = [dict(productId=x["id"], quantity=1, stock=3, unitPricePaise=x["pricePaise"],
+                  lineTotalPaise=x["pricePaise"], name=x["name"], slug=x["slug"]) for x in items]
+
+    def fixture(route):
+        request = route.request
+        url = urlsplit(request.url)
+        if url.hostname != "local.test":
+            return route.abort()
+        if request.method != "GET":
+            writes.append((request.method, url.path))
+        if not url.path.startswith("/api/"):
+            return route.fulfill(path=PREVIEW / url.path.lstrip("/"))
+        if request.method == "PATCH":
+            sleep(.15)
+            line = lines[int(url.path.split("/")[-1])]
+            line["quantity"] = request.post_data_json["quantity"]
+            line["lineTotalPaise"] = line["unitPricePaise"] * line["quantity"]
+        total = sum(line["lineTotalPaise"] for line in lines)
+        cart = dict(lines=lines, subtotalPaise=total, shippingPaise=0, totalPaise=total, canCheckout=True)
+        user = dict(id="fixture", role="customer", emailVerified=True, name="Test Customer")
+        data = {"/api/auth/me": {"user": user}, "/api/categories": {"items": categories},
+                "/api/favourites": {"ids": []}, "/api/products": {"items": items},
+                "/api/products/gift0": {"product": items[0]}}.get(url.path, cart)
+        route.fulfill(json=data)
+
+    def fits():
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
+
+    page.route("**/*", fixture)
+    page.goto("https://local.test/index.html?nosplash#/shop")
+    page.wait_for_selector(".card-title")
+    fits()
+    y = page.locator(".card").first.bounding_box()["y"]
+    if mobile:
+        if height > width:
+            assert y < height
+        page.tap("#burger")
+        nav = page.locator("#mobile-nav")
+        assert nav.evaluate("e => e.getBoundingClientRect().bottom <= innerHeight + 1")
+        page.locator("#account-link-m").scroll_into_view_if_needed()
+        page.keyboard.press("Escape")
+        assert page.evaluate("document.activeElement.id") == "burger"
+        page.tap("#burger")
+        page.tap('#mobile-nav a[href="#/shop"]')
+        assert not nav.is_visible()
+        page.select_option("[data-select=cat]", "candles")
+        page.select_option("[data-select=occ]", index=1)
+        page.select_option("#shop-sort", "newest")
+        assert all(q in page.url for q in ("cat=candles", "occ=", "sort=newest"))
+        if width <= 380:
+            page.tap("#burger")
+        page.tap('a[href="#/shop?focus=1"]:visible')
+    else:
+        assert page.locator("[data-select=cat]").is_hidden()
+        page.click('[data-filter=cat][data-val=candles]')
+        page.click('a[href="#/shop?focus=1"]:visible')
+    assert page.evaluate("document.activeElement.id") == "shop-search"
+    page.fill("#shop-search", "Tulip")
+    page.press("#shop-search", "Enter")
+    assert "q=Tulip" in page.url and "cat=candles" in page.url
+    page.click(".filter-reset")
+    assert page.url.endswith("#/shop")
+    page.wait_for_selector(".card-title")
+    page.click("#cart-btn")
+    page.click('.drawer a[href="#/cart"]')
+    page.wait_for_selector(".cart-layout")
+    fits()
+    page.click("#cart-btn")
+    inc = page.locator('.drawer [data-action="qty-inc"][data-key="4"]')
+    inc.scroll_into_view_if_needed()
+    assert inc.bounding_box()["width"] >= 44
+    scroll = page.locator(".drawer-body")
+    pos = scroll.evaluate("e => e.scrollTop")
+    inc.evaluate("b => { b.focus(); b.click(); b.click(); b.click(); }")
+    page.wait_for_function('UL.cart.qtyOf("4") === 3')
+    assert inc.is_disabled()
+    assert abs(scroll.evaluate("e => e.scrollTop") - pos) < 2
+    assert page.locator(".cart-layout output").last.text_content() == "3"
+    page.click('.drawer a[href="#/checkout"]')
+    page.wait_for_selector("#f-pin")
+    fits()
+    details = page.locator(".checkout-layout details")
+    assert details.evaluate("e => e.open") == (width > 1020)
+    if mobile:
+        page.tap("summary")
+    assert "Gift × 3" in details.inner_text()
+    assert "9,093" in details.inner_text()
+    assert page.locator("#f-state").bounding_box()["width"] < width
+    page.click('form[data-form="checkout"] button[type="submit"]')
+    page.wait_for_selector("#f-phone:focus")
+    assert writes == [("PATCH", "/api/cart/items/4")] * 2, writes
+    assert not errors, errors
+    print(f"PASS {width}x{height}, first product at {y:.0f}px", flush=True)
+    page.close()
+
+
+if __name__ == "__main__":
+    with sync_playwright() as pw:
+        chromium = pw.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
+        for size in [(390, 844), (320, 568), (844, 390), (1280, 800)]:
+            check(chromium, *size)
+        chromium.close()
