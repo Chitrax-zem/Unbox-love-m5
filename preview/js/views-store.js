@@ -70,19 +70,37 @@
           <output tabindex="-1" aria-live="polite">${l.qty}</output>
           <button type="button" data-action="qty-inc" data-key="${e(l.key)}" aria-label="Increase quantity" ${maxed ? 'disabled title="That is all we have in stock"' : ''}>${UL.icon('plus')}</button>
         </div>`}
-        <div class="line-total">${unavailable ? '—' : UL.formatINR(l.linePaise)}</div>
+        <div class="line-total">${l.issue ? '—' : UL.formatINR(l.linePaise)}</div>
         <button class="link-btn" type="button" data-action="remove" data-key="${e(l.key)}" aria-label="Remove ${e(p.name)}">Remove</button>
       </div>
     </div>`;
   };
 
-  P.totalsBox = (t, { cta = true } = {}) => `<div class="summary">
+  P.cartError = () => P.state({
+    error: true, emoji: '🎁', title: 'We couldn’t load your box',
+    text: 'Check your connection and try again to see your saved gifts.',
+    actions: '<button type="button" class="btn btn-primary" data-action="retry-cart">Try again</button>',
+  });
+  const emptyBox = () => P.state({
+    emoji: '🎁', title: 'Your box is empty', text: 'Start with a favourite or explore the gift collection.',
+    actions: '<a class="btn btn-primary btn-sm" href="#/shop" data-action="drawer-close">Shop gifts</a><a class="btn btn-ghost btn-sm" href="#/favourites" data-action="drawer-close">My favourites</a>',
+  });
+
+  function priceRows(t, lines) {
+    const count = lines.reduce((n, l) => n + (l.issue ? 0 : l.qty), 0);
+    const shipping = !count ? '—' : t.shippingPaise === 0 ? 'Free' : UL.formatINR(t.shippingPaise);
+    return `<div class="price-rows">
+      ${lines.some(l => l.issue) ? '<p class="line-warn">Totals exclude items that need attention.</p>' : ''}
+      <div class="sum-row"><span>Subtotal (${count} ${count === 1 ? 'item' : 'items'})</span><strong>${UL.formatINR(t.subtotalPaise)}</strong></div>
+      <div class="sum-row"><span>Shipping</span><strong>${shipping}</strong></div>
+      <div class="sum-row total" aria-live="polite"><span>Total</span><strong>${UL.formatINR(t.totalPaise)}</strong></div>
+    </div>`;
+  }
+
+  P.totalsBox = (t, lines) => `<div class="summary">
       <h2>Order summary</h2>
-      <div class="sum-row"><span>Subtotal</span><strong>${UL.formatINR(t.subtotalPaise)}</strong></div>
-      <div class="sum-row"><span>Shipping (${e(UL.config.shipping.coverage)})</span><strong>${t.subtotalPaise === 0 ? '—' : t.shippingPaise === 0 ? 'Free' : UL.formatINR(t.shippingPaise)}</strong></div>
-      <div class="sum-row total"><span>Total</span><span>${UL.formatINR(t.totalPaise)}</span></div>
-      <p class="hint">Prices, shipping and the total are calculated by our server from your saved box.</p>
-      ${cta ? (t.canCheckout ? '<a class="btn btn-primary btn-block" href="#/checkout">Continue to checkout</a>' : '<button class="btn btn-primary btn-block" type="button" disabled title="Fix the items marked above first">Continue to checkout</button>') : ''}
+      ${priceRows(t, lines)}
+      ${t.canCheckout ? '<a class="btn btn-primary btn-block" href="#/checkout">Continue to checkout</a>' : '<button class="btn btn-primary btn-block" type="button" disabled title="Fix the items marked above first">Continue to checkout</button>'}
     </div>`;
 
   P.drawerBody = () => {
@@ -91,13 +109,12 @@
     if (!UL.auth.user()) {
       return `<div class="drawer-body">${P.state({ emoji: '🎁', title: 'Log in to see your box', text: 'Your box is saved to your account, so you can pick it up on any device.', actions: '<a class="btn btn-primary btn-sm" href="#/login?next=cart" data-action="drawer-close">Log in</a><a class="btn btn-ghost btn-sm" href="#/register?next=cart" data-action="drawer-close">Create account</a>' })}</div>`;
     }
-    if (!lines.length) {
-      return `<div class="drawer-body">${P.state({ emoji: '🎁', title: 'Your box is empty', text: 'Add something cute and make someone’s day.', actions: '<a class="btn btn-primary btn-sm" href="#/shop" data-action="drawer-close">Start gifting</a>' })}</div>`;
+    if (UL.cart.readFailed() || !lines.length) {
+      return `<div class="drawer-body">${UL.cart.readFailed() ? P.cartError() : emptyBox()}</div>`;
     }
     return `<div class="drawer-body">${lines.map(P.cartLine).join('')}</div>
       <div class="drawer-foot">
-        <div class="sum-row"><span>Subtotal</span><strong>${UL.formatINR(t.subtotalPaise)}</strong></div>
-        <p class="hint" style="margin-top:0">Shipping and total are shown at checkout.</p>
+        ${priceRows(t, lines)}
         <div style="display:grid;gap:.5rem;margin-top:.6rem">${t.canCheckout ? '<a class="btn btn-primary" href="#/checkout" data-action="drawer-close">Checkout</a>' : '<button class="btn btn-primary" type="button" disabled>Checkout</button>'}<a class="btn btn-ghost btn-sm" href="#/cart" data-action="drawer-close">View full cart</a></div>
       </div>`;
   };
@@ -575,6 +592,7 @@
     if (!UL.auth.user()) {
       return { title: 'Your box — Unbox Love', html: `<div class="page-head"><div class="container"><h1>Your gift box</h1></div></div><div class="container" style="padding:2.5rem 0 4rem">${P.state({ emoji: '🎁', title: 'Log in to see your box', text: 'Your box is saved to your account, so it follows you across devices.', actions: '<a class="btn btn-primary" href="#/login?next=cart">Log in</a><a class="btn btn-ghost" href="#/register?next=cart">Create account</a>' })}</div>` };
     }
+    if (UL.cart.readFailed()) return { title: 'Your box — Unbox Love', html: `<div class="container auth-wrap">${P.cartError()}</div>` };
     const lines = UL.cart.lines();
     const t = UL.cart.totals();
     return {
@@ -582,8 +600,8 @@
       html: `<div class="page-head"><div class="container"><h1>Your gift box</h1><p>${lines.length ? 'Review your picks before checkout.' : 'Nothing in here yet.'}</p></div></div>
       <div class="container">${lines.length ? `<div class="cart-layout">
         <div><div class="cart-lines">${lines.map(P.cartLine).join('')}</div><p style="margin-top:1rem"><button class="link-btn" type="button" data-action="clear-cart">Empty the box</button></p></div>
-        <aside aria-label="Order summary">${P.totalsBox(t)}</aside></div>`
-        : `<div style="padding:2.5rem 0 4rem">${P.state({ emoji: '🎁', title: 'Your box is empty', text: 'Add something cute and make someone’s day.', actions: '<a class="btn btn-primary" href="#/shop">Start gifting</a><a class="btn btn-ghost" href="#/customize">Customise a hamper</a>' })}</div>`}
+        <aside aria-label="Order summary">${P.totalsBox(t, lines)}</aside></div>`
+        : `<div style="padding:2.5rem 0 4rem">${emptyBox()}<p class="center"><a href="#/customize">Customise a hamper</a></p>${UL.discovery.historyHTML()}</div>`}
       </div>`,
     };
   };
@@ -595,8 +613,8 @@
     if (!user) {
       return { title: 'Checkout — Unbox Love', html: `<div class="container auth-wrap">${P.state({ emoji: '💌', title: 'Log in to check out', text: 'Browsing is open to everyone, but we need an account to place an order and track it for you.', actions: '<a class="btn btn-primary" href="#/login?next=checkout">Log in</a><a class="btn btn-ghost" href="#/register?next=checkout">Create account</a>' })}</div>` };
     }
-    if (!lines.length) {
-      return { title: 'Checkout — Unbox Love', html: `<div class="container" style="padding:3rem 0">${P.state({ emoji: '🎁', title: 'Your box is empty', text: 'Add a gift first, then come back to check out.', actions: '<a class="btn btn-primary" href="#/shop">Shop gifts</a>' })}</div>` };
+    if (UL.cart.readFailed() || !lines.length) {
+      return { title: 'Checkout — Unbox Love', html: `<div class="container auth-wrap">${UL.cart.readFailed() ? P.cartError() : emptyBox()}</div>` };
     }
     const t = UL.cart.totals();
     const unavailable = lines.some((l) => l.issue);
@@ -608,10 +626,8 @@
           <details ${window.matchMedia('(max-width: 1020px)').matches ? '' : 'open'}>
           <summary>Order summary <strong>${UL.formatINR(t.totalPaise)}</strong></summary>
           ${lines.map((l) => `<div class="mini-line"><span>${e(l.product ? l.product.name : 'Item')} × ${l.qty}</span><strong>${l.issue ? '—' : UL.formatINR(l.linePaise)}</strong></div>`).join('')}
-          <div class="sum-row" style="border-top:1px solid var(--line);margin-top:.6rem"><span>Subtotal</span><strong>${UL.formatINR(t.subtotalPaise)}</strong></div>
-          <div class="sum-row"><span>Shipping</span><strong>${t.shippingPaise === 0 ? 'Free' : UL.formatINR(t.shippingPaise)}</strong></div>
-          <div class="sum-row total"><span>Total</span><span>${UL.formatINR(t.totalPaise)}</span></div>
-          <p class="hint">If your cart or prices change, you must review the updated total before continuing.</p>
+          ${priceRows(t, lines)}
+          <a class="edit-box" href="#/cart">Edit your box</a>
           </details>
         </aside>
         <form class="form-card" data-form="checkout" novalidate>
@@ -628,24 +644,26 @@
           ${unavailable ? '<div class="mock-banner" style="background:#FDECEF;border-color:#F0B9C3;color:#7A1F31" role="alert">Some items in your box need attention. Please fix them in your <a href="#/cart">cart</a>.</div>' : ''}
           <h2 style="font-size:1.35rem">Contact</h2>
           <div class="form-grid">
-            ${UL.field({ name: 'fullName', label: 'Full name', required: true, value: user.name, autocomplete: 'name' })}
+            ${UL.field({ name: 'fullName', label: 'Full name', required: true, value: user.name, autocomplete: 'name', attrs: 'enterkeyhint="next"' })}
             ${UL.field({ name: 'phone', label: 'Mobile number', required: true, type: 'tel', autocomplete: 'tel', attrs: 'enterkeyhint="next"', placeholder: '98765 43210', hint: 'For delivery updates. 10 digits, starting 6–9.' })}
           </div>
           <h2 style="font-size:1.35rem;margin-top:.6rem">Delivery address</h2>
           <div class="form-grid">
-            <div class="full">${UL.field({ name: 'line1', label: 'Address line 1', required: true, autocomplete: 'address-line1' })}</div>
-            <div class="full">${UL.field({ name: 'line2', label: 'Address line 2 / landmark', autocomplete: 'address-line2' })}</div>
+            <div class="full">${UL.field({ name: 'line1', label: 'Address line 1', required: true, autocomplete: 'address-line1', placeholder: 'House or flat number, street and area' })}</div>
+            <div class="full">${UL.field({ name: 'line2', label: 'Address line 2 / landmark', autocomplete: 'address-line2', placeholder: 'Nearby landmark (optional)' })}</div>
             ${UL.field({ name: 'city', label: 'City', required: true, autocomplete: 'address-level2' })}
             ${UL.field({ name: 'state', label: 'State / UT', required: true, options: [['', 'Select…'], ...STATES], autocomplete: 'address-level1' })}
-            ${UL.field({ name: 'pin', label: 'PIN code', required: true, attrs: 'inputmode="numeric" maxlength="6" enterkeyhint="done"', autocomplete: 'postal-code', hint: 'We deliver Pan India — 6-digit PIN.' })}
+            ${UL.field({ name: 'pin', label: 'PIN code', required: true, attrs: 'inputmode="numeric" enterkeyhint="done"', autocomplete: 'postal-code', placeholder: '226001', hint: 'Enter the 6-digit delivery PIN.' })}
           </div>
           <div class="note-box policy"><strong>Cancellation, returns &amp; refunds.</strong> Change-of-mind cancellations, returns and refunds aren’t offered after purchase. This does not affect your rights under applicable Indian consumer law; damaged, defective, incorrect, misdescribed or late orders are reviewed. <a href="#/policy/refunds" target="_blank" rel="noopener">Read the full policy</a> <em>(draft)</em>.</div>
           <label class="check" data-field="ack"><input type="checkbox" name="ack" id="f-ack" required aria-describedby="f-ack-err"><span>I have read and accept the cancellation, return &amp; refund policy (version <code>${e(UL.config.policyVersion)}</code>).</span></label>
           <p class="field-error" id="f-ack-err" role="alert"></p>
           <p class="field-error" data-form-error role="alert"></p>
+          <a href="#/account" target="_blank" rel="noopener" data-check-orders hidden>Check order history</a>
           <button class="btn btn-primary btn-block" type="submit" ${unavailable || !t.canCheckout ? 'disabled' : ''}>Place order — ${UL.formatINR(t.totalPaise)}</button>
         </form>
       </div></div>`,
+      mount(root) { UL.checkout.mount(root.querySelector('[data-form="checkout"]')); },
     };
   };
 })();

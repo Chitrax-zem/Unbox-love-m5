@@ -740,3 +740,18 @@ table.t { width: 100%; border-collapse: collapse; font-size: .92rem; min-width: 
 .buy-row [hidden] { display: none; }
 .buy-row .full-box { width: 100%; }
 .toast-added span:nth-child(2) { overflow-wrap: anywhere; }
+
+/* Show the same delivery cost in the drawer, box and checkout. */
+.price-rows .sum-row { gap: .6rem; flex-wrap: wrap; }
+.price-rows .line-warn { margin: .25rem 0; }
+.drawer-foot .sum-row { padding-block: .15rem; }
+.drawer-foot .sum-row.total { margin-top: .25rem; padding-top: .4rem; }
+.checkout-layout .price-rows { border-top: 1px solid var(--line); margin-top: .6rem; }
+.edit-box, [data-check-orders]:not([hidden]) { display: inline-block; padding-block: .65rem; color: var(--maroon); font-weight: 700; text-decoration: underline; }
+.checkout-layout .review-change { color: var(--maroon); font-weight: 700; margin: .3rem 0; }
+.checkout-layout [data-form-error] { scroll-margin-top: 7rem; }
+@media (max-height: 460px) {
+  .drawer-foot .price-rows { font-size: .84rem; }
+  .drawer-foot .sum-row { padding-block: 0; }
+  .drawer-foot .sum-row.total { font-size: 1rem; margin-top: .12rem; padding-top: .12rem; }
+}

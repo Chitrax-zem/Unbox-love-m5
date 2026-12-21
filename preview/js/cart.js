@@ -21,12 +21,13 @@
 
   let view = null; // CartView | null
   let account = null;
+  let readFailed = false;
   let generation = 0;
   let queue = Promise.resolve();
   const customer = () => { const u = UL.auth.user(); return u && u.role === 'customer' ? u.id : null; };
   const syncAccount = () => {
     const id = customer();
-    if (id !== account) { account = id; generation++; view = null; queue = Promise.resolve(); }
+    if (id !== account) { account = id; generation++; view = null; readFailed = false; queue = Promise.resolve(); }
     return id;
   };
   const valid = (id, gen) => syncAccount() === id && generation === gen;
@@ -44,7 +45,7 @@
     };
   };
 
-  const perform = (request, silent = false) => {
+  const perform = (request, silent = false, reading = false) => {
     const id = syncAccount(), gen = generation;
     if (!id) return Promise.resolve({ ok: false, needsLogin: true, reason: 'Please log in to use your box.' });
     const task = queue.then(async () => {
@@ -53,11 +54,15 @@
       if (!valid(id, gen)) return stale();
       if (r.stale) return r;
       if (r.ok && apply(r.data)) {
-
+        readFailed = false;
         if (!silent) UL.emit('cart');
         return { ok: true };
       }
-      if (r.status === 401) { view = null; if (!silent) UL.emit('cart'); }
+      if (r.status === 401) view = null;
+      if (reading || r.status === 401) {
+        readFailed = true;
+        if (!silent) UL.emit('cart');
+      }
       return { ok: false, status: r.status, code: r.error?.code, reason: r.error?.message || 'Could not refresh your box.' };
     });
     queue = task.catch(() => {});
@@ -65,12 +70,13 @@
   };
 
   UL.cart = {
+    readFailed() { syncAccount(); return readFailed; },
     async load({ silent = false } = {}) {
       if (!syncAccount()) { if (!silent) UL.emit('cart'); return { ok: true }; }
-      return perform(() => UL.net.get('/api/cart'), silent);
+      return perform(() => UL.net.get('/api/cart'), silent, true);
     },
     reset({ silent = false } = {}) {
-      generation++; view = null; account = customer(); queue = Promise.resolve();
+      generation++; view = null; readFailed = false; account = customer(); queue = Promise.resolve();
       if (!silent) UL.emit('cart');
     },
     async add(productId, qty = 1) {

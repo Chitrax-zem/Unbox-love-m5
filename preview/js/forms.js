@@ -224,62 +224,171 @@
   let idemKey = null;
   const newKey = () => (window.crypto && crypto.randomUUID ? crypto.randomUUID().replace(/-/g, '') : (Date.now().toString(36) + Math.random().toString(36).slice(2) + 'xxxxxxxxxxxxxxxx').slice(0, 32));
 
-  UL.forms.checkout = async (form) => {
-    const f = Object.fromEntries(new FormData(form));
-    const errors = {};
-    if (String(f.fullName || '').trim().length < 2) errors.fullName = 'Please enter the recipient’s name.';
-    const phone = String(f.phone || '').replace(/[\s-]/g, '').replace(/^(\+91|91|0)(?=\d{10}$)/, '');
-    if (!/^[6-9]\d{9}$/.test(phone)) errors.phone = 'Enter a valid 10-digit Indian mobile number.';
-    if (String(f.line1 || '').trim().length < 5) errors.line1 = 'Enter the street address.';
-    if (String(f.city || '').trim().length < 2) errors.city = 'Enter the city.';
-    if (!UL.STATES.includes(f.state)) errors.state = 'Select the state or UT.';
-    if (!/^[1-9]\d{5}$/.test(String(f.pin || '').trim())) errors.pin = 'Enter a valid 6-digit PIN code.';
-    const ack = form.querySelector('#f-ack');
-    const ackErr = form.querySelector('#f-ack-err');
-    ackErr.textContent = '';
-    form.querySelector('[data-field=ack]').classList.toggle('invalid', !ack.checked);
-    formError(form, '');
-    const ok = UL.showErrors(form, errors);
-    if (!ack.checked) ackErr.textContent = 'Please tick to confirm you’ve read the policy.';
-    if (!ok || !ack.checked) { if (ok) ack.focus(); return; }
-    if (UL.cart.lines().some((l) => l.issue)) { formError(form, 'Some items in your box need attention. Please fix them in your cart first.'); return; }
+  const addressFields = ['fullName', 'phone', 'line1', 'line2', 'city', 'state', 'pin'];
+  const cartConflicts = new Set(['checkout_quote_changed', 'cart_has_issues', 'cart_empty',
+    'cart_changed', 'insufficient_stock', 'product_unavailable']);
+  let submitting = false;
+  let pendingRefresh = null;
+  UL.on('auth', () => { idemKey = null; });
 
-    // Send the displayed quote for comparison only.
-// The server remains authoritative for all prices.
-    let reviewedQuote;
-    try {
-      reviewedQuote = JSON.parse(f.reviewedQuote);
-    } catch {
-      formError(form, 'Please return to your cart and review your total.');
-      return;
+  function delivery(form) {
+    const values = {};
+    for (const key of addressFields) values[key] = form.elements[key].value.trim();
+    values.phone = values.phone.replace(/[\s-]/g, '').replace(/^(\+91|91|0)(?=\d{10}$)/, '');
+    values.pin = values.pin.replace(/\s/g, '');
+    return values;
+  }
+
+  function deliveryErrors(f) {
+    const errors = {};
+    function check(key, min, max, message) {
+      if (f[key].length < min) errors[key] = message;
+      else if (f[key].length > max) errors[key] = 'Use at most ' + max + ' characters.';
+      else if (/[\u0000-\u001f<>]/.test(f[key])) errors[key] = 'Remove angle brackets or control characters.';
     }
-    idemKey = idemKey || newKey();
-    const body = {
-      idempotencyKey: idemKey, name: f.fullName.trim(), phone, reviewedQuote,
-      address: { line1: f.line1.trim(), line2: (f.line2 || '').trim(), city: f.city.trim(), state: f.state, pincode: f.pin.trim() },
-    };
-    busy(form, true, 'Placing your order…');
-    const r = await UL.net.post('/api/checkout', body);
-    busy(form, false);
-    if (!r.ok) {
-      if (r.status === 401) { UL.auth.signOut(); return; }
-      const map = { name: ['fullName', 'Name'], phone: ['phone', 'Mobile number'], 'address.line1': ['line1', 'Address'], 'address.line2': ['line2', 'Address line 2'], 'address.city': ['city', 'City'], 'address.state': ['state', 'State'], 'address.pincode': ['pin', 'PIN code'] };
-      const fieldErrs = UL.problemsToErrors(r.error, map);
-      if (Object.keys(fieldErrs).length) UL.showErrors(form, fieldErrs); else formError(form, r.error.message);
-      if (r.status === 409) {
-        idemKey = null;
-        await UL.cart.load();
-        if (r.error.code === 'checkout_quote_changed') {
-          UL.toast('Your cart or prices changed. Please review your updated box.', 'info');
-          location.hash = '#/cart';
-        }
+    check('fullName', 2, 80, 'Enter the recipient’s full name.');
+    if (!/^[6-9]\d{9}$/.test(f.phone)) errors.phone = 'Enter a valid 10-digit Indian mobile number.';
+    check('line1', 5, 120, 'Enter the house number and street or area (at least 5 characters).');
+    check('line2', 0, 120);
+    check('city', 2, 60, 'Enter the city or town.');
+    if (!UL.STATES.includes(f.state)) errors.state = 'Select the state or UT.';
+    if (!/^[1-9]\d{5}$/.test(f.pin)) errors.pin = 'Enter 6 digits. A PIN cannot start with zero.';
+    return errors;
+  }
+
+  function showField(control, message) {
+    control.closest('[data-field]').classList.toggle('invalid', !!message);
+    if (message) control.setAttribute('aria-invalid', 'true');
+    else control.removeAttribute('aria-invalid');
+    control.form.querySelector('#' + control.id + '-err').textContent = message || '';
+  }
+
+  UL.checkout = {
+    mount(form) {
+      form.dataset.customer = UL.auth.user()?.id;
+      function validate({ target, type }) {
+        if (type === 'input' && !target.hasAttribute('aria-invalid')) return;
+        if (addressFields.includes(target.name)) showField(target, deliveryErrors(delivery(form))[target.name]);
+        if (target.name === 'ack' && target.checked) showField(target, '');
       }
+      form.addEventListener('focusout', validate);
+      form.addEventListener('input', validate);
+    },
+
+    async refresh(root) {
+      if (submitting) { pendingRefresh = root; return; }
+      const form = root.querySelector('[data-form="checkout"]');
+      const customer = UL.auth.user()?.id;
+      // Keep only editable fields across this render. Never copy the quote or consent.
+      if (form && form.dataset.customer === customer && UL.cart.readFailed()) {
+        // Keep the draft in the current form while the latest quote is unavailable.
+        form.hidden = true;
+        form.elements.ack.checked = false;
+        form.querySelector('[type=submit]').disabled = true;
+        const aside = root.querySelector('.checkout-layout aside');
+        aside.innerHTML = UL.parts.cartError();
+        if (!UL.drawer.isOpen()) aside.querySelector('button').focus();
+        return;
+      }
+      const fields = form && form.dataset.customer === customer && addressFields.map(key => [key, form.elements[key].value]);
+      await UL.router.refresh();
+      const next = root.querySelector('[data-form="checkout"]');
+      if (!fields || !next || !customer || customer !== UL.auth.user()?.id) return;
+      for (const [key, value] of fields) next.elements[key].value = value;
+      const details = root.querySelector('.checkout-layout details');
+      details.open = true;
+      details.querySelector('summary').insertAdjacentHTML('afterend', '<p class="review-change" role="status">Your box changed. Review the items and total before confirming again.</p>');
+      if (!UL.drawer.isOpen()) details.querySelector('summary').focus();
+    },
+  };
+
+  UL.forms.checkout = async (form) => {
+    const button = form.querySelector('[type=submit]');
+    const customer = UL.auth.user()?.id;
+    if (submitting || form.hidden || button.disabled || !customer || form.dataset.customer !== customer || !form.isConnected) return;
+    const f = delivery(form);
+    const ack = form.elements.ack;
+    const ok = UL.showErrors(form, deliveryErrors(f));
+    showField(ack, ack.checked ? '' : 'Please confirm you’ve read the policy.');
+    if (!ok || !ack.checked) { if (ok) ack.focus(); return; }
+    if (UL.cart.readFailed() || !UL.cart.totals().canCheckout || UL.cart.lines().some(l => l.issue)) {
+      formError(form, 'Please return to your cart to review your items.');
       return;
     }
-    idemKey = null;
-    await UL.cart.load();
-    UL.toast('Order created. Check your order page for its current status.', 'info');
-    location.hash = '#/order/' + encodeURIComponent(r.data.order.id);
+
+    // The server compares the displayed quote with current prices before creating an order.
+    let reviewedQuote;
+    try { reviewedQuote = JSON.parse(form.elements.reviewedQuote.value); }
+    catch { formError(form, 'Please return to your cart and review your total.'); return; }
+    const key = idemKey || newKey();
+    idemKey = key;
+    const body = {
+      idempotencyKey: key, name: f.fullName, phone: f.phone, reviewedQuote,
+      address: { line1: f.line1, line2: f.line2, city: f.city, state: f.state, pincode: f.pin },
+    };
+    const history = form.querySelector('[data-check-orders]');
+    history.hidden = true;
+    submitting = true;
+    busy(form, true, 'Placing your order…');
+    const controls = [...form.querySelectorAll('input, select')];
+    controls.forEach(control => { control.disabled = true; });
+    let blocked = false;
+    try {
+      const r = await UL.net.post('/api/checkout', body);
+      if (customer !== UL.auth.user()?.id || idemKey !== key) return;
+      if (r.ok && r.data?.order?.id) {
+        idemKey = null;
+        blocked = true;
+        if (form.isConnected) {
+          UL.toast('Order created. Check your order page for its current status.', 'info');
+          location.hash = '#/order/' + encodeURIComponent(r.data.order.id);
+        }
+        await UL.cart.load();
+        return;
+      }
+      if (r.status === 401) { idemKey = null; await UL.auth.signOut(); return; }
+      const code = r.error?.code;
+      if (cartConflicts.has(code)) {
+        idemKey = null;
+        blocked = true;
+        await UL.cart.load();
+        return;
+      }
+      if (!form.isConnected) return;
+      if (['checkout_attempt_closed', 'payment_unavailable', 'idempotency_conflict'].includes(code)) {
+        blocked = true;
+        idemKey = null;
+        formError(form, r.error.message);
+        history.hidden = false;
+        await UL.cart.load({ silent: true });
+      } else if (r.ok || !r.status || (r.status >= 500 && code !== 'payments_not_configured')) {
+        // A lost response can hide a successful order. Only retry on an explicit tap, with the same key.
+        formError(form, code === 'payment_setup_pending' ? r.error.message :
+          'We couldn’t confirm your order. Check your order history first. If it’s missing, retry here with the same details.');
+        history.hidden = false;
+      } else {
+        const map = { name: ['fullName', 'Name'], phone: ['phone', 'Mobile number'], 'address.line1': ['line1', 'Address'], 'address.line2': ['line2', 'Address line 2'], 'address.city': ['city', 'City'], 'address.state': ['state', 'State'], 'address.pincode': ['pin', 'PIN code'] };
+        const fieldErrs = UL.problemsToErrors(r.error, map);
+        if (Object.keys(fieldErrs).length) {
+          controls.forEach(control => { control.disabled = false; });
+          UL.showErrors(form, fieldErrs);
+        } else formError(form, r.error.message);
+      }
+    } finally {
+      submitting = false;
+      const root = pendingRefresh;
+      pendingRefresh = null;
+      if (root && form.isConnected && customer === UL.auth.user()?.id && location.hash.split('?')[0] === '#/checkout') {
+        await UL.checkout.refresh(root);
+      }
+      controls.forEach(control => { control.disabled = false; });
+      busy(form, false);
+      button.disabled = blocked;
+      if (blocked && form.isConnected && !history.hidden) button.textContent = 'Review order history first';
+      if (form.isConnected && form.querySelector('[data-form-error]').textContent) {
+        form.querySelector('[data-form-error]').scrollIntoView({ block: 'nearest' });
+      }
+    }
   };
 
   /* ---------- pay an order: Razorpay Checkout, TEST MODE ONLY ---------- */

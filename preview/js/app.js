@@ -376,6 +376,13 @@
     skip(el, ev) { ev.preventDefault(); $app.focus(); $app.scrollIntoView({ block: 'start' }); },
     'scroll-top'() { window.scrollTo({ top: 0, behavior: UL.reduceMotion() ? 'auto' : 'smooth' }); },
     'reload-route'() { render(); },
+    async 'retry-cart'(el) {
+      if (el.disabled) return;
+      el.disabled = true;
+      el.textContent = 'Loading…';
+      try { await UL.cart.load(); }
+      finally { el.disabled = false; el.textContent = 'Try again'; }
+    },
     'otp-resend'(el) { if (!el.disabled) UL.forms.resendOtp(el.form); },
     'otp-back'(el) { if (!el.disabled) render(); },
     async 'refresh-session'(el) {
@@ -439,6 +446,8 @@
     if (!booting && current && current.viewName === 'cart') {
       const focus = captureCartFocus($app);
       UL.router.refresh().then(focus);
+    } else if (!booting && current?.viewName === 'checkout' && parseHash().path === '/checkout') {
+      UL.checkout.refresh($app);
     }
   });
   UL.on('auth', async () => {
