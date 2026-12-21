@@ -164,7 +164,7 @@
       <div class="container" style="padding:2rem 0 4rem"><div class="checkout-layout">
         <div>
           ${payNote ? `<div class="note-box">${payNote}</div>` : ''}
-          <div class="cart-lines">${o.items.map((i) => `<div class="line"><div class="line-img">${i.image && i.image.url ? `<img class="photo" src="${e(i.image.url)}" alt="${e(i.image.alt || i.name)}" loading="lazy">` : UL.art.hamper({})}</div><div><h3>${e(i.name)}</h3><div class="meta">${UL.formatINR(i.unitPricePaise)} × ${i.quantity}</div></div><div class="line-side"><div class="line-total">${UL.formatINR(i.lineTotalPaise)}</div></div></div>`).join('')}</div>
+          <div class="cart-lines">${o.items.map((i) => `<div class="line"><div class="line-img">${UL.artFor({ images: [i.image], name: i.name }, null, 'thumb')}</div><div><h3>${e(i.name)}</h3><div class="meta">${UL.formatINR(i.unitPricePaise)} × ${i.quantity}</div></div><div class="line-side"><div class="line-total">${UL.formatINR(i.lineTotalPaise)}</div></div></div>`).join('')}</div>
           <h2 style="margin-top:1.6rem;font-size:1.35rem">Delivery</h2>
           <p>${e(o.customer.name)} · ${e(o.customer.phone)}<br>${e(a.line1)}${a.line2 ? ', ' + e(a.line2) : ''}<br>${e(a.city)}, ${e(a.state)} ${e(a.pincode)}</p>
           ${o.refund && o.refund.status !== 'not_required' ? `<section class="note-box" aria-label="Refund information">

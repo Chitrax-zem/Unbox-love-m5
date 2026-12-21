@@ -57,7 +57,7 @@
     const unavailable = l.issue === 'unavailable';
     const maxed = !unavailable && l.qty >= Math.min(p.stock, UL.config.maxQtyPerLine);
     return `<div class="line">
-      <a class="line-img" href="#/product/${e(p.slug)}" tabindex="-1" aria-hidden="true">${UL.artFor(p)}</a>
+      <a class="line-img" href="#/product/${e(p.slug)}" tabindex="-1" aria-hidden="true">${UL.artFor(p, null, 'thumb')}</a>
       <div>
         <h3><a href="#/product/${e(p.slug)}">${e(p.name)}</a></h3>
         <div class="meta">${P.variantText(l.variant) || '&nbsp;'}</div>
@@ -133,7 +133,7 @@
     const featured = pub.filter((p) => p.featured).slice(0, 4);
     const fresh = pub.filter((p) => p.isNew).slice(0, 4);
     const cats = UL.db.categories.filter((c) => c.visible).sort((a, b) => a.order - b.order);
-    const tiles = pub.slice(0, 6).map((p) => `<div>${UL.artFor(p)}</div>`).join('');
+    const tiles = pub.slice(0, 6).map((p) => `<div>${UL.artFor(p, null, 'tile')}</div>`).join('');
     const handle = UL.config.brand.instagramHandle;
 
     return {
@@ -145,7 +145,7 @@
       <section class="section" aria-labelledby="cats-h">
         <div class="container">
           ${sectionHead('Shop by category', '<span id="cats-h">Find the perfect little something</span>')}
-          <div class="grid-cats">${cats.map((c, i) => `<a class="cat-tile reveal" style="--d:${i * 70}ms" href="#/shop?cat=${e(c.slug)}"><div class="cat-art">${UL.artFor({ art: c.art, name: c.name, images: UL.categoryImages(c.slug) })}</div><span class="cat-name">${e(c.name)}</span></a>`).join('')}</div>
+          <div class="grid-cats">${cats.map((c, i) => `<a class="cat-tile reveal" style="--d:${i * 70}ms" href="#/shop?cat=${e(c.slug)}"><div class="cat-art">${UL.artFor({ art: c.art, name: c.name, images: UL.categoryImages(c.slug) }, null, 'category')}</div><span class="cat-name">${e(c.name)}</span></a>`).join('')}</div>
         </div>
       </section>
 
@@ -430,7 +430,7 @@
     const d = p.details || {};
     const rows = [['Materials', d.materials], ['Dimensions', d.dimensions], ['What’s inside', d.contents], ['Care', d.care]].filter(([, v]) => v);
     return `
-      <div class="pdp-media">${UL.artFor(p, null, true)}</div>
+      <div class="pdp-media">${UL.artFor(p, null, 'detail')}</div>
       <div data-pdp data-id="${e(p._id)}">
         <p class="eyebrow"><a href="#/shop?cat=${e(cat.slug)}" style="color:inherit">${e(cat.name)}</a></p>
         <h1>${e(p.name)}</h1>
@@ -471,7 +471,7 @@
         const known = recent && UL.db.products.find(x => x.status === 'published' && x.slug === ctx.params.slug);
         if (known) {
           box.innerHTML = `<div class="pdp" aria-busy="true">
-            <div class="pdp-media">${UL.artFor(known, null, true)}</div>
+            <div class="pdp-media">${UL.artFor(known, null, 'detail')}</div>
             <div><h1>${e(known.name)}</h1><p role="status">Checking price and availability…</p></div>
           </div>`;
         }
