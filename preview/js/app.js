@@ -335,7 +335,13 @@
 
         UL.toast(r.on ? 'Saved to favourites' : 'Removed from favourites');
         if (current?.viewName === 'favourites') {
+          const buttons = () => [...$app.querySelectorAll('[data-action="wish"]')];
+          const index = buttons().indexOf(el);
           await UL.router.refresh();
+          if (current?.viewName === 'favourites') {
+            const remaining = buttons();
+            (remaining[Math.min(index, remaining.length - 1)] || $app.querySelector('.state a'))?.focus({ preventScroll: true });
+          }
         } else {
           // A product can appear in multiple sections on the same page.
           $app.querySelectorAll('button.wish').forEach(button => {
@@ -353,6 +359,33 @@
     async 'qty-dec'(el) { const r = await UL.cart.adjustQty(el.dataset.key, -1); if (!r.ok) UL.toast(r.reason, 'error'); },
     async remove(el) { const r = await UL.cart.remove(el.dataset.key); UL.toast(r.ok ? 'Removed from your box' : r.reason, r.ok ? 'info' : 'error'); },
     async 'clear-cart'() { const r = await UL.cart.clear(); UL.toast(r.ok ? 'Your box is empty' : r.reason, r.ok ? 'info' : 'error'); },
+    async 'copy-number'(el) {
+      try {
+        await navigator.clipboard.writeText(el.dataset.number);
+        UL.toast('Order number copied', 'info');
+      } catch {
+        const range = document.createRange();
+        el.textContent = el.dataset.number;
+        range.selectNodeContents(el);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        UL.toast('Select Copy to save the order number.', 'info');
+      }
+    },
+    async 'refresh-order'(el) {
+      if (el.disabled) return;
+      el.disabled = true;
+      el.textContent = 'Checking…';
+      await UL.router.refresh();
+      $app.querySelector('[data-action="refresh-order"]')?.focus({ preventScroll: true });
+    },
+    async 'retry-favourites'(el) {
+      if (el.disabled) return;
+      el.disabled = true;
+      await UL.wish.load();
+      if (el.isConnected) await UL.router.refresh();
+    },
     async 'pay-order'(el) { await UL.payOrder(el); },
     async 'copy-enquiry'(el) {
       const t = document.getElementById('enq-text');

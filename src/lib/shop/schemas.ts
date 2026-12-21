@@ -65,7 +65,7 @@ const intParam = (v: string | null, def: number, min: number, max: number): numb
   const n = Number(v);
   return n >= min && n <= max ? n : null;
 };
-export type OrderListParams = { page: number; limit: number; status?: OrderStatus; paymentStatus?: PaymentStatus; refundRequired?: boolean; search?: string };
+export type OrderListParams = { orderNumber?: string; page: number; limit: number; status?: OrderStatus; paymentStatus?: PaymentStatus; refundRequired?: boolean; search?: string };
 
 export function parseOrderListQuery(params: URLSearchParams, admin: boolean): Parsed<OrderListParams> {
   const problems: Problem[] = [];
@@ -74,6 +74,13 @@ export function parseOrderListQuery(params: URLSearchParams, admin: boolean): Pa
   if (page === null) problems.push({ field: 'page', reason: 'must be a whole number from 1 to 1000' });
   if (limit === null) problems.push({ field: 'limit', reason: `must be a whole number from 1 to ${MAX_ORDERS_PAGE_SIZE}` });
   const out: OrderListParams = { page: page ?? 1, limit: limit ?? ORDERS_PAGE_SIZE };
+  if (!admin && params.has('orderNumber')) {
+    const numbers = params.getAll('orderNumber');
+    const number = numbers[0].trim().toUpperCase();
+    if (numbers.length !== 1 || !/^UL-[A-Z0-9]{4,12}$/.test(number)) {
+      problems.push({ field: 'orderNumber', reason: 'must be a single complete order number' });
+    } else out.orderNumber = number;
+  }
   if (admin) {
     const status = params.get('status');
     if (status !== null && status !== '') (ORDER_STATUSES as readonly string[]).includes(status) ? (out.status = status as OrderStatus) : problems.push({ field: 'status', reason: 'is not a valid status' });

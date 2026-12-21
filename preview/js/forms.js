@@ -16,7 +16,7 @@
     else { b.disabled = false; if (b.dataset.label) b.textContent = b.dataset.label; }
   };
   /** Only these in-app destinations are honoured after login (never an arbitrary URL). */
-  const NEXT = { checkout: '#/checkout', cart: '#/cart', account: '#/account', orders: '#/account', favourites: '#/favourites' };
+  const NEXT = { checkout: '#/checkout', cart: '#/cart', account: '#/account', orders: '#/account', track: '#/track', favourites: '#/favourites' };
   const afterAuth = (next) => { location.hash = Object.hasOwn(NEXT, next) ? NEXT[next] : '#/account'; };
 
   /* ---------- customise enquiry: NO backend exists, so nothing is "sent" ---------- */
@@ -200,24 +200,34 @@
 
   /* ---------- track: looks the number up among the signed-in customer's OWN orders ---------- */
   UL.forms.track = async (form) => {
-    const f = Object.fromEntries(new FormData(form));
-    const num = String(f.orderNumber || '').trim().toUpperCase();
-    if (!UL.showErrors(form, /^UL-[A-Z0-9]{4,12}$/.test(num) ? {} : { orderNumber: 'Order numbers look like UL-AB12CD34.' })) return;
+    const userId = UL.auth.user()?.id;
+    if (!userId || form.querySelector('[type=submit]').disabled) return;
+    const input = form.elements.orderNumber;
     const out = document.getElementById('track-result');
-    busy(form, true, 'Looking…');
-    out.innerHTML = '';
-    let found = null; let failed = null;
-    for (let page = 1; page <= 20 && !found; page++) {
-      const r = await UL.net.get('/api/orders?limit=50&page=' + page);
-      if (!r.ok) { failed = r; break; }
-      found = r.data.items.find((o) => o.orderNumber === num) || null;
-      if (page >= (r.data.pagination.totalPages || 0)) break;
+    out.replaceChildren();
+    const code = input.value.trim().toUpperCase().replace(/^UL-/, '');
+    if (!UL.showErrors(form, /^[A-Z0-9]{4,12}$/.test(code) ? {} : { orderNumber: 'Use an order number like UL-AB12CD34.' })) return;
+    const number = 'UL-' + code;
+    input.value = number;
+    input.readOnly = true;
+    busy(form, true, 'Looking up your order…');
+    try {
+      const r = await UL.net.get('/api/orders?limit=1&orderNumber=' + encodeURIComponent(number));
+      if (!form.isConnected || UL.auth.user()?.id !== userId) return;
+      if (!r.ok || !Array.isArray(r.data?.items)) {
+        out.innerHTML = UL.parts.state({ error: true, emoji: '📦', title: 'Couldn’t look that up',
+          text: r.error?.message || 'Try again in a moment.',
+          actions: r.status === 401 ? '<a href="#/login?next=track">Log in again</a>' : '' });
+        return;
+      }
+      const found = r.data.items.find(o => o.orderNumber === number);
+      out.innerHTML = found
+        ? `<div class="form-card"><h2>${e(found.orderNumber)}</h2><p>${UL.orderStatusLabel(found)}</p><a class="btn btn-primary" href="#/order/${encodeURIComponent(found.id)}">View order details</a></div>`
+        : UL.parts.state({ emoji: '🔎', title: 'No order with that number on your account', text: 'Check the number and the account you used to order.' });
+    } finally {
+      input.readOnly = false;
+      busy(form, false);
     }
-    busy(form, false);
-    if (failed) { out.innerHTML = UL.parts.state({ error: true, emoji: '😿', title: 'Couldn’t look that up', text: failed.error.message }); return; }
-    out.innerHTML = found
-      ? `<div class="form-card" style="margin-top:1rem"><h2 style="font-size:1.3rem">${e(found.orderNumber)}</h2><p>${UL.orderStatusLabel(found)}</p><a class="btn btn-primary" href="#/order/${e(found.id)}">View order details</a></div>`
-      : UL.parts.state({ emoji: '🔎', title: 'No order with that number on your account', text: 'We only show orders placed from the account you’re logged in to. Double-check the number, or log in with the account you ordered with.' });
   };
 
   /* ---------- checkout: POST /api/checkout (creates the order; does NOT open any payment) ---------- */

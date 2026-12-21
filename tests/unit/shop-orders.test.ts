@@ -95,6 +95,28 @@ describe('customer orders: ownership', () => {
     assert.deepEqual([order.status, order.paymentStatus, order.items.length, order.canPay], ['pending_payment', 'pending', 1, true]);
     assert.ok(order.reservationExpiresAt);
   });
+  it('looks up a complete order number only within the signed-in customer’s orders', async () => {
+    const w = await shopWorld();
+    const p = w.mem.addProduct({ stock: 9 });
+    const first = await placeOrder(w, w.userA.id, p.id, 1);
+    await placeOrder(w, w.userA.id, p.id, 1);
+    const other = await placeOrder(w, w.userB.id, p.id, 1);
+    const find = (number: string) => h.handleListMyOrders(w.provider, w.request('/api/orders', { who: 'a' }),
+      new URLSearchParams({ orderNumber: number, userId: w.userB.id, limit: '1' }));
+    const own = await find(' ' + first.orderNumber.toLowerCase() + ' ');
+    assert.equal(own.status, 200);
+    const result = own.body as { items: { id: string }[]; pagination: { total: number } };
+    assert.deepEqual(result.items.map(o => o.id), [first.id]);
+    assert.equal(result.pagination.total, 1);
+    const missing = await find('UL-NOSUCH99');
+    assert.equal(missing.status, 200);
+    assert.deepEqual((missing.body as { items: unknown[] }).items, []);
+    assert.deepEqual((await find(other.orderNumber)).body, missing.body);
+    assert.deepEqual((await find(first.orderNumber.slice(0, -1))).body, missing.body);
+    for (const number of ['', 'UL-', 'UL-TEST.*', 'UL-1234567890123']) assert.equal((await find(number)).status, 400);
+    assert.equal((await h.handleListMyOrders(w.provider, w.request('/api/orders', { who: 'a' }),
+      new URLSearchParams('orderNumber=UL-ABCD&orderNumber=UL-EFGH'))).status, 400);
+  });
   it('paging is validated and capped', async () => {
     const w = await shopWorld();
     for (const q of ['page=0', 'page=abc', 'limit=0', 'limit=51', 'page=1001']) assert.equal((await h.handleListMyOrders(w.provider, w.request('/x'), new URLSearchParams(q))).status, 400, q);

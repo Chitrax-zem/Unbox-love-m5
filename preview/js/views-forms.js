@@ -115,7 +115,86 @@
   UL.orderStatusLabel = (o) => `${e(STATUS[o.status] || o.status)} · ${e(PAY[o.paymentStatus] || o.paymentStatus)}`;
   const when = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }); };
 
-  V.account = async () => {
+  const accountPage = (ctx) => {
+    const n = Number(ctx.query?.page);
+    return Number.isInteger(n) && n > 0 && n <= 1000 ? n : 1;
+  };
+  const historyUrl = n => n > 1 ? '#/account?page=' + n : '#/account';
+
+  P.accountNav = active => `<nav class="customer-nav" aria-label="My account">
+    ${[['account', 'gift', 'Orders'], ['favourites', 'heart', 'Favourites'], ['track', 'truck', 'Track order']].map(([route, icon, title]) =>
+      `<a href="#/${route}" ${route === active ? 'aria-current="page"' : ''}>${UL.icon(icon)}<span>${title}</span></a>`).join('')}
+  </nav>`;
+
+  const statusChip = o => {
+    const tone = ['cancelled', 'expired'].includes(o.status) ? 'closed' :
+      o.status === 'pending_payment' ? 'waiting' : o.status === 'delivered' ? 'complete' : 'active';
+    return `<span class="order-chip ${tone}">${e(STATUS[o.status] || o.status)}</span>`;
+  };
+
+  function orderRow(o, page) {
+    const first = o.items[0];
+    const count = o.items.reduce((sum, item) => sum + item.quantity, 0);
+    return `<a class="line order-row" href="#/order/${encodeURIComponent(o.id)}${page > 1 ? '?page=' + page : ''}">
+      <div class="line-img" aria-hidden="true">${first?.image?.url ? UL.artFor({ images: [first.image] }, '', 'thumb') : UL.icon('gift')}</div>
+      <div class="order-info">
+        <div class="meta">${e(o.orderNumber)} · ${when(o.createdAt)}</div>
+        <h3>${e(first?.name || 'Gift box')}${o.items.length > 1 ? ' + ' + (o.items.length - 1) + ' more' : ''}</h3>
+        <div class="order-flags">${statusChip(o)} <span>${e(PAY[o.paymentStatus] || o.paymentStatus)}</span></div>
+      </div>
+      <div class="order-value"><strong>${UL.formatINR(o.totalPaise)}</strong>
+        <span>${count} ${count === 1 ? 'item' : 'items'}</span><span>View order →</span></div>
+    </a>`;
+  }
+
+  async function loadHistory(root, userId, page) {
+    const panel = root.querySelector('#my-orders');
+    const r = await UL.net.get('/api/orders?limit=10&page=' + page);
+    if (!panel.isConnected || userId !== UL.auth.user()?.id) return;
+    panel.setAttribute('aria-busy', 'false');
+    const pg = r.data?.pagination;
+    if (!r.ok || !Array.isArray(r.data?.items) || !Number.isInteger(pg?.total)) {
+      panel.innerHTML = P.state({ error: true, emoji: '📦', title: 'Couldn’t load your orders',
+        text: r.error?.message || 'Please try again.',
+        actions: r.status === 401 ? '<a href="#/login?next=account" class="btn btn-primary">Log in</a>' :
+          '<button class="btn btn-primary btn-sm" type="button" data-action="reload-route">Try again</button>' });
+      return;
+    }
+    root.querySelector('#order-count').textContent = pg.total;
+    if (!r.data.items.length) {
+      panel.innerHTML = pg.total ? P.state({ emoji: '📦', title: 'No orders on this page',
+        text: 'Return to your most recent orders.', actions: '<a href="#/account">Latest orders</a>' }) :
+        P.state({ emoji: '📦', title: 'No orders yet', text: 'Your orders and delivery updates will appear here.',
+          actions: '<a class="btn btn-primary btn-sm" href="#/shop">Start gifting</a>' });
+      return;
+    }
+    const pages = Math.min(1000, pg.totalPages);
+    panel.innerHTML = `<div class="cart-lines">${r.data.items.map(o => orderRow(o, page)).join('')}</div>
+      ${pages > 1 ? `<nav class="order-pages" aria-label="Order history pages">
+        ${page > 1 ? `<a href="${historyUrl(page - 1)}">← Newer</a>` : '<span></span>'}
+        <span>Page ${page} of ${pages}</span>
+        ${page < pages ? `<a href="${historyUrl(page + 1)}">Older →</a>` : '<span></span>'}
+      </nav>` : ''}`;
+  }
+
+  function progress(o) {
+    // Use only recorded milestones. A cancelled or expired order has no future delivery stages.
+    const events = [...(o.history || [])];
+    if (events.at(-1)?.status !== o.status) events.push({ status: o.status });
+    return `<section class="order-progress" aria-label="Order progress">
+      <h2>Order progress</h2><ol>${events.map((event, i) => {
+        const current = i === events.length - 1;
+        return `<li ${current ? 'aria-current="step"' : ''}>
+          <span class="event-marker" aria-hidden="true">${current ? '' : UL.icon('check')}</span>
+          <span>${e(STATUS[event.status] || event.status)}</span>
+          ${event.at ? `<time datetime="${e(event.at)}">${when(event.at)}</time>` : ''}
+        </li>`;
+      }).join('')}</ol>
+    </section>`;
+  }
+
+
+  V.account = (ctx = {}) => {
     const u = UL.auth.user();
     if (!u && UL.auth.loadError) {
       return { title: 'Account — Unbox Love', html: `<div class="container auth-wrap">${P.state({ error: true, emoji: '😿', title: 'Could not check your account', text: UL.auth.loadError, actions: '<button class="btn btn-primary" type="button" data-action="refresh-session">Try again</button>' })}</div>` };
@@ -123,26 +202,25 @@
     if (!u) {
       return { title: 'Account — Unbox Love', html: `<div class="container auth-wrap">${P.state({ emoji: '🎀', title: 'Log in to see your account', text: 'Your profile and orders live here.', actions: '<a class="btn btn-primary" href="#/login?next=account">Log in</a><a class="btn btn-ghost" href="#/register?next=account">Create account</a>' })}</div>` };
     }
-    const verification = u.emailVerified === true ? '<p class="note-box">Email verified</p>' : '';
-    const r = await UL.net.get('/api/orders?limit=20');
-    const orders = r.ok ? r.data.items : [];
-    const total = r.ok ? r.data.pagination.total : 0;
-    const list = !r.ok ? P.state({ error: true, emoji: '😿', title: 'Couldn’t load your orders', text: r.error.message, actions: '<button class="btn btn-primary btn-sm" type="button" data-action="reload-route">Try again</button>' })
-      : !orders.length ? P.state({ emoji: '📦', title: 'No orders yet', text: 'Orders you place will show up here. Only you can see them.', actions: '<a class="btn btn-primary btn-sm" href="#/shop">Start gifting</a>' })
-      : `<div class="cart-lines">${orders.map((o) => `<a class="line" href="#/order/${e(o.id)}" style="text-decoration:none;color:inherit"><div></div><div><h3>${e(o.orderNumber)}</h3><div class="meta">${when(o.createdAt)} · ${o.items.reduce((n, i) => n + i.quantity, 0)} item(s)</div><div class="meta">${UL.orderStatusLabel(o)}</div></div><div class="line-side"><div class="line-total">${UL.formatINR(o.totalPaise)}</div></div></a>`).join('')}</div>${total > orders.length ? `<p class="hint">Showing your latest ${orders.length} of ${total} orders.</p>` : ''}`;
+    const page = accountPage(ctx);
     return {
       title: 'My account — Unbox Love',
-      html: `<div class="page-head"><div class="container"><h1>Hi, ${e(u.name)} 💗</h1><p>${e(u.email)}</p></div></div>
-      <div class="container" style="padding:2rem 0 4rem;max-width:820px">
-        ${verification}
-        <div class="grid-3" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr))">
-          <div class="stat"><b>${r.ok ? total : '—'}</b><span>Orders placed</span></div>
-          <div class="stat"><b>${UL.wish.ready ? UL.wish.ids.length : "-"}</b><span><a href="#/favourites">My favourites</a></span></div>
+      html: `<div class="page-head"><div class="container customer-profile">
+        <div><h1>Hi, ${e(u.name)}</h1><p>${e(u.email)}
+          ${u.emailVerified === true ? `<span class="verified-email">${UL.icon('check')} Email verified</span>` : ''}</p>
+        </div><button class="btn btn-ghost btn-sm" type="button" data-action="logout">Log out</button>
+      </div></div>
+      <div class="container customer-area">
+        ${P.accountNav('account')}
+        <div class="account-counts">
+          <div><strong id="order-count">—</strong> Orders placed</div>
+          <a href="#/favourites"><strong>${UL.wish.ready ? UL.wish.ids.length : '—'}</strong> My favourites</a>
+          <a href="#/cart"><strong>${UL.cart.readFailed() ? '—' : UL.cart.count()}</strong> In my box</a>
         </div>
-        <h2 style="margin-top:2rem">Order history</h2>
-        ${list}
-        <div class="state-actions" style="justify-content:flex-start"><a class="btn btn-ghost" href="#/track">Find an order by number</a><button class="btn btn-soft" type="button" data-action="logout">Log out</button></div>
+        <div class="customer-heading"><h2>Order history</h2><a href="#/track">Find by number</a></div>
+        <div id="my-orders" aria-live="polite" aria-busy="true"><p>Loading your orders…</p></div>
       </div>`,
+      mount(root) { void loadHistory(root, u.id, page); },
     };
   };
 
@@ -150,22 +228,40 @@
     if (!UL.auth.user()) {
       return { title: 'Order — Unbox Love', html: `<div class="container auth-wrap">${P.state({ emoji: '🎀', title: 'Log in to see this order', text: 'Orders are only visible to the account that placed them.', actions: '<a class="btn btn-primary" href="#/login?next=account">Log in</a>' })}</div>` };
     }
+    const userId = UL.auth.user().id;
     const r = await UL.net.get('/api/orders/' + encodeURIComponent(ctx.params.id));
+    if (userId !== UL.auth.user()?.id || r.status === 401) {
+      return { title: 'My orders', html: '<div class="container auth-wrap"><a href="#/login?next=account">Log in to view your orders</a></div>' };
+    }
     if (r.status === 404) return { title: 'Order not found — Unbox Love', html: `<div class="container" style="padding:3rem 0">${P.state({ emoji: '🫥', title: 'We couldn’t find that order', text: 'It doesn’t exist on your account.', actions: '<a class="btn btn-primary btn-sm" href="#/account">My orders</a>' })}</div>` };
-    if (!r.ok) return { title: 'Order — Unbox Love', html: `<div class="container" style="padding:3rem 0">${P.state({ error: true, emoji: '😿', title: 'Couldn’t load this order', text: r.error.message, actions: '<button class="btn btn-primary btn-sm" type="button" data-action="reload-route">Try again</button>' })}</div>` };
+    if (!r.ok || !r.data?.order) return { title: 'Order — Unbox Love', html: `<div class="container" style="padding:3rem 0">${P.state({ error: true, emoji: '😿', title: 'Couldn’t load this order', text: r.error?.message || 'Please try again.', actions: '<button class="btn btn-primary btn-sm" type="button" data-action="reload-route">Try again</button>' })}</div>` };
     const o = r.data.order;
     const a = o.address || {};
+    const back = historyUrl(accountPage(ctx));
     const payNote = o.paymentStatus === 'paid' ? `Paid${o.paidAt ? ' on ' + when(o.paidAt) : ''}.`
-      : o.status === 'pending_payment' ? `Your items are being held for you${o.reservationExpiresAt ? ' until ' + when(o.reservationExpiresAt) : ''}. Pay before then or the order expires automatically.`
-      : o.status === 'expired' ? 'This order wasn’t paid in time and has been released.' : '';
+      : o.status === 'pending_payment' && o.canResumePayment
+        ? `We’ve saved your order. Complete payment${o.reservationExpiresAt ? ' by ' + when(o.reservationExpiresAt) : ''} to confirm it.`
+      : o.status === 'pending_payment' ? 'Payment is awaiting an update. Refresh the status before trying again.'
+      : o.status === 'expired' ? 'The payment window closed. Check availability in the shop to order again.' : '';
     return {
       title: `${o.orderNumber} — Unbox Love`,
-      html: `<div class="page-head"><div class="container"><nav class="crumbs"><a href="#/account">My account</a> / <span>${e(o.orderNumber)}</span></nav><h1>Order ${e(o.orderNumber)}</h1><p>${UL.orderStatusLabel(o)} · placed ${when(o.createdAt)}</p></div></div>
-      <div class="container" style="padding:2rem 0 4rem"><div class="checkout-layout">
-        <div>
-          ${payNote ? `<div class="note-box">${payNote}</div>` : ''}
+      html: `<div class="page-head"><div class="container">
+        <nav class="crumbs"><a href="${back}">← Order history</a></nav>
+        <h1 class="order-title">Order <span>${e(o.orderNumber)}</span></h1>
+        <div class="order-flags">${statusChip(o)}<span>Placed ${when(o.createdAt)}</span></div>
+      </div></div>
+      <div class="container order-detail">
+        <div class="order-tools">
+          <button class="link-btn" type="button" data-action="copy-number" data-number="${e(o.orderNumber)}" aria-label="Copy number for this order">Copy number</button>
+          <button class="link-btn" type="button" data-action="refresh-order">Refresh status</button>
+          <a href="#/contact">Help</a>
+        </div>
+        <div class="checkout-layout">
+        <div class="order-items">
+          ${progress(o)}
+          <h2>Gifts in this order</h2>
           <div class="cart-lines">${o.items.map((i) => `<div class="line"><div class="line-img">${UL.artFor({ images: [i.image], name: i.name }, null, 'thumb')}</div><div><h3>${e(i.name)}</h3><div class="meta">${UL.formatINR(i.unitPricePaise)} × ${i.quantity}</div></div><div class="line-side"><div class="line-total">${UL.formatINR(i.lineTotalPaise)}</div></div></div>`).join('')}</div>
-          <h2 style="margin-top:1.6rem;font-size:1.35rem">Delivery</h2>
+          <h2>Delivery address</h2>
           <p>${e(o.customer.name)} · ${e(o.customer.phone)}<br>${e(a.line1)}${a.line2 ? ', ' + e(a.line2) : ''}<br>${e(a.city)}, ${e(a.state)} ${e(a.pincode)}</p>
           ${o.refund && o.refund.status !== 'not_required' ? `<section class="note-box" aria-label="Refund information">
             <h2 style="font-size:1.35rem">Refund information</h2>
@@ -175,14 +271,13 @@
                 ? `<p><strong>Refund recorded</strong></p>${o.refund.recordedAt ? `<p>Recorded on ${e(when(o.refund.recordedAt))}</p>` : ''}<p class="muted">This record does not confirm that funds have reached your bank account.</p>`
                 : '<p>Refund information requires review. Please contact us about this order.</p>'}
           </section>` : ''}
-          <h2 style="font-size:1.35rem">Progress</h2>
-          <ul class="info-list">${(o.history || []).map((h) => `<li><span><strong>${e(STATUS[h.status] || h.status)}</strong> — ${when(h.at)}</span></li>`).join('')}</ul>
         </div>
         <aside class="summary" aria-label="Order summary"><h2>Summary</h2>
           <div class="sum-row"><span>Subtotal</span><strong>${UL.formatINR(o.subtotalPaise)}</strong></div>
           <div class="sum-row"><span>Shipping</span><strong>${o.shippingPaise === 0 ? 'Free' : UL.formatINR(o.shippingPaise)}</strong></div>
           <div class="sum-row total"><span>Total</span><span>${UL.formatINR(o.totalPaise)}</span></div>
           <p class="hint">${e(PAY[o.paymentStatus] || o.paymentStatus)}</p>
+          ${payNote ? `<div class="note-box">${payNote}</div>` : ''}
           ${o.canResumePayment ? `<button class="btn btn-primary btn-block" type="button" data-action="pay-order" data-id="${e(o.id)}" data-number="${e(o.orderNumber)}">${o.canPay ? "Pay now" : "Continue payment"}</button>` : ''}
         </aside>
       </div></div>`,
@@ -192,18 +287,24 @@
   /* ---------- TRACK (looks up the signed-in customer's own orders) ---------- */
   V.track = () => {
     if (!UL.auth.user()) {
-      return { title: 'Track your order — Unbox Love', html: `<div class="container auth-wrap">${P.state({ emoji: '📦', title: 'Log in to track an order', text: 'We show order status only to the account that placed the order.', actions: '<a class="btn btn-primary" href="#/login?next=account">Log in</a>' })}</div>` };
+      return { title: 'Track your order — Unbox Love', html: `<div class="container auth-wrap">${P.state({ emoji: '📦', title: 'Log in to track an order', text: 'We show order status only to the account that placed the order.', actions: '<a class="btn btn-primary" href="#/login?next=track">Log in</a>' })}</div>` };
     }
     return {
       title: 'Track your order — Unbox Love',
       html: `<div class="page-head"><div class="container"><h1>Track your order</h1><p>Enter an order number from your account.</p></div></div>
-      <div class="container" style="max-width:620px;padding:2rem 0 4rem" id="track-root">
+      <div class="container customer-area" id="track-root">
+        ${P.accountNav('track')}
         <form class="form-card" data-form="track" novalidate>
-          ${UL.field({ name: 'orderNumber', label: 'Order number', required: true, placeholder: 'e.g. UL-AB12CD34' })}
+          ${UL.field({ name: 'orderNumber', label: 'Order number', required: true, placeholder: 'UL-AB12CD34', attrs: 'autocapitalize="characters" spellcheck="false" enterkeyhint="search"', hint: 'You can paste the number with or without UL-.' })}
           <button class="btn btn-primary btn-block" type="submit">Track</button>
         </form>
         <div id="track-result" aria-live="polite"></div>
+        <p class="center"><a href="#/account">View all my orders</a></p>
       </div>`,
+      mount(root) {
+        const result = root.querySelector('#track-result');
+        root.querySelector('#f-orderNumber').addEventListener('input', () => result.replaceChildren());
+      },
     };
   };
 

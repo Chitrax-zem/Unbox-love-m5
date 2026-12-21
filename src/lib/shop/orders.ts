@@ -115,7 +115,7 @@ export type OrdersCtx = { repo: ShopRepo; now: () => Date; refundEvidenceReader?
 export async function listMyOrders(ctx: OrdersCtx, userId: string, params: URLSearchParams): Promise<Result<{ items: CustomerOrder[]; pagination: Pagination }>> {
   const q = parseOrderListQuery(params, false);
   if (!q.ok) return invalid(q.problems, 'invalid_query', 'One or more query parameters are invalid.');
-  const { items, total } = await ctx.repo.listOrders({ userId, skip: (q.value.page - 1) * q.value.limit, limit: q.value.limit });
+  const { items, total } = await ctx.repo.listOrders({ userId, orderNumber: q.value.orderNumber, skip: (q.value.page - 1) * q.value.limit, limit: q.value.limit });
   const now = ctx.now();
   return done({ items: items.map((o) => toCustomerOrder(o, now)), pagination: buildPagination(q.value.page, q.value.limit, total) });
 }

@@ -523,7 +523,8 @@ export const mongoShopRepo: ShopRepo = {
 
     }
 
-    if (q.search) match.orderNumber = { $regex: '^' + escapeRegex(q.search) };
+    if (q.orderNumber) match.orderNumber = q.orderNumber;
+    else if (q.search) match.orderNumber = { $regex: '^' + escapeRegex(q.search) };
 
     const [docs, total] = await Promise.all([
 

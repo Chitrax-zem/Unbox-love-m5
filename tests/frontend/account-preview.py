@@ -1,0 +1,168 @@
+"""Offline account UI tests. All requests are intercepted, including favourite edits."""
+import os
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from playwright.sync_api import expect, sync_playwright
+
+PREVIEW = Path(__file__).resolve().parents[2] / "preview"
+
+
+def check(browser, width, height):
+    page = browser.new_page(viewport=dict(width=width, height=height), reduced_motion='reduce')
+    page.set_default_timeout(5000)
+    errors, lookups, writes = [], [], []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    user = dict(id="customer", name="Test Customer", role="customer", emailVerified=True,
+                email="shopper@example.test")
+    gifts = [dict(id=str(i), name=name, slug=f'gift-{i}', pricePaise=price, images=[],
+                  availability=stock, category=dict(name="Gifts", slug="gifts"))
+             for i, (name, price, stock) in enumerate([
+                 ("Pink Tulip Bouquet", 89000, "sold_out"), ("Garden Hamper", 129900, "in_stock"),
+                 ("Pearl Bracelet", 55000, "in_stock")])]
+    ids = ["0", "1", "2"]
+    created = '2026-12-18T09:45:00Z'
+
+    def order(i, status):
+        item = dict(name="Pastel Rose Gift Hamper", quantity=2, unitPricePaise=129900,
+                    lineTotalPaise=259800, image=None)
+        stages = ['pending_payment', 'confirmed', 'processing', 'shipped', 'delivered']
+        events = (stages[:stages.index(status) + 1] if status in stages
+                  else ['pending_payment', 'confirmed', 'cancelled'] if status == 'cancelled'
+                  else ['pending_payment', 'expired'])
+        return dict(id=str(i), orderNumber=f'UL-TEST{i:04d}', status=status, items=[item],
+                    paymentStatus="pending" if status in ['pending_payment', 'expired'] else "paid",
+                    customer=dict(name=user['name'], phone='9876543210'),
+                    address=dict(line1="4 Garden Road", city="Lucknow", state="Uttar Pradesh", pincode="226001"),
+                    subtotalPaise=259800, totalPaise=264800, shippingPaise=5000, createdAt=created,
+                    history=[dict(status=s, at=f'2026-12-{18 + j}T09:45:00Z') for j, s in enumerate(events)],
+                    canResumePayment=status == 'pending_payment', canPay=status == 'pending_payment',
+                    refund=dict(status='pending' if status == 'cancelled' else 'not_required'))
+
+    orders = [order(i, status) for i, status in enumerate(
+        ['shipped', 'pending_payment', 'cancelled', 'expired', 'processing', 'confirmed'] + ['delivered'] * 5)]
+    fail_history = True
+    fail_saved = False
+
+    def fixture(route):
+        req = route.request
+        url = urlsplit(req.url)
+        if url.hostname != 'local.test':
+            return route.abort()
+        path = url.path
+        if not path.startswith('/api/'):
+            return route.fulfill(path=PREVIEW / path.lstrip('/'))
+        if req.method != 'GET':
+            writes.append((req.method, path))
+            if req.method == 'DELETE' and path.startswith('/api/favourites/'):
+                ids.remove(path.split('/')[-1])
+                return route.fulfill(json=dict(ids=ids))
+            return route.abort()
+        if path == '/api/orders':
+            params = parse_qs(url.query)
+            if fail_history:
+                return route.fulfill(status=503, json=dict(error=dict(message='Please retry')))
+            limit = int(params['limit'][0])
+            n = int(params.get('page', ['1'])[0])
+            rows = orders
+            if 'orderNumber' in params:
+                lookups.append(params)
+                rows = [o for o in orders if o['orderNumber'] == params['orderNumber'][0]]
+            return route.fulfill(json=dict(items=rows[(n-1)*limit:n*limit],
+                pagination=dict(page=n, limit=limit, total=len(rows), totalPages=(len(rows)+limit-1)//limit)))
+        if path.startswith('/api/orders/'):
+            return route.fulfill(json=dict(order=orders[int(path.split('/')[-1])]))
+        if path == '/api/favourites' and fail_saved:
+            return route.fulfill(status=503, json=dict(error=dict(message="Unavailable")))
+        data = {'/api/auth/me': dict(user=user), '/api/favourites': dict(ids=ids),
+                '/api/cart': dict(lines=[]), '/api/products': dict(items=gifts),
+                '/api/categories': dict(items=[])}.get(path, {})
+        route.fulfill(json=data)
+
+    def fits():
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), page.url
+
+    def go(route):
+        page.evaluate('route => location.hash = route', route)
+
+    page.route('**/*', fixture)
+    page.goto("https://local.test/index.html?nosplash#/account")
+    expect(page.locator('#my-orders')).to_contain_text('Couldn’t load your orders')
+    expect(page.locator('#order-count')).to_have_text('—')
+    fail_history = False
+    page.click('#my-orders button')
+    expect(page.locator('#order-count')).to_have_text('11')
+    expect(page.locator('.verified-email')).to_have_text('Email verified')
+    expect(page.locator('.order-row')).to_have_count(10)
+    fits()
+    page.click('.order-pages a')
+    expect(page.locator('.order-row')).to_have_count(1)
+    page.click('.order-row')
+    expect(page.locator('.order-progress [aria-current=step]')).to_contain_text('Delivered')
+    page.click('.crumbs a')
+    expect(page.locator('.order-pages')).to_contain_text('Page 2 of 2')
+    page.click('.order-pages a')
+    page.click('.order-row')
+    expect(page.locator('.order-progress li')).to_have_count(4)
+    expect(page.locator('.order-progress')).not_to_contain_text('Delivered')
+    fits()
+    orders[0] = order(0, 'delivered')
+    page.click('[data-action=refresh-order]')
+    expect(page.locator('.order-progress [aria-current=step]')).to_contain_text('Delivered')
+    go('#/order/1')
+    expect(page.locator('[data-action=pay-order]')).to_be_visible()
+    expect(page.locator('.order-progress')).not_to_contain_text("Confirmed")
+    go('#/order/2')
+    expect(page.locator('.order-progress [aria-current=step]')).to_contain_text('Cancelled')
+    expect(page.locator('#app')).to_contain_text('Refund pending')
+    expect(page.locator('[data-action=pay-order]')).to_have_count(0)
+    go('#/order/3')
+    expect(page.locator('.order-progress [aria-current=step]')).to_contain_text('Expired')
+    expect(page.locator('.order-progress')).not_to_contain_text('Shipped')
+    expect(page.locator('[data-action=pay-order]')).to_have_count(0)
+    go('#/track')
+    for value, result in [(' test0010 ', 'UL-TEST0010'), ('ul-nosuch99', 'No order with that number')]:
+        page.fill('#f-orderNumber', value)
+        expect(page.locator('#track-result')).to_be_empty()
+        page.click('#track-root button[type=submit]')
+        expect(page.locator('#track-result')).to_contain_text(result)
+    assert len(lookups) == 2 and all(q['limit'] == ['1'] for q in lookups)
+    page.fill('#f-orderNumber', 'UL-!')
+    page.click('#track-root button[type=submit]')
+    expect(page.locator('#f-orderNumber-err')).to_be_visible()
+    assert len(lookups) == 2
+    fits()
+    fail_saved = True
+    page.click('.customer-nav a[href="#/favourites"]')
+    page.wait_for_selector('[data-action=retry-favourites]')
+    fail_saved = False
+    page.click('[data-action=retry-favourites]')
+    expect(page.locator('#saved-gifts .card')).to_have_count(3)
+    page.select_option('#saved-sort', 'stock')
+    expect(page.locator('.card-title').first).to_have_text('Garden Hamper')
+    page.select_option('#saved-sort', 'asc')
+    expect(page.locator('.card-title').first).to_have_text('Pearl Bracelet')
+    page.locator('#saved-gifts .wish').first.click()
+    expect(page.locator('#saved-gifts .card')).to_have_count(2)
+    expect(page.locator('#saved-sort')).to_have_value('asc')
+    expect(page.locator('.wish').first).to_be_focused()
+    fits()
+    orders.clear()
+    page.click('.customer-nav a[href="#/account"]')
+    expect(page.locator('#my-orders')).to_contain_text('No orders yet')
+    expect(page.locator('.account-counts a').first).to_contain_text('2')
+    assert page.evaluate("!JSON.stringify([sessionStorage,localStorage]).includes('Garden Road')")
+    user = None
+    page.reload()
+    expect(page.locator('#app')).to_contain_text('Log in to see your account')
+    assert writes == [('DELETE', '/api/favourites/2')] and not errors, (writes, errors)
+    page.close()
+    print(f'PASS customer account {width}x{height}', flush=True)
+
+
+if __name__ == '__main__':
+    with sync_playwright() as pw:
+        chromium = pw.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
+        for size in [(320, 568), (390, 844), (1280, 800)]:
+            check(chromium, *size)
+        chromium.close()

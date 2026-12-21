@@ -247,7 +247,9 @@
   };
 
   /* ---------- SHOP ---------- */
+  let favouriteSort = 'saved';
   V.favourites = async () => {
+    let mount;
     const user = UL.auth.user();
     let content;
 
@@ -269,7 +271,8 @@
         emoji: '!',
         error: true,
         title: 'Could not load favourites',
-        text: 'Please refresh the page to try again.',
+        text: 'Check your connection and try again.',
+        actions: '<button type="button" class="btn btn-primary" data-action="retry-favourites">Try again</button>',
       });
     } else if (!UL.wish.ready) {
       content = '<p>Loading your favourites...</p>';
@@ -295,9 +298,32 @@
       if (UL.auth.user()?.id !== user.id) {
         content = '<p>Account changed. Please refresh.</p>';
       } else {
-        content = products.length
-          ? `<div class="grid-products">${products.map(P.productCard).join('')}</div>`
-          : '';
+        content = '';
+        if (products.length) {
+          const count = products.filter(UL.isPurchasable).length;
+          content = `<div class="saved-tools">
+            <span>${ids.length} saved · ${count} in stock</span>
+            <label>Sort by <select id="saved-sort">
+              <option value="saved">Saved order</option><option value="stock">In stock first</option>
+              <option value="asc">Price ↑</option><option value="desc">Price ↓</option>
+            </select></label>
+          </div><div class="grid-products" id="saved-gifts">${products.map(P.productCard).join('')}</div>`;
+          mount = root => {
+            const grid = root.querySelector('#saved-gifts');
+            const select = root.querySelector('#saved-sort');
+            const entries = products.map((item, i) => ({ item, card: grid.children[i] }));
+            const sort = () => {
+              favouriteSort = select.value;
+              const rank = p => favouriteSort === 'stock' ? Number(!UL.isPurchasable(p))
+                : favouriteSort === 'asc' ? p.pricePaise : favouriteSort === 'desc' ? -p.pricePaise : 0;
+              const sorted = entries.slice().sort((a, b) => rank(a.item) - rank(b.item));
+              grid.append(...sorted.map(entry => entry.card));
+            };
+            select.value = favouriteSort;
+            if (favouriteSort !== 'saved') sort();
+            select.addEventListener('change', sort);
+          };
+        }
 
         if (!ids.length) {
           content = P.state({
@@ -331,13 +357,15 @@
     }
 
     return {
-      title: 'My favourites - Unbox Love',
+      title: 'My favourites — Unbox Love',
+      mount,
       html: `<div class="page-head"><div class="container">
         <h1>My favourites</h1>
-        <p>Your favourite gifts, saved in one place.</p>
+        <p>Save a gift here and come back to it on any device.</p>
       </div></div>
-      <section class="section"><div class="container">
-        ${content}
+      <section class="container saved-area">
+        ${user ? P.accountNav('favourites') : ''}
+        <div>${content}
       </div></section>`,
     };
   };
