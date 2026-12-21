@@ -55,8 +55,21 @@
     const el = document.createElement('div');
     el.className = `toast toast-${type}`;
     el.innerHTML = `<span aria-hidden="true">${type === 'error' ? '⚠️' : type === 'info' ? '💌' : '💗'}</span><span>${UL.esc(msg)}</span>`;
+    if (type === 'added') {
+      root.querySelector('.toast-added')?.remove();
+      el.insertAdjacentHTML('beforeend', '<a href="#/cart">View box</a>');
+    }
     root.appendChild(el);
-    setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 350); }, ms);
+    function dismiss() {
+      if (el.contains(document.activeElement)) {
+        el.addEventListener('focusout', dismiss, { once: true });
+        return;
+      }
+      el.classList.add('out');
+      setTimeout(() => el.remove(), 350);
+    }
+    setTimeout(dismiss, ms);
+    return el;
   };
 
   /* ---------- modal ---------- */

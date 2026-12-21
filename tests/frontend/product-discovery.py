@@ -1,0 +1,126 @@
+"""Offline storefront checks. Requires Playwright with Chromium."""
+import os
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from playwright.sync_api import sync_playwright
+
+PREVIEW = Path(__file__).resolve().parents[2] / "preview"
+
+
+def check(browser, width, height):
+    mobile = width < 900
+    p = browser.new_page(viewport={"width": width, "height": height}, is_mobile=mobile,
+                         has_touch=mobile, reduced_motion="reduce")
+    errors, posts = [], []
+    p.on("pageerror", lambda err: errors.append(str(err)))
+    p.set_default_timeout(5500)
+    cat = dict(name="Flowers", slug="flowers", order=1)
+    photos = [dict(url=f"https://local.test/image/{i}", alt=f"Photo {i}") for i in range(1, 7)]
+    items = [dict(id=str(i), slug=f"gift-{i}", name=name, description="Wrapped by hand.",
+                  category=cat, pricePaise=39900, images=photos if i == 0 else [],
+                  availability="sold_out" if i == 2 else "low_stock", stockLeft=2)
+             for i, name in enumerate(["Pink Tulip Bouquet", "Pearl Tulip", "Sold Tulip", "Rose Box"])]
+    cart = dict(lines=[], subtotalPaise=0, totalPaise=0, shippingPaise=0, canCheckout=False)
+
+    def fixture(route):
+        request = route.request
+        path = urlsplit(request.url).path
+        if path.startswith("/image/"):
+            return route.fulfill(content_type="image/svg+xml", body=(
+                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320">'
+                f'<text x="140" y="170" font-size="40">{path[-1]}</text></svg>'))
+        if not path.startswith("/api/"):
+            return route.fulfill(path=PREVIEW / path.lstrip("/"))
+        if request.method == "POST":
+            posts.append(request.post_data_json)
+            if len(posts) == 1:
+                return route.fulfill(status=503, json={"error": {"message": "Save failed"}})
+            line = dict(productId="0", quantity=2, name=items[0]["name"], slug="gift-0",
+                        stock=2, unitPricePaise=39900, lineTotalPaise=79800)
+            cart.update(lines=[line], subtotalPaise=79800, totalPaise=79800, canCheckout=True)
+        if path.startswith("/api/products/"):
+            return route.fulfill(json={"product": items[int(path[-1])]})
+        user = dict(id="fixture", role="customer", name="Shopper", emailVerified=True)
+        data = {"/api/auth/me": {"user": user}, "/api/categories": {"items": [cat]},
+                "/api/favourites": {"ids": []}, "/api/products": {"items": items}}.get(path, cart)
+        route.fulfill(json=data)
+
+    def fits(label):
+        assert p.evaluate("document.documentElement.scrollWidth <= innerWidth"), (width, label)
+        if os.getenv("SCREEN_DIR"):
+            p.screenshot(path=Path(os.environ["SCREEN_DIR"]) / f"{label}{width}.png")
+
+    p.route("**/*", fixture)
+    p.goto("https://local.test/index.html?nosplash#/shop")
+    p.wait_for_selector(".card-title")
+    p.fill("#shop-search", "Tulip")
+    options = p.locator("#gift-options [role=option]")
+    assert options.count() == 2
+    fits("suggest")
+    p.press("#shop-search", "Escape")
+    assert not p.is_visible("#gift-options")
+    p.fill("#shop-search", "pink")
+    if mobile:
+        options.first.tap()
+    else:
+        p.press("#shop-search", "ArrowDown")
+        p.press("#shop-search", "Enter")
+    p.wait_for_selector(".gallery")
+    assert p.locator("#related .card-title").all_text_contents() == ["Pearl Tulip", "Rose Box"]
+    fits("gallery")
+    p.click('[data-photo="1"]')
+    image = p.locator(".pdp-media img")
+    assert image.get_attribute("alt") == "Photo 2"
+    if mobile:
+        p.locator(".pdp-media").evaluate("""el => {
+          const start = new Touch({identifier: 0, target: el, clientX: 160, clientY: 50});
+          const end = new Touch({identifier: 0, target: el, clientX: 55, clientY: 50});
+          el.dispatchEvent(new TouchEvent('touchstart', {touches: [start]}));
+          el.dispatchEvent(new TouchEvent('touchend', {changedTouches: [end]}));
+        }""")
+    else:
+        p.keyboard.press("ArrowRight")
+    assert image.get_attribute("alt") == "Photo 3"
+    p.click(".pdp-media")
+    assert p.locator(".full-photo").get_attribute("alt") == "Photo 3"
+    p.keyboard.press("Escape")
+    assert not p.is_visible(".full-photo")
+    p.click('[data-action="pdp-inc"]')
+    add = p.locator('[data-from="pdp"]')
+    add.click()
+    p.wait_for_selector(".toast-error")
+    assert add.is_enabled() and not p.is_visible(".toast-added")
+    add.click()
+    p.wait_for_selector(".toast-added")
+    assert add.is_disabled() and "2 in your box" in p.inner_text("#box-status")
+    assert not p.is_visible(".toast-error") and not p.is_visible("#pdp-qty")
+    assert p.is_visible(".full-box")
+    assert posts == [{"productId": "0", "quantity": 2}] * 2
+    fits("added")
+    p.click(".toast-added a")
+    p.wait_for_selector(".cart-lines")
+    assert p.locator(".cart-lines output").inner_text() == "2"
+    p.goto("https://local.test/index.html?nosplash#/product/gift-1")
+    p.wait_for_selector(".recent-list")
+    assert "Pink Tulip" in p.inner_text(".recent-list")
+    assert not p.is_visible(".gallery")
+    p.reload()
+    p.wait_for_selector(".recent-list")
+    assert p.locator(".recent-list a").count() == 1
+    p.goto("https://local.test/index.html?nosplash#/")
+    p.wait_for_selector("#hero-title")
+    p.wait_for_selector(".recent-list")
+    assert p.locator(".recent-list a").count() == 2
+    p.click('[data-action="clear-recent"]')
+    assert not p.is_visible(".recent-list") and not errors, errors
+    print("PASS", width, height, flush=True)
+    p.close()
+
+
+if __name__ == "__main__":
+    with sync_playwright() as pw:
+        chromium = pw.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
+        for size in [(390, 844), (320, 568), (1280, 800)]:
+            check(chromium, *size)
+        chromium.close()

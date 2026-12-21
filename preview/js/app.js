@@ -261,7 +261,18 @@
   };
 
   /* ---------- actions ---------- */
+  function updatePurchase(step) {
+    const detail = $app.querySelector('[data-pdp]');
+    if (detail) P.syncPurchase(detail, UL.productById(detail.dataset.id), step);
+  }
+
   const actions = {
+    'clear-recent'(el) {
+      UL.discovery.clear();
+      el.closest('.recent-gifts').remove();
+      UL.toast('Recently viewed gifts cleared.', 'info');
+      $app.focus({ preventScroll: true });
+    },
     async add(el) {
       if (el.disabled) return;
       const id = el.dataset.id;
@@ -269,19 +280,32 @@
       let qty = 1;
       if (el.dataset.from === 'pdp') qty = Number(el.closest('[data-pdp]').querySelector('#pdp-qty').textContent) || 1;
       if (!UL.auth.user()) { UL.toast('Please log in to add items to your box.', 'info'); location.hash = '#/login?next=cart'; return; }
+      document.querySelector('.toast-add-error')?.remove();
+      document.querySelector('.toast-added')?.remove();
+      const label = el.textContent;
       el.disabled = true;
-      const res = await UL.cart.add(id, qty);
-      el.disabled = false;
+      el.setAttribute('aria-busy', 'true');
+      el.textContent = 'Adding…';
+      let res;
+      try {
+        res = await UL.cart.add(id, qty);
+      } finally {
+        el.textContent = label;
+        el.removeAttribute('aria-busy');
+        el.disabled = false;
+        if (el.isConnected && el.dataset.from === 'pdp') updatePurchase();
+      }
+      if (res.stale || !el.isConnected) return;
       if (!res.ok) {
-        UL.toast(res.reason, 'error');
+        UL.toast(res.reason, 'error')?.classList.add('toast-add-error');
         if (res.code === 'insufficient_stock' || res.code === 'product_unavailable') {
           try { await UL.api.getProduct(id); } catch (_) { /* catalogue refresh retries */ }
           await refreshAvailability(true);
         }
         return;
       }
-      UL.toast(`Added “${p ? p.name : 'item'}” to your box`);
-      UL.flyToCart(el);
+      UL.toast(`Added ${qty} × ${p ? p.name : 'item'}`, 'added', 5000);
+      UL.flyToCart(el.hidden ? el.parentElement.querySelector('.full-box') : el);
     },
     async wish(el) {
       const user = UL.auth.user();
@@ -334,8 +358,8 @@
       const t = document.getElementById('enq-text');
       try { await navigator.clipboard.writeText(t.value); UL.toast('Copied'); } catch (er) { t.select(); UL.toast('Press Ctrl/Cmd+C to copy', 'info'); }
     },
-    'pdp-inc'(el) { const o = document.getElementById('pdp-qty'); const max = Number(el.dataset.max) || 1; const n = Number(o.textContent); if (n < max) o.textContent = n + 1; else UL.toast(`Only ${max} in stock.`, 'info'); },
-    'pdp-dec'() { const o = document.getElementById('pdp-qty'); const n = Number(o.textContent); if (n > 1) o.textContent = n - 1; },
+    'pdp-inc'() { updatePurchase(1); },
+    'pdp-dec'() { updatePurchase(-1); },
     'drawer-open'() { UL.drawer.open(); },
     'drawer-close'() { UL.drawer.close(); },
     'menu-toggle'() {
@@ -410,6 +434,7 @@
   /* ---------- state change reactions ---------- */
   UL.on('cart', () => {
     updateChrome();
+    updatePurchase();
     UL.drawer.render();
     if (!booting && current && current.viewName === 'cart') {
       const focus = captureCartFocus($app);
@@ -417,6 +442,7 @@
     }
   });
   UL.on('auth', async () => {
+    document.querySelector('.toast-added')?.remove();
     UL.cart.reset({ silent: true });
     const route = location.hash;
     const loading = Promise.allSettled([UL.wish.load(), UL.cart.load({ silent: true })]);
@@ -435,6 +461,7 @@
   UL.on('catalogue', () => { renderFooter(); });
 
   window.addEventListener('hashchange', async () => {
+    document.querySelector('.toast-added')?.remove();
     const route = location.hash;
     const path = parseHash().path;
     const navigation = ++token; // prevent an earlier async view from overwriting the new route

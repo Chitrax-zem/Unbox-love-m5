@@ -171,6 +171,8 @@
         </div>
       </section>
 
+      ${UL.discovery.historyHTML()}
+
       <section class="section" aria-labelledby="story-h">
         <div class="container story">
           <div class="story-art reveal">${UL.art.strawberry({ bg: '#FCE7EA', berry: '#E8506E', dark: '#B8304E', pair: true })}</div>
@@ -345,7 +347,9 @@
       </div></div>
       <div class="container">
         <div class="toolbar">
-          <div class="search"><label class="sr" for="shop-search">Search gifts</label>${UL.icon('search')}<input id="shop-search" type="search" enterkeyhint="search" placeholder="Search gifts…" value="${e(st.q)}" autocomplete="off"></div>
+          <div class="search"><label class="sr" for="shop-search">Search gifts</label>${UL.icon('search')}<input id="shop-search" type="search" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="gift-options" enterkeyhint="search" placeholder="Search gifts…" value="${e(st.q)}" autocomplete="off">
+            <div id="gift-options" role="listbox" aria-label="Suggested gifts" hidden></div>
+          </div>
           <select class="select mobile-filter" data-select="cat" aria-label="Filter by category"></select>
           <select class="select mobile-filter" data-select="occ" aria-label="Filter by occasion"></select>
           <label class="sr" for="shop-sort">Sort</label>
@@ -426,7 +430,9 @@
           load();
         }
         input.addEventListener('input', UL.debounce(() => update(), 280));
+        const handleSuggestion = UL.discovery.attachSuggestions(input, st);
         input.addEventListener('keydown', ev => {
+          if (handleSuggestion(ev)) return;
           if (ev.key !== 'Enter' || ev.isComposing) return;
           ev.preventDefault();
           update();
@@ -465,7 +471,7 @@
     const d = p.details || {};
     const rows = [['Materials', d.materials], ['Dimensions', d.dimensions], ['What’s inside', d.contents], ['Care', d.care]].filter(([, v]) => v);
     return `
-      <div class="pdp-media">${UL.artFor(p, null, 'detail')}</div>
+      ${UL.discovery.galleryHTML(p)}
       <div data-pdp data-id="${e(p._id)}">
         <p class="eyebrow"><a href="#/shop?cat=${e(cat.slug)}" style="color:inherit">${e(cat.name)}</a></p>
         <h1>${e(p.name)}</h1>
@@ -476,12 +482,14 @@
         <div class="buy-row">
           ${sold ? '<button class="btn btn-ghost" type="button" disabled>Sold out</button>' : `
           <div class="qty" role="group" aria-label="Quantity">
-            <button type="button" data-action="pdp-dec" aria-label="Decrease quantity">${UL.icon('minus')}</button>
+            <button type="button" data-action="pdp-dec" disabled aria-label="Decrease quantity">${UL.icon('minus')}</button>
             <output id="pdp-qty" aria-live="polite">1</output>
-            <button type="button" data-action="pdp-inc" data-max="${p.stock}" aria-label="Increase quantity">${UL.icon('plus')}</button>
+            <button type="button" data-action="pdp-inc" ${p.stock <= 1 ? 'disabled' : ''} aria-label="Increase quantity">${UL.icon('plus')}</button>
           </div>
-          <button class="btn btn-primary" type="button" data-action="add" data-id="${e(p._id)}" data-from="pdp">Add to box</button>`}
+          <button class="btn btn-primary" type="button" data-action="add" data-id="${e(p._id)}" data-from="pdp">Add to box</button>
+          <a class="btn btn-primary full-box" href="#/cart" hidden>View box</a>`}
         </div>
+        ${sold ? '' : '<p id="box-status" class="hint" role="status" hidden></p>'}
         ${p.customizable ? `<div class="buy-row" style="margin-top:-.4rem"><a class="btn btn-soft btn-sm" href="#/customize?product=${e(p.slug)}">💌 Ask for customisation</a>${wa ? `<a class="btn btn-ghost btn-sm" href="${e(wa)}" target="_blank" rel="noopener noreferrer">${UL.icon('chat')} WhatsApp us</a>` : '<button class="btn btn-ghost btn-sm" type="button" disabled title="The owner hasn’t supplied a WhatsApp number yet">WhatsApp — not set up yet</button>'}</div>` : ''}
         <ul class="info-list">
           <li>${UL.icon('truck')}<span><strong>${e(UL.config.shipping.coverage)} delivery.</strong> Shipping is shown in your cart. Dispatch time: <em>to be confirmed by the owner</em>.</span></li>
@@ -491,6 +499,31 @@
         ${rows.length ? `<details open><summary>Product details</summary><dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${e(v)}</dd>`).join('')}</dl></details>` : ''}
       </div>`;
   }
+
+  // The public stock value is a per-order ceiling unless the API reports low stock.
+  P.syncPurchase = (root, p, step = 0) => {
+    const output = root.querySelector('#pdp-qty');
+    if (!output || !p) return;
+    const inBox = UL.cart.qtyOf(p._id);
+    const limit = Math.max(0, p.stock - inBox);
+    const qty = Math.min(limit, Math.max(1, Number(output.textContent) + step));
+    output.textContent = String(qty);
+    root.querySelector('[data-action="pdp-dec"]').disabled = qty <= 1;
+    root.querySelector('[data-action="pdp-inc"]').disabled = qty >= limit;
+    const add = root.querySelector('[data-from="pdp"]');
+    add.disabled = !limit || add.hasAttribute('aria-busy');
+    add.hidden = !limit;
+    output.closest('.qty').hidden = !limit;
+    root.querySelector('.full-box').hidden = !!limit;
+    const status = root.querySelector('#box-status');
+    status.hidden = !inBox;
+    if (limit) {
+      status.innerHTML = inBox ? `${inBox} in your box. <a href="#/cart">View box</a>` : '';
+    } else {
+      const reason = p.stock < UL.config.maxQtyPerLine ? 'No more available.' : 'Order limit reached.';
+      status.textContent = `${inBox} in your box. ${reason}`;
+    }
+  };
 
   V.product = (ctx) => ({
     title: 'Loading… — Unbox Love',
@@ -523,11 +556,13 @@
         document.title = `${p.name} — Unbox Love`;
         root.querySelector('#crumb-name').textContent = p.name;
         box.innerHTML = `<div class="pdp">${pdpHTML(p)}</div>`;
-        const rel = UL.db.products.filter((x) => x.status === 'published' && x._id !== p._id && (x.categorySlug === p.categorySlug || x.occasions.some((o) => p.occasions.includes(o)))).slice(0, 4);
-        if (rel.length) {
-          root.querySelector('#related').innerHTML = `<section class="section" style="padding-top:1rem"><div class="section-head"><div><p class="eyebrow">You might also love</p><h2>More little surprises</h2></div></div><div class="grid-products">${rel.map(P.productCard).join('')}</div></section>`;
-          UL.initReveal();
-        }
+        UL.discovery.attachGallery(box, p);
+        P.syncPurchase(box, p);
+        UL.discovery.record(p._id);
+        const viewed = UL.discovery.recent(p._id);
+        const rel = UL.discovery.related(p, viewed);
+        root.querySelector('#related').innerHTML = (rel.length ? `<section class="section" style="padding-top:1rem"><div class="section-head"><div><p class="eyebrow">You might also love</p><h2>More gifts to explore</h2></div></div><div class="grid-products">${rel.map(P.productCard).join('')}</div></section>` : '') + UL.discovery.historyHTML(viewed);
+        UL.initReveal();
       } catch (err) {
         if (!box.isConnected) return;
         box.innerHTML = P.state({ error: true, emoji: '😿', title: 'Couldn’t load this gift', text: err.message, actions: '<button class="btn btn-primary btn-sm" type="button" data-action="reload-route">Try again</button>' });
