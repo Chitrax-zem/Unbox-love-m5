@@ -29,7 +29,7 @@
       <a class="card-media" href="#/product/${e(p.slug)}" aria-label="${e(p.name)}">${UL.artFor(p)}
         <span class="badges">${p.isNew ? '<span class="badge b-new">New</span>' : ''}${sold ? '<span class="badge b-sold">Sold out</span>' : low ? `<span class="badge b-low">Only ${p.stock} left</span>` : ''}</span>
       </a>
-      <button class="wish ${wished ? 'on' : ''}" type="button" data-action="wish" data-id="${e(p._id)}" aria-pressed="${wished}" aria-label="${wished ? 'Remove' : 'Save'} ${e(p.name)} ${wished ? 'from' : 'to'} favourites">${UL.icon('heart')}</button>
+      <button data-product-name="${e(p.name)}" class="wish ${wished ? 'on' : ''}" type="button" data-action="wish" data-id="${e(p._id)}" aria-pressed="${wished}" aria-label="${wished ? 'Remove' : 'Save'} ${e(p.name)} ${wished ? 'from' : 'to'} favourites">${UL.icon('heart')}</button>
       <div class="card-body">
         <p class="eyebrow">${e(cat.name)}</p>
         <h3 class="card-title"><a href="#/product/${e(p.slug)}">${e(p.name)}</a></h3>
@@ -259,19 +259,17 @@
       let failed = false;
       const ids = [...UL.wish.ids];
 
-      for (const id of ids) {
+      const published = new Map(UL.db.products.filter(p => p.status === 'published').map(p => [p._id, p]));
+      // Bound concurrent lookups for saved items outside the loaded catalogue.
+      for (let i = 0; i < ids.length; i += 4) {
         if (UL.auth.user()?.id !== user.id) break;
-
-        try {
-          const product = UL.db.products.find(
-            p => p._id === id && p.status === 'published'
-          ) || await UL.api.getProduct(id);
-
-          if (product) products.push(product);
-          else missing.push(id);
-        } catch {
-          failed = true;
-        }
+        const batch = ids.slice(i, i + 4);
+        const results = await Promise.allSettled(batch.map(id => published.get(id) || UL.api.getProduct(id)));
+        results.forEach((result, index) => {
+          if (result.status === 'rejected') failed = true;
+          else if (result.value) products.push(result.value);
+          else missing.push(batch[index]);
+        });
       }
 
       if (UL.auth.user()?.id !== user.id) {
@@ -382,7 +380,9 @@
           out.innerHTML = P.skeletonGrid(8);
           meta.textContent = 'Finding gifts…';
           try {
-            const list = await UL.api.listProducts(st);
+            const early = id === 1 && ctx.earlyRead ? await ctx.earlyRead : null;
+            if (early?.error) throw early.error;
+            const list = early ? early.value : await UL.api.listProducts(st);
             if (id !== reqId || !out.isConnected) return;
             if (!list.length) {
               meta.textContent = '0 gifts found';
@@ -391,7 +391,9 @@
             }
             meta.textContent = `Showing ${list.length} gift${list.length === 1 ? '' : 's'}`;
             out.innerHTML = `<div class="grid-products">${list.map(P.productCard).join('')}</div>`;
-            UL.initReveal(out);
+            // Make first-row results readable without waiting for staggered animations.
+            out.querySelectorAll('.card:nth-child(-n+4)').forEach(card => card.classList.add('in'));
+            UL.initReveal();
           } catch (err) {
             if (id !== reqId || !out.isConnected) return;
             meta.textContent = '';
@@ -428,7 +430,7 @@
     const d = p.details || {};
     const rows = [['Materials', d.materials], ['Dimensions', d.dimensions], ['What’s inside', d.contents], ['Care', d.care]].filter(([, v]) => v);
     return `
-      <div class="pdp-media">${UL.artFor(p)}</div>
+      <div class="pdp-media">${UL.artFor(p, null, true)}</div>
       <div data-pdp data-id="${e(p._id)}">
         <p class="eyebrow"><a href="#/shop?cat=${e(cat.slug)}" style="color:inherit">${e(cat.name)}</a></p>
         <h1>${e(p.name)}</h1>
@@ -469,11 +471,13 @@
         const known = recent && UL.db.products.find(x => x.status === 'published' && x.slug === ctx.params.slug);
         if (known) {
           box.innerHTML = `<div class="pdp" aria-busy="true">
-            <div class="pdp-media">${UL.artFor(known)}</div>
+            <div class="pdp-media">${UL.artFor(known, null, true)}</div>
             <div><h1>${e(known.name)}</h1><p role="status">Checking price and availability…</p></div>
           </div>`;
         }
-        const p = await UL.api.getProduct(ctx.params.slug);
+        const early = ctx.earlyRead ? await ctx.earlyRead : null;
+        if (early?.error) throw early.error;
+        const p = early ? early.value : await UL.api.getProduct(ctx.params.slug);
         if (!box.isConnected) return;
         if (!p) {
           box.innerHTML = P.state({ emoji: '🫥', title: 'We couldn’t find that gift', text: 'It may have been unpublished or the link might be old.', actions: '<a class="btn btn-primary btn-sm" href="#/shop">Browse all gifts</a>' });
@@ -487,7 +491,7 @@
         const rel = UL.db.products.filter((x) => x.status === 'published' && x._id !== p._id && (x.categorySlug === p.categorySlug || x.occasions.some((o) => p.occasions.includes(o)))).slice(0, 4);
         if (rel.length) {
           root.querySelector('#related').innerHTML = `<section class="section" style="padding-top:1rem"><div class="section-head"><div><p class="eyebrow">You might also love</p><h2>More little surprises</h2></div></div><div class="grid-products">${rel.map(P.productCard).join('')}</div></section>`;
-          UL.initReveal(root);
+          UL.initReveal();
         }
       } catch (err) {
         if (!box.isConnected) return;

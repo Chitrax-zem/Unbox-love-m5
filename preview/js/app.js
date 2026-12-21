@@ -46,7 +46,20 @@
     window.scrollTo(0, 0);
   }
 
-  async function render({ keepScroll = false } = {}) {
+  // Start independent public reads alongside the catalogue. Discard on navigation.
+  function readRoute() {
+    const { path, query } = parseHash();
+    let request;
+    if (path === '/shop' && (query.q || query.cat || query.occ || (query.sort && query.sort !== 'featured'))) {
+      request = UL.api.listProducts({ ...query, sort: query.sort || 'featured' });
+    } else if (/^\/product\/[^/]+\/?$/.test(path)) {
+      try { request = UL.api.getProduct(decodeURIComponent(path.split('/')[2])); }
+      catch (_) { return null; }
+    }
+    return request?.then(value => ({ value }), error => ({ error }));
+  }
+
+  async function render({ keepScroll = false, earlyRead = null } = {}) {
     const my = ++token;
     const { path, query } = parseHash();
     const pending = path === '/' && $app.querySelector('#home-pending');
@@ -58,7 +71,7 @@
       if (m) { viewName = r.view; r.keys.forEach((k, i) => (params[k] = decodeURIComponent(m[i + 1]))); break; }
     }
     current = { path, query, params, viewName };
-    const ctx = { path, query, params, heroReady: !!pending };
+    const ctx = { path, query, params, earlyRead, heroReady: !!pending };
     let res;
     try {
       res = await Promise.resolve(V[viewName](ctx));
@@ -79,7 +92,7 @@
       const h = $app.querySelector('.state h3');
       if (h) { h.setAttribute('role', 'heading'); h.setAttribute('aria-level', '1'); }
     }
-    UL.initReveal($app);
+    UL.initReveal();
     if (res.mount) {
       try { res.mount($app, ctx); } catch (err) { console.error(err); }
     }
@@ -102,11 +115,13 @@
     const route = location.hash;
     const started = token;
     availabilityRefresh = (async () => {
+      const previousRead = UL.catalogue.loadedAt;
       const ok = await UL.catalogue.refresh(force ? 0 : 5000);
       if (route !== location.hash || started !== token) return false;
       if (!ok) { UL.toast('Could not refresh availability. Please try again.', 'error'); return false; }
       if (!force && (document.hidden || UL.modal.isOpen() || UL.drawer.isOpen() ||
           document.activeElement?.matches('input, textarea, select, [contenteditable="true"]'))) return false;
+      if (!force && previousRead === UL.catalogue.loadedAt) return true;
       await render({ keepScroll: true });
       return true;
     })().finally(() => { availabilityRefresh = null; });
@@ -252,7 +267,17 @@
         }
 
         UL.toast(r.on ? 'Saved to favourites' : 'Removed from favourites');
-        UL.router.refresh();
+        if (current?.viewName === 'favourites') {
+          await UL.router.refresh();
+        } else {
+          // A product can appear in multiple sections on the same page.
+          $app.querySelectorAll('button.wish').forEach(button => {
+            if (button.dataset.id !== el.dataset.id) return;
+            button.classList.toggle('on', r.on);
+            button.setAttribute('aria-pressed', String(r.on));
+            button.setAttribute('aria-label', `${r.on ? 'Remove' : 'Save'} ${button.dataset.productName} ${r.on ? 'from' : 'to'} favourites`);
+          });
+        }
       } finally {
         el.disabled = false;
       }
@@ -358,17 +383,23 @@
   window.addEventListener('hashchange', async () => {
     const route = location.hash;
     const path = parseHash().path;
-    ++token; // prevent an earlier async view from overwriting the new route
+    const navigation = ++token; // prevent an earlier async view from overwriting the new route
     current = null;
     if (path === '/') {
       startHome();
       if (!firstRender) $app.focus({ preventScroll: true });
-    } else showLoading();
+    } else {
+      closeMobileNav();
+      showLoading();
+    }
     if (booting) return; // boot renders the latest hash when its reads finish
+    let earlyRead;
     try {
       if (path === '/' || path === '/shop' || path === '/favourites' || path.startsWith('/product/')) {
+        const refresh = UL.catalogue.refresh();
+        earlyRead = readRoute();
         await Promise.all([
-          UL.catalogue.refresh(),
+          refresh,
           path === '/favourites' && !UL.wish.busy ? UL.wish.load() : undefined,
         ]);
       }
@@ -380,7 +411,7 @@
     } catch (_) {
       if (route === location.hash) UL.toast('Could not refresh this page. Please try again.', 'error');
     } finally {
-      if (route === location.hash) await render();
+      if (navigation === token && route === location.hash) await render({ earlyRead });
     }
   });
   window.addEventListener('focus', () => { void refreshAvailability(); });
@@ -404,7 +435,9 @@
   if (parseHash().path === '/') startHome();
   (async () => {
     // Public catalogue reads do not depend on the customer session.
+    const initialRoute = location.hash;
     const catalogueReady = UL.catalogue.initialRead || Promise.resolve().then(() => UL.catalogue.load()).catch(() => false);
+    const earlyRead = readRoute();
     try {
       await UL.auth.load();
     } catch (_) {
@@ -415,7 +448,7 @@
       updateChrome();
     } finally {
       booting = false;
-      await render();
+      await render({ earlyRead: initialRoute === location.hash ? earlyRead : null });
       document.getElementById('splash')?.remove();
     }
   })().catch(() => {

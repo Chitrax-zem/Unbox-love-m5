@@ -198,8 +198,11 @@
   };
 
   /* Scroll-reveal */
-  UL.initReveal = (root = document) => {
-    const els = root.querySelectorAll('.reveal:not(.in)');
+  let revealObserver;
+  UL.initReveal = () => {
+    revealObserver?.disconnect();
+    const els = document.querySelectorAll('.reveal:not(.in)');
+    if (!els.length) return;
     if (!('IntersectionObserver' in window) || UL.reduceMotion()) {
       els.forEach((el) => el.classList.add('in'));
       return;
@@ -209,6 +212,7 @@
         if (en.isIntersecting) { en.target.classList.add('in'); io.unobserve(en.target); }
       });
     }, { rootMargin: '0px 0px -8% 0px', threshold: 0.08 });
+    revealObserver = io;
     els.forEach((el) => io.observe(el));
   };
 })();

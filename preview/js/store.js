@@ -68,12 +68,14 @@
   const cache = new Map(); // id -> mapped product (display data only; prices are re-read from the server cart)
   let sequence = 0;
   let pending = null;
+  let featuredPage = null;
   const versions = new Map();
-  const remember = (p, seq) => {
+  const remember = (p, seq, updateList = true) => {
     const m = UL.mapProduct(p);
     if ((versions.get(m._id) || 0) > seq) return cache.get(m._id) || null;
     versions.set(m._id, seq);
     cache.set(m._id, m);
+    if (!updateList) return m; // A full read replaces the entire list below.
     const i = UL.db.products.findIndex(x => x._id === m._id);
     if (i >= 0) UL.db.products[i] = m;
     return m;
@@ -123,8 +125,10 @@
         const pg = r.data.pagination || {};
         if (!pg.totalPages || page >= pg.totalPages) break;
       }
-      const fresh = all.map(p => remember(p, seq)).filter(Boolean);
+      const fresh = all.map(p => remember(p, seq, false)).filter(Boolean);
       // Absence is not proof of deletion when the existing pagination cap is reached.
+      // Keep the exact first page, including its server-defined sort and page boundary.
+      featuredPage = firstPage.data.items.map(p => cache.get(p.id)).filter(Boolean);
       UL.db.categories = categories;
       UL.db.products = [...new Map(fresh.map(p => [p._id, p])).values()];
       UL.catalogue.error = null; UL.catalogue.refreshError = null; UL.catalogue.loaded = true; UL.catalogue.loadedAt = Date.now();
@@ -161,6 +165,11 @@
   UL.api = {
     async listProducts({ q = '', cat = '', occ = '', sort = 'featured' } = {}) {
       const seq = ++sequence;
+      if (!q.trim() && !cat && !occ && sort === 'featured' && featuredPage &&
+          !pending && !UL.catalogue.refreshError && Date.now() - UL.catalogue.loadedAt < 5000 &&
+          featuredPage.every(p => cache.get(p._id) === p)) {
+        return featuredPage.slice();
+      }
       const qs = new URLSearchParams({ limit: '48', sort });
       if (q.trim()) qs.set('q', q.trim());
       if (cat) qs.set('category', cat);

@@ -1,0 +1,47 @@
+const { it } = require('node:test');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const vm = require('node:vm');
+
+function storefront() {
+  const calls = [];
+  const UL = { taxonomy: { occasions: [], artFor: () => ({}) }, config: { maxQtyPerLine: 5 } };
+  const item = id => ({ id, slug: id, category: { slug: 'gift' }, availability: 'in_stock' });
+  UL.net = { async get(url) {
+    calls.push(url);
+    if (url.startsWith('/api/categories')) return { ok: true, data: { items: [] } };
+    if (url === '/api/products/a') return { ok: false, status: 404 };
+    const page = new URL(url, 'https://example.org').searchParams.get('page');
+    return { ok: true, data: { items: [item(page === '2' ? 'b' : page ? 'a' : 'c')], pagination: { totalPages: 2 } } };
+  } };
+  vm.runInNewContext(readFileSync(join(__dirname, '../../preview/js/store.js'), 'utf8'), { window: { UL }, URLSearchParams });
+  return { UL, calls };
+}
+
+it('reuses only the fresh first page and still sends filters and sorts to the server', async () => {
+  const { UL, calls } = storefront();
+  assert.equal(await UL.catalogue.load(), true);
+  assert.equal(UL.db.products.length, 2);
+  const list = await UL.api.listProducts();
+  assert.equal(list.length, 1);
+  assert.equal(list[0]._id, 'a');
+  assert.equal(calls.length, 3);
+  for (const query of [{q:'gift'}, {cat:'gift'}, {occ:'birthday'}, {sort:'newest'}]) {
+    await UL.api.listProducts(query);
+  }
+  assert.equal(calls.length, 7);
+});
+
+it('rechecks expired, failed or invalidated results', async () => {
+  for (const reason of ['expired', 'failed', 'removed']) {
+    const { UL, calls } = storefront();
+    await UL.catalogue.load();
+    if (reason === 'expired') UL.catalogue.loadedAt = Date.now() - 6000;
+    if (reason === 'failed') UL.catalogue.refreshError = 'Unavailable';
+    if (reason === 'removed') await UL.api.getProduct('a');
+    const before = calls.length;
+    await UL.api.listProducts();
+    assert.equal(calls.length, before + 1, reason);
+  }
+});

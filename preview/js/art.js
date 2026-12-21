@@ -213,11 +213,11 @@
   };
 
   /* Resolve art/photo HTML for a product-like object { images, art } */
-  UL.artFor = (p, alt) => {
+  UL.artFor = (p, alt, priority = false) => {
     const img = p.images && p.images[0] && p.images[0].url;
     if (img) {
       const a = UL.esc((p.images[0].alt || alt || p.name || '').toString());
-      return `<img class="photo" src="${UL.esc(img)}" alt="${a}" loading="lazy" decoding="async">`;
+      return `<img class="photo" src="${UL.esc(img)}" alt="${a}" ${priority ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"'} decoding="async">`;
     }
     const fn = UL.art[p.art && p.art.kind] || UL.art.hamper;
     return fn(p.art || {});
