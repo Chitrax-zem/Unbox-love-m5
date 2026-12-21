@@ -7,7 +7,7 @@ import { requireOwnerPage } from '@/server/admin/guard';
 import { getShopDeps } from '@/server/shop';
 import { Denied } from '../../_components/Denied';
 import { ResolveIssueForm } from '../../_components/ResolveIssueForm';
-import { EmptyState, ErrorState, PageHeader, Pager, toParams, type SearchParams } from '../../_components/ui';
+import { EmptyState, ErrorState, PageHeader, Pager, QuickFilters, toParams, type SearchParams } from '../../_components/ui';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,12 +19,14 @@ export default async function AdminOrdersPage({ searchParams }: { searchParams: 
   const params = toParams(await searchParams);
 
   let res: Awaited<ReturnType<typeof listAllOrders>>;
-  let issues: Awaited<ReturnType<typeof listIssues>>;
+  let issues: Awaited<ReturnType<typeof listIssues>> | null;
   try {
     const shop = await getShopDeps();
     const ctx = { repo: shop.repo, now: () => new Date() };
-    res = await listAllOrders(ctx, params);
-    issues = await listIssues(ctx, new URLSearchParams('status=open'));
+    [res, issues] = await Promise.all([
+      listAllOrders(ctx, params),
+      listIssues(ctx, new URLSearchParams('status=open')).catch(() => null),
+    ]);
   } catch {
     return (<><PageHeader title="Orders" /><ErrorState /></>);
   }
@@ -34,8 +36,10 @@ export default async function AdminOrdersPage({ searchParams }: { searchParams: 
 
   return (
     <>
-      <PageHeader title="Orders" subtitle="Every customer order. Unpaid orders hold stock for 30 minutes and are released automatically." />
-      {issues.ok && issues.data.items.length ? (
+      <PageHeader title="Orders" subtitle="Review fulfilment, payment and refund status." />
+      {!issues?.ok ? (
+        <ErrorState text="Payment issues could not load. Reload before reconciling payments." />
+      ) : issues.data.items.length ? (
         <section className="adm-alert adm-alert--error" aria-labelledby="issues-h">
           <h2 id="issues-h">Payment issues that need you ({issues.data.pagination.total})</h2>
           <p className="adm-small">Money may have moved, or stock could not be restored. Nothing here was discarded. Investigate in the Razorpay dashboard, then mark it resolved with a note.</p>
@@ -55,13 +59,16 @@ export default async function AdminOrdersPage({ searchParams }: { searchParams: 
           </ul>
         </section>
       ) : null}
-      <form method="get" className="adm-filters" role="search" aria-label="Filter orders">
-        <label className="adm-field adm-field--grow"><span>Order number</span><input name="q" defaultValue={params.get('q') ?? ''} maxLength={40} placeholder="UL-…" /></label>
+      <form key={params.toString()} method="get" className="adm-filters" role="search" aria-label="Filter orders">
+        <label className="adm-field adm-field--grow"><span>Order number</span><input type="search" name="q" defaultValue={params.get('q') ?? ''} maxLength={40} placeholder="UL-…" /></label>
         <label className="adm-field"><span>Status</span><select name="status" defaultValue={params.get('status') ?? ''}><option value="">All</option>{ORDER_STATUSES.map((s) => <option key={s} value={s}>{label(s)}</option>)}</select></label>
         <label className="adm-field"><span>Payment</span><select name="paymentStatus" defaultValue={params.get('paymentStatus') ?? ''}><option value="">All</option>{PAYMENT_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}</select></label>
         <label className="adm-field"><span>Refund needed</span><select name="refundRequired" defaultValue={params.get('refundRequired') ?? ''}><option value="">Any</option><option value="true">Only these</option></select></label>
         <div className="adm-filters__actions"><button className="adm-btn adm-btn--primary" type="submit">Filter</button>{filtered ? <Link className="adm-btn adm-btn--ghost" href="/admin/orders">Clear</Link> : null}</div>
       </form>
+      <QuickFilters base="/admin/orders" params={params} field="status" total={pagination.total} options={[
+        ['', 'Any status'], ['confirmed', 'Confirmed'], ['processing', 'Processing'], ['shipped', 'Shipped'],
+      ]} />
       {items.length === 0 ? <EmptyState title={filtered ? 'No orders match' : 'No orders yet'} text={filtered ? 'Try different filters.' : 'Orders appear here as customers check out.'} /> : (
         <div className="adm-tablewrap">
           <table className="adm-table">
@@ -71,11 +78,11 @@ export default async function AdminOrdersPage({ searchParams }: { searchParams: 
                 <tr key={o.id}>
                   <td data-label="Order"><Link className="adm-strong" href={`/admin/orders/${o.id}`}>{o.orderNumber}</Link></td>
                   <td data-label="Placed">{new Date(o.createdAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Kolkata' })}</td>
-                  <td data-label="Customer">{o.customer.name}<br /><span className="adm-muted adm-small">{o.customer.email}</span></td>
+                  <td data-label="Customer"><span>{o.customer.name}<br /><span className="adm-muted adm-small">{o.customer.email}</span></span></td>
                   <td data-label="Items" className="num">{o.items.reduce((n, i) => n + i.quantity, 0)}</td>
                   <td data-label="Total" className="num">{formatPaise(o.totalPaise)}</td>
-                  <td data-label="Payment"><span className="adm-badge">{o.paymentStatus}</span>{o.refundRequired ? <> <span className="adm-badge adm-badge--out_of_stock">refund pending</span></> : o.refundStatus === 'refunded' ? <> <span className="adm-badge">refunded</span></> : null}{o.restockStatus === 'pending_approval' ? <> <span className="adm-badge adm-badge--out_of_stock">restock approval</span></> : o.restockStatus === 'restocked' ? <> <span className="adm-badge">restocked</span></> : null}</td>
-                  <td data-label="Status"><span className="adm-badge">{label(o.status)}</span></td>
+                  <td data-label="Payment"><div className="adm-flags"><span className={`adm-badge adm-badge--${o.paymentStatus}`}>{o.paymentStatus}</span>{o.refundRequired ? <> <span className="adm-badge adm-badge--out_of_stock">refund pending</span></> : o.refundStatus === 'refunded' ? <> <span className="adm-badge">refunded</span></> : null}{o.restockStatus === 'pending_approval' ? <> <span className="adm-badge adm-badge--out_of_stock">restock approval</span></> : o.restockStatus === 'restocked' ? <> <span className="adm-badge">restocked</span></> : null}</div></td>
+                  <td data-label="Status"><span className={`adm-badge adm-badge--${o.status}`}>{label(o.status)}</span></td>
                 </tr>
               ))}
             </tbody>

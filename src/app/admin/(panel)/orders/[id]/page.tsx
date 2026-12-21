@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { formatPaise } from '@/lib/admin/rupees';
 import { getAnyOrder } from '@/lib/shop/orders';
@@ -34,6 +35,7 @@ export default async function AdminOrderPage({ params }: { params: Promise<{ id:
     new Date(o.reservationExpiresAt).getTime() <= Date.now();
   return (
     <>
+      <Link href="/admin/orders" className="adm-back">← All orders</Link>
       <PageHeader title={`Order ${o.orderNumber}`} subtitle={`Placed ${when(o.createdAt)} · ${o.customer.name} · ${o.customer.email} · ${o.customer.phone}`} />
       {overdueReservation ? (
         <p className="adm-alert adm-alert--error" role="alert">
@@ -56,11 +58,11 @@ export default async function AdminOrderPage({ params }: { params: Promise<{ id:
       <OrderResolutionActions csrfToken={g.csrfToken} orderId={o.id} restockStatus={o.restockStatus} refundStatus={o.refundStatus} razorpayPaymentId={o.razorpayPaymentId} restockApprovedAt={o.restockApprovedAt} restockApprovedBy={o.restockApprovedBy} restockNote={o.restockNote} refundRecordedAt={o.refundRecordedAt} refundRecordedBy={o.refundRecordedBy} refundReference={o.refundReference} refundNote={o.refundNote} />
       <div className="adm-card">
         <h2>Update status</h2>
-        <OrderStatusForm csrfToken={g.csrfToken} orderId={o.id} allowed={o.allowedTransitions} />
+        <OrderStatusForm key={o.id + o.status} number={o.orderNumber} current={o.status} csrfToken={g.csrfToken} orderId={o.id} allowed={o.allowedTransitions.filter(s => s !== 'cancelled' || o.paymentStatus === 'paid')} />
       </div>
       <div className="adm-card">
         <h2>History</h2>
-        <ul>{o.history.map((h, n) => <li key={n}><strong>{h.status.replace(/_/g, ' ')}</strong> · {when(h.at)} · {h.by}{h.note ? ` · ${h.note}` : ''}</li>)}</ul>
+        <ol className="adm-events">{o.history.map((h, n) => <li key={n}><strong>{h.status.replace(/_/g, ' ')}</strong> · {when(h.at)} · {h.by}{h.note ? ` · ${h.note}` : ''}</li>)}</ol>
       </div>
     </>
   );

@@ -1,0 +1,66 @@
+// Bundle the actual owner pages for offline browser tests. All server imports are fixtures.
+const { build } = require('esbuild');
+const pages = `
+import { createRoot } from 'react-dom/client';
+import layout from '@/app/admin/(panel)/layout';
+import overview from '@/app/admin/(panel)/page';
+import products from '@/app/admin/(panel)/products/page';
+import inventory from '@/app/admin/(panel)/inventory/page';
+import orders from '@/app/admin/(panel)/orders/page';
+import detail from '@/app/admin/(panel)/orders/[id]/page';
+
+const params = Object.fromEntries(new URLSearchParams(location.search));
+const page = { '/admin': overview, '/admin/products': products, '/admin/inventory': inventory,
+  '/admin/orders': orders, '/admin/orders/one': detail }[location.pathname];
+(async () => {
+  const children = await page({ searchParams: Promise.resolve(params), params: Promise.resolve({ id: 'one' }) });
+  const shell = await layout({children});
+  createRoot(document.querySelector('#root')).render(<div className="adm-root">{shell}</div>);
+})();
+`;
+const fixtures = `
+export default function Link(props) { return <a {...props} />; }
+export const usePathname = () => location.pathname;
+export const useRouter = () => ({ refresh: () => window.refreshed = true });
+export const notFound = () => { throw Error('unknown page'); };
+const params = new URLSearchParams(location.search);
+export async function requireOwnerPage() {
+  return params.has('denied') ? {ok:false, denied:'forbidden'} :
+    {ok:true, deps:{repo:{}}, csrfToken:'test-only', user:{name:'Sample owner'}};
+}
+export const cloudinaryStatus = () => ({configured:true});
+export const getShopDeps = async () => ({repo:{}});
+const pagination = {page:2, totalPages:3, total:46};
+const createdAt = '2026-11-05T10:00:00Z';
+const product = {id:'one', stock:2, stockStatus:'low_stock', updatedAt:createdAt, status:'published',
+  name:'Rose and lavender hamper', categoryName:'Gift baskets', images:[], pricePaise:109900, sku:'ROSE-01'};
+const order = {id:'one', orderNumber:'UL-ABCD1234', status:'confirmed', paymentStatus:'paid', stockState:'committed',
+  createdAt, items:[{...product,quantity:2,unitPricePaise:109900,lineTotalPaise:219800}],
+  customer:{name:'Example',email:'long-customer-address-for-a-test@example.test',phone:'0000000000'},
+  address:{line1:'Test address',city:'Lucknow',state:'UP',pincode:'226001'}, restockStatus:'not_required',
+  refundStatus:'not_required', subtotalPaise:219800,shippingPaise:0,totalPaise:219800, allowedTransitions:['processing','cancelled'],
+  history:[{status:'confirmed',at:createdAt,by:'system'}]};
+function result(data) {
+  if (params.has('denied')) throw Error('Unexpected read');
+  return {ok:true, data};
+}
+export const getDashboard = async () => result({counts:{totalProducts:42, published:34,draft:5,archived:3,
+  lowStock:6, outOfStock:2,totalCategories:9}});
+export const listProductsWithCategories = async () => result({items:[product,{...product,id:'two',sku:'ROSE-02'}],
+  categories:[{id:'c',name:'Gift baskets'}],pagination});
+export const listAllOrders = async () => result({items:[order],pagination});
+export async function listIssues() {
+  if (params.has('failed')) throw Error('Fixture unavailable');
+  return result({items:[]});
+}
+export const getAnyOrder = async () => result({order});
+`;
+build({
+  stdin: {contents: pages, resolveDir: process.cwd(), loader:'jsx'},
+  outfile:process.argv[2], bundle:true, jsx:'automatic', define:{'process.env.NODE_ENV':'"production"'},
+  plugins:[{name:'offline',setup(b) {
+    b.onResolve({filter:/^(next\/|@\/server\/|@\/lib\/(admin\/service|shop\/(orders|issues))$)/},
+      () => ({path:'fixtures',namespace:'offline'}));
+    b.onLoad({filter:/.*/,namespace:'offline'}, () => ({contents:fixtures,loader:'jsx',resolveDir:process.cwd()}));
+  }}],
+}).catch(() => { process.exitCode=1; });

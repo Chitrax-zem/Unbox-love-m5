@@ -41,6 +41,15 @@ export async function getDashboard(repo: AdminRepo): Promise<Result<{ counts: Da
 
 // ---------------------------------------------------------------- products
 export async function listProducts(repo: AdminRepo, params: URLSearchParams): Promise<Result<{ items: AdminProduct[]; pagination: Pagination }>> {
+  const result = await listProductsWithCategories(repo, params);
+  if (!result.ok) return result;
+  return done({ items: result.data.items, pagination: result.data.pagination });
+}
+
+/** The owner pages also need the same categories for their filter. Keep the API response unchanged. */
+export async function listProductsWithCategories(repo: AdminRepo, params: URLSearchParams): Promise<Result<{
+  items: AdminProduct[]; pagination: Pagination; categories: { id: string; name: string }[];
+}>> {
   const q = parseAdminProductQuery(params);
   if (!q.ok) return invalidQuery(q.problems);
   const { query } = q;
@@ -49,7 +58,11 @@ export async function listProducts(repo: AdminRepo, params: URLSearchParams): Pr
     repo.allCategories(),
   ]);
   const names = new Map(categories.map((c) => [c.id, c.name]));
-  return done({ items: items.map((p) => toAdminProduct(p, names.get(p.categoryId) ?? null)), pagination: buildPagination(query.page, query.limit, total) });
+  return done({
+    items: items.map((p) => toAdminProduct(p, names.get(p.categoryId) ?? null)),
+    pagination: buildPagination(query.page, query.limit, total),
+    categories: categories.map(({ id, name }) => ({ id, name })),
+  });
 }
 
 export async function getProduct(repo: AdminRepo, rawId: string): Promise<Result<{ product: AdminProduct }>> {

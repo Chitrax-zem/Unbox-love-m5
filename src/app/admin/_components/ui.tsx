@@ -96,3 +96,17 @@ export function Thumb({ url, alt }: { url?: string; alt?: string }) {
   // eslint-disable-next-line @next/next/no-img-element
   return url ? <img className="adm-thumb" src={url} alt={alt ?? ''} loading="lazy" width={48} height={48} /> : <span className="adm-thumb adm-thumb--empty" aria-label="No image">—</span>;
 }
+
+export function QuickFilters({ base, params, total, field, options }: {
+  base: string; params: URLSearchParams; total: number; field: 'stock' | 'status'; options: [string, string][];
+}) {
+  return (
+    <nav className="adm-quick" aria-label={field === 'stock' ? 'Stock filters' : 'Order status filters'}>
+      {options.map(([key, label]) => (
+        <Link key={key} aria-current={(params.get(field) || '') === key ? 'page' : undefined}
+          href={hrefWith(base, params, { [field]: key, page: null })}>{label}</Link>
+      ))}
+      <span className="adm-muted adm-small">{total} {total === 1 ? 'result' : 'results'}</span>
+    </nav>
+  );
+}

@@ -1,29 +1,68 @@
 'use client';
 import { useRouter } from 'next/navigation';
-import { useState, type FormEvent } from 'react';
+import { useState, useTransition, type FormEvent } from 'react';
 import { adminFetch } from './api';
+import { ConfirmDialog } from './ConfirmDialog';
 
-/** Offers only the transitions the server says are allowed; the server re-checks them (and CSRF + owner) on every change. */
-export function OrderStatusForm({ csrfToken, orderId, allowed }: { csrfToken: string; orderId: string; allowed: string[] }) {
+type Props = { csrfToken: string; orderId: string; number: string; current: string; allowed: string[] };
+const label = (s: string) => s.replace(/_/g, ' ');
+
+export function OrderStatusForm({ csrfToken, orderId, number, current, allowed }: Props) {
   const router = useRouter();
+  const [next, setNext] = useState('');
+  const [note, setNote] = useState('');
+  const [review, setReview] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
-  if (!allowed.length) return <p className="adm-muted">No further changes are possible for this order.</p>;
+  const [refreshing, startRefresh] = useTransition();
+  const [error, setError] = useState('');
+  const [stale, setStale] = useState(false);
+  if (!allowed.length) return <p className="adm-muted">No manual status changes are available for this order.</p>;
+  const locked = busy || refreshing || stale;
+  const cancelling = next === 'cancelled';
 
-  async function submit(e: FormEvent<HTMLFormElement>) {
+  function check(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const f = new FormData(e.currentTarget);
-    setBusy(true); setMsg(null);
-    const res = await adminFetch<{ order: { status: string } }>(csrfToken, 'PATCH', `/api/admin/orders/${orderId}`, { status: String(f.get('status') ?? ''), note: String(f.get('note') ?? '') });
-    setBusy(false);
-    if (res.ok) { setMsg({ kind: 'ok', text: 'Status updated.' }); router.refresh(); } else setMsg({ kind: 'error', text: res.message });
+    if (!locked && allowed.includes(next)) setReview(true);
   }
+
+  async function save() {
+    if (locked || !review || !allowed.includes(next)) return;
+    setBusy(true);
+    const res = await adminFetch<unknown>(csrfToken, 'PATCH', `/api/admin/orders/${orderId}`, { status: next, note: note.trim() });
+    setBusy(false);
+    setReview(false);
+    if (res.ok) {
+      setError('');
+      setNext('');
+      setNote('');
+      startRefresh(() => router.refresh());
+    } else {
+      setStale(res.status === 409);
+      setError(res.message);
+    }
+  }
+
   return (
-    <form onSubmit={submit} className="adm-form" noValidate>
-      <label className="adm-field"><span>New status</span><select name="status" defaultValue={allowed[0]}>{allowed.map((s) => <option key={s} value={s}>{s.replace(/_/g, ' ')}</option>)}</select></label>
-      <label className="adm-field"><span>Note (optional, e.g. tracking number)</span><input name="note" maxLength={200} /></label>
-      {msg ? <p className={`adm-alert adm-alert--${msg.kind === 'ok' ? 'ok' : 'error'}`} role={msg.kind === 'ok' ? 'status' : 'alert'}>{msg.text}</p> : null}
-      <button className="adm-btn adm-btn--primary" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Update status'}</button>
+    <form onSubmit={check} className="adm-form">
+      <label className="adm-field"><span>New status</span>
+        <select name="status" value={next} onChange={e => setNext(e.target.value)} disabled={locked} required>
+          <option value="">Choose a status</option>
+          {allowed.map(s => <option key={s} value={s}>{label(s)}</option>)}
+        </select>
+      </label>
+      <label className="adm-field"><span>Internal note (optional)</span>
+        <input name="note" maxLength={200} disabled={locked} value={note} onChange={e => setNote(e.target.value)} />
+      </label>
+      {error && <p className="adm-alert adm-alert--error" role="alert">{error}</p>}
+      {stale ? <button className="adm-btn adm-btn--ghost" type="button" onClick={() => window.location.reload()}>Reload order</button> :
+        <button className="adm-btn adm-btn--primary" type="submit" disabled={locked || !next}>{busy || refreshing ? 'Saving…' : 'Review change'}</button>}
+      <ConfirmDialog open={review} title={cancelling ? 'Cancel this order?' : 'Review status change'}
+        confirmLabel={cancelling ? 'Cancel order' : 'Save status'} danger={cancelling} busy={busy}
+        onCancel={() => setReview(false)} onConfirm={save}>
+        <p>Change <strong>{number}</strong> from <strong>{label(current)}</strong> to <strong>{label(next)}</strong>?</p>
+        {note.trim() && <p>{note.trim()}</p>}
+        {cancelling && <p className="adm-alert adm-alert--warn">Cancellation is final. You must handle the refund and approve any restock separately.</p>}
+      </ConfirmDialog>
     </form>
   );
 }

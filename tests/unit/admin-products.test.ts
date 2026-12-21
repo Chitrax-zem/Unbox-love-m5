@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { listProducts, listProductsWithCategories } from '../../src/lib/admin/service';
 import * as h from '../../src/lib/admin/handlers';
 import { adminWorld, CAT_A, CAT_B, ownedImage, productBody } from './helpers/admin-fixtures';
 
@@ -14,6 +15,24 @@ async function create(w: Awaited<ReturnType<typeof adminWorld>>, over: Record<st
 }
 const patch = (w: Awaited<ReturnType<typeof adminWorld>>, id: string, data: unknown) =>
   h.handleUpdateProduct(w.provider, w.request('/api/admin/products/' + id, { method: 'PATCH', body: data }), id);
+
+it('reuses one category read per catalogue page and keeps filter options out of the API', async () => {
+  const w = await adminWorld();
+  await create(w, { sku: 'GIFT-92', stock: 1 });
+  const repo = w.deps.repo;
+  let reads = 0;
+  const all = repo.allCategories.bind(repo);
+  repo.allCategories = () => { reads++; return all(); };
+  const query = new URLSearchParams('stock=low&q=gift-92');
+  const page = await listProductsWithCategories(repo, query);
+  assert.equal(reads, 1);
+  assert.ok(page.ok);
+  assert.equal(page.data.items.length, 1);
+  assert.equal(page.data.items[0].categoryName, page.data.categories.find(c => c.id === CAT_A)?.name);
+  const api = await listProducts(repo, query);
+  assert.ok(api.ok);
+  assert.deepEqual(Object.keys(api.data).sort(), ['items', 'pagination']);
+});
 
 describe('create product', () => {
   it('creates a valid draft and returns only the owner DTO (no internal fields)', async () => {

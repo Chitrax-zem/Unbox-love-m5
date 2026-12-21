@@ -11,10 +11,10 @@
  */
 import { Types } from 'mongoose';
 import { CATEGORY_LOCK_TTL_MS } from '@/lib/admin/constants';
-import { LOW_STOCK_THRESHOLD, type ProductStatus } from '@/lib/catalogue/constants';
+import { LOW_STOCK_THRESHOLD } from '@/lib/catalogue/constants';
 import type { CategoryInput, ProductInput } from '@/lib/catalogue/schemas';
 import { buildAdminCategoryMatch, buildAdminProductMatch } from '@/lib/admin/filter';
-import type { AdminRepo, StoredCategory, StoredProduct } from '@/lib/admin/types';
+import type { AdminRepo, DashboardCounts, StoredCategory, StoredProduct } from '@/lib/admin/types';
 import { toCategory, toProduct, type Lean } from '../catalogue/mongo-repo';
 import { Category } from '../models/category';
 import { Order } from '../models/order';
@@ -40,17 +40,22 @@ function duplicateOf(err: unknown): 'slug' | 'sku' | null {
 
 export const mongoAdminRepo: AdminRepo = {
   async dashboardCounts() {
-    // Typed with the model's own status union so the filters keep their literal types.
-    const archivedStatus: ProductStatus = 'archived';
-    const [totalProducts, published, draft, archived, lowStock, outOfStock, totalCategories] = await Promise.all([
-      Product.countDocuments({}),
-      Product.countDocuments({ status: 'published' }),
-      Product.countDocuments({ status: 'draft' }),
-      Product.countDocuments({ status: archivedStatus }),
-      Product.countDocuments({ status: { $ne: archivedStatus }, stock: { $gte: 1, $lte: LOW_STOCK_THRESHOLD } }),
-      Product.countDocuments({ status: { $ne: archivedStatus }, stock: { $lte: 0 } }),
+    // One product scan keeps all six figures consistent with each other.
+    type Totals = Omit<DashboardCounts, 'totalCategories'>;
+    const active = { $ne: ['$status', 'archived'] };
+    const [rows, totalCategories] = await Promise.all([
+      Product.aggregate<Totals>([{ $group: {
+        _id: null,
+        totalProducts: { $sum: 1 },
+        published: { $sum: { $cond: [{ $eq: ['$status', 'published'] }, 1, 0] } },
+        draft: { $sum: { $cond: [{ $eq: ['$status', 'draft'] }, 1, 0] } },
+        archived: { $sum: { $cond: [{ $eq: ['$status', 'archived'] }, 1, 0] } },
+        lowStock: { $sum: { $cond: [{ $and: [active, { $gte: ['$stock', 1] }, { $lte: ['$stock', LOW_STOCK_THRESHOLD] }] }, 1, 0] } },
+        outOfStock: { $sum: { $cond: [{ $and: [active, { $isNumber: '$stock' }, { $lte: ['$stock', 0] }] }, 1, 0] } },
+      } }]),
       Category.countDocuments({}),
     ]);
+    const { totalProducts = 0, published = 0, draft = 0, archived = 0, lowStock = 0, outOfStock = 0 } = rows[0] ?? {};
     return { totalProducts, published, draft, archived, lowStock, outOfStock, totalCategories };
   },
 

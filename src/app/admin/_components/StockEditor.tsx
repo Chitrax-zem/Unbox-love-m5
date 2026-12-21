@@ -1,35 +1,69 @@
 'use client';
 import { useRouter } from 'next/navigation';
-import { useState, type FormEvent } from 'react';
+import { useState, useTransition, type FormEvent } from 'react';
+import { MAX_STOCK } from '@/lib/catalogue/constants';
 import { adminFetch } from './api';
-import { useToasts } from './Toasts';
+import { ConfirmDialog } from './ConfirmDialog';
 
 export function StockEditor({ csrfToken, id, name, stock }: { csrfToken: string; id: string; name: string; stock: number }) {
   const router = useRouter();
-  const { notify, region } = useToasts();
   const [value, setValue] = useState(String(stock));
   const [error, setError] = useState('');
+  const [stale, setStale] = useState(false);
+  const [review, setReview] = useState(false);
   const [busy, setBusy] = useState(false);
-  const dirty = value.trim() !== String(stock);
+  const [refreshing, startRefresh] = useTransition();
+  const locked = busy || refreshing || stale;
+  const next = Number(value.trim());
+  const valid = /^\d+$/.test(value.trim()) && next <= MAX_STOCK;
+  const dirty = !valid || next !== stock;
+  const reload = () => startRefresh(() => {
+    setStale(false);
+    setError('');
+    setValue(String(stock));
+    router.refresh();
+  });
 
-  async function save(e: FormEvent<HTMLFormElement>) {
+  function check(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!/^\d{1,4}$/.test(value.trim())) { setError('Enter a whole number from 0 to 9999.'); return; }
-    setBusy(true); setError('');
-    const r = await adminFetch<unknown>(csrfToken, 'PATCH', `/api/admin/inventory/${id}`, { stock: Number(value.trim()), expectedStock: stock });
+    if (locked || !dirty) return;
+    if (!valid) { setError(`Enter a whole number from 0 to ${MAX_STOCK}.`); return; }
+    setReview(true);
+  }
+
+  async function save() {
+    if (locked || !review || !valid || !dirty) return;
+    setBusy(true);
+    const r = await adminFetch<unknown>(csrfToken, 'PATCH', `/api/admin/inventory/${id}`, { stock: next, expectedStock: stock });
     setBusy(false);
-    if (r.ok) { notify('success', `Stock for “${name}” updated.`); router.refresh(); }
-    else { setError(r.problems[0]?.reason ?? r.message); }
+    setReview(false);
+    if (r.ok) {
+      setError('');
+      startRefresh(() => router.refresh());
+    } else {
+      setStale(r.code === 'stock_changed');
+      setError(r.problems[0]?.reason ?? r.message);
+    }
   }
 
   return (
-    <form onSubmit={save} className="adm-stockform" noValidate>
-      <p className="adm-hint">Available stock only; exclude reserved units.</p>
-      <label className="adm-visually-hidden" htmlFor={`stock-${id}`}>Stock for {name}</label>
-      <input id={`stock-${id}`} className="adm-input-sm" inputMode="numeric" value={value} onChange={(e) => setValue(e.target.value)} aria-invalid={error ? true : undefined} aria-describedby={error ? `stock-err-${id}` : undefined} />
-      <button type="submit" className="adm-btn adm-btn--primary adm-btn--sm" disabled={busy || !dirty}>{busy ? 'Saving…' : 'Update'}</button>
-      {error ? <p className="adm-error" id={`stock-err-${id}`} role="alert">{error}</p> : null}
-      {region}
+    <form onSubmit={check} className="adm-stockform" noValidate>
+      <label className="adm-visually-hidden" htmlFor={`stock-${id}`}>Available stock for {name}</label>
+      <input id={`stock-${id}`} className="adm-input-sm" inputMode="numeric" disabled={locked} value={value}
+        onChange={e => { setError(''); setValue(e.target.value); }} aria-invalid={error ? true : undefined}
+        aria-describedby={error ? `stock-err-${id}` : undefined} />
+      {stale ? <button type="button" className="adm-btn adm-btn--ghost adm-btn--sm" onClick={reload}>Reload stock</button> :
+        <button type="submit" className="adm-btn adm-btn--primary adm-btn--sm" disabled={locked || !dirty}>
+          {busy || refreshing ? 'Saving…' : 'Review'}
+        </button>}
+      {error && <p className="adm-error" id={`stock-err-${id}`} role="alert">{error}</p>}
+      <ConfirmDialog open={review} title="Update available stock?" confirmLabel="Save stock" danger={next === 0}
+        onCancel={() => setReview(false)} onConfirm={save} busy={busy}>
+        <p><strong>{name}</strong></p>
+        <p>Available units will change from <strong>{stock}</strong> to <strong>{next}</strong>.</p>
+        {next === 0 && <p className="adm-alert adm-alert--warn">This will mark the product as sold out.</p>}
+        <p>Exclude units reserved for existing orders.</p>
+      </ConfirmDialog>
     </form>
   );
 }
