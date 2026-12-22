@@ -52,6 +52,36 @@
     window.scrollTo({ top: 0, behavior: UL.reduceMotion() ? 'auto' : 'smooth' });
   };
 
+  // Only pause the action that failed. The server still enforces every limit.
+  function retrySeconds(r) {
+    if (r.status !== 429 && r.status !== 503) return 0;
+    const seconds = r.retryAfterSec;
+    if (Number.isSafeInteger(seconds) && seconds > 0 && seconds <= 86400) return seconds;
+    return r.status === 429 ? 60 : 30;
+  }
+  const duration = seconds => seconds < 60 ? `${seconds}s`
+    : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+
+  function pauseAuthSubmit(form, r) {
+    const delay = retrySeconds(r);
+    if (!delay) return false;
+    const until = Date.now() + delay * 1000;
+    const button = form.querySelector('[type=submit]');
+    const label = button.textContent;
+    formError(form, r.error.message);
+    // Keep the alert static so screen readers don't announce every tick.
+    function tick() {
+      if (!form.isConnected) return;
+      const left = Math.ceil((until - Date.now()) / 1000);
+      button.disabled = left > 0;
+      button.textContent = left > 0 ? `Try again in ${duration(left)}` : label;
+      if (left > 0) setTimeout(tick, 1000);
+      else formError(form, '');
+    }
+    tick();
+    return true;
+  }
+
   /* ---------- login ---------- */
   UL.forms.login = async (form) => {
     if (form.querySelector('[type=submit]').disabled) return;
@@ -66,6 +96,7 @@
     if (!form.isConnected) return;
     busy(form, false);
     if (!r.ok) {
+      if (pauseAuthSubmit(form, r)) return;
       const fieldErrs = UL.problemsToErrors(r.error, { email: ['email', 'Email'], password: ['password', 'Password'] });
       if (Object.keys(fieldErrs).length) UL.showErrors(form, fieldErrs); else formError(form, r.error.message);
       return;
@@ -93,6 +124,7 @@
     if (!form.isConnected) return;
     busy(form, false);
     if (!r.ok) {
+      if (pauseAuthSubmit(form, r)) return;
       const fieldErrs = UL.problemsToErrors(r.error, { name: ['name', 'Name'], email: ['email', 'Email'], password: ['password', 'Password'] });
       if (Object.keys(fieldErrs).length) UL.showErrors(form, fieldErrs); else formError(form, r.error.message);
       return;
@@ -103,15 +135,21 @@
   /* ---------- pending email verification (in memory for this form only) ---------- */
   const pendingForms = new WeakMap();
   const resendAt = data => Date.now() + 1000 * Math.max(30, Number(data.resendAfterSec) || 30);
-  function updateResend(form, state) {
-    const button = form.querySelector('[data-action=otp-resend]');
+  function updateOtpButtons(form, state) {
     clearTimeout(state.timer);
     if (!form.isConnected || pendingForms.get(form) !== state) return;
+    const button = form.querySelector('[data-action=otp-resend]');
+    const verify = form.querySelector('[type=submit]');
     const seconds = Math.max(0, Math.ceil((state.availableAt - Date.now()) / 1000));
+    const verifyWait = Math.max(0, Math.ceil((state.verifyAt - Date.now()) / 1000));
     button.disabled = state.busy || seconds > 0;
-    const label = state.sending ? 'Requesting…' : seconds ? `Resend code in ${seconds}s` : 'Resend code';
+    verify.disabled = state.busy || verifyWait > 0;
+    const verifyLabel = state.busy && !state.sending ? 'Verifying…'
+      : verifyWait ? `Verify in ${duration(verifyWait)}` : state.verifyLabel;
+    if (verify.textContent !== verifyLabel) verify.textContent = verifyLabel;
+    const label = state.sending ? 'Requesting…' : seconds ? `Resend code in ${duration(seconds)}` : 'Resend code';
     if (button.textContent !== label) button.textContent = label;
-    if (seconds) state.timer = setTimeout(() => updateResend(form, state), 500);
+    if (seconds || verifyWait) state.timer = setTimeout(() => updateOtpButtons(form, state), 1000);
   }
 
   function showOtp(previous, email, data) {
@@ -122,9 +160,10 @@
     wrap.innerHTML = UL.parts.otp(email, registering, next);
     document.title = 'Verify email — Unbox Love';
     const form = wrap.querySelector('form');
-    const state = { email, challenge: data.challenge, next, availableAt: resendAt(data), busy: false };
+    const state = { email, challenge: data.challenge, next, availableAt: resendAt(data), busy: false,
+      verifyAt: 0, verifyLabel: form.querySelector('[type=submit]').textContent };
     pendingForms.set(form, state);
-    updateResend(form, state);
+    updateOtpButtons(form, state);
     const input = form.elements.namedItem('code');
     input.addEventListener('input', () => {
       input.removeAttribute('aria-invalid');
@@ -136,7 +175,7 @@
 
   async function otpRequest(form, resend) {
     const state = pendingForms.get(form);
-    if (!state || state.busy || (resend && Date.now() < state.availableAt)) return;
+    if (!state || state.busy || Date.now() < (resend ? state.availableAt : state.verifyAt)) return;
     const input = form.elements.namedItem('code');
     const status = form.querySelector('[data-otp-status]');
     const back = form.querySelector('[data-action=otp-back]');
@@ -152,15 +191,15 @@
     state.busy = true;
     state.sending = resend;
     input.readOnly = back.disabled = true;
-    busy(form, true, resend ? '' : 'Verifying…');
-    updateResend(form, state);
+    updateOtpButtons(form, state);
     try {
       const { email, challenge } = state;
       const r = resend ? await UL.auth.resendOtp({ email, challenge })
         : await UL.auth.verifyOtp({ email, challenge, code });
       if (!form.isConnected) return;
       if (!r.ok) {
-        if (resend && r.status === 429 && r.retryAfterSec > 0) state.availableAt = Date.now() + r.retryAfterSec * 1000;
+        const delay = retrySeconds(r);
+        if (delay) state[resend ? 'availableAt' : 'verifyAt'] = Date.now() + delay * 1000;
         formError(form, r.error.message);
         if (!resend && r.status === 400) {
           input.setAttribute('aria-invalid', 'true');
@@ -186,8 +225,7 @@
       if (form.isConnected && pendingForms.has(form)) {
         state.busy = state.sending = false;
         input.readOnly = back.disabled = false;
-        busy(form, false);
-        updateResend(form, state);
+        updateOtpButtons(form, state);
         input.focus();
       }
     }
