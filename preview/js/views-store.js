@@ -517,6 +517,8 @@
     const sold = p.stock <= 0;
     const low = !sold && p.stock <= UL.config.lowStockThreshold;
     const wa = UL.whatsappUrl(`Hi Unbox Love! I'm interested in "${p.name}" and would like to customise it.`);
+    const link = new URL('/gifts/' + encodeURIComponent(p.slug), location.origin).href;
+    const share = 'https://wa.me/?text=' + encodeURIComponent(p.name + ' — Unbox Love\n' + link);
     const d = p.details || {};
     const rows = [['Materials', d.materials], ['Dimensions', d.dimensions], ['What’s inside', d.contents], ['Care', d.care]].filter(([, v]) => v);
     return `
@@ -538,6 +540,11 @@
           <a class="btn btn-primary full-box" href="#/cart" hidden>View box</a>`}
         </div>
         ${sold ? '' : '<p id="box-status" class="hint" role="status" hidden></p>'}
+        <div class="gift-share" role="group" aria-label="Share this gift">
+          <a class="btn btn-soft btn-sm" href="${e(share)}" target="_blank" rel="noopener noreferrer">Share on WhatsApp</a>
+          <button class="btn btn-ghost btn-sm" type="button" data-action="copy-gift">Copy link</button>
+          <input aria-label="Gift link" type="text" readonly hidden value="${e(link)}">
+        </div>
         ${p.description ? `<p>${e(p.description)}</p>` : ''}
         ${p.customizable ? `<div class="buy-row" style="margin-top:-.4rem"><a class="btn btn-soft btn-sm" href="#/customize?product=${e(p.slug)}">💌 Ask for customisation</a>${wa ? `<a class="btn btn-ghost btn-sm" href="${e(wa)}" target="_blank" rel="noopener noreferrer">${UL.icon('chat')} WhatsApp us</a>` : '<button class="btn btn-ghost btn-sm" type="button" disabled title="The owner hasn’t supplied a WhatsApp number yet">WhatsApp — not set up yet</button>'}</div>` : ''}
         <ul class="info-list">
@@ -616,6 +623,9 @@
           return;
         }
         document.title = `${p.name} — Unbox Love`;
+        const meta = document.querySelector('meta[name="description"]');
+        const info = [p.name, UL.formatINR(p.pricePaise), p.stock > 0 ? 'In stock' : 'Sold out'].join(' · ');
+        if (meta) meta.content = Array.from(info + '. ' + (p.description || p.categoryName || 'Unbox Love').trim().replace(/\s+/g, ' ')).slice(0, 165).join('');
         root.querySelector('#crumb-name').textContent = p.name;
         box.innerHTML = `<div class="pdp">${pdpHTML(p)}</div>`;
         UL.discovery.attachGallery(box, p);

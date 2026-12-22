@@ -1,7 +1,9 @@
 """Offline storefront checks. Requires Playwright with Chromium."""
+import json
 import os
+import subprocess
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import sync_playwright
 
@@ -28,6 +30,10 @@ def check(browser, width, height):
     def fixture(route):
         request = route.request
         path = urlsplit(request.url).path
+        if path == "/gifts/gift-0":
+            return route.fulfill(content_type="text/html; charset=utf-8", body=gift_html)
+        if path.startswith("/preview/"):
+            return route.fulfill(path=PREVIEW / path.removeprefix("/preview/"))
         if path == "/image/broken":
             return route.fulfill(status=404, body="")
         if path == "/api/products/gift-3" and fail_detail:
@@ -60,6 +66,14 @@ def check(browser, width, height):
         if os.getenv("SCREEN_DIR"):
             p.screenshot(path=Path(os.environ["SCREEN_DIR"]) / f"{label}{width}.png")
 
+    # Render the same document a link preview sees, then exercise the hash router.
+    gift_html = subprocess.check_output([
+        "node", "--import", "tsx", "-e",
+        """const {renderGift} = require('./src/lib/catalogue/sharing.ts');
+        const fs = require('node:fs');
+        process.stdout.write(renderGift(fs.readFileSync('preview/index.html', 'utf8'),
+          JSON.parse(fs.readFileSync(0, 'utf8')), 'https://local.test'));"""
+    ], cwd=PREVIEW.parent, input=json.dumps(items[0]), text=True)
     p.route("**/*", fixture)
     p.goto("https://local.test/index.html?nosplash#/shop")
     p.wait_for_selector(".card-title")
@@ -77,6 +91,19 @@ def check(browser, width, height):
         p.press("#shop-search", "Enter")
     p.wait_for_selector(".gallery")
     assert p.locator("#related .card-title").all_text_contents() == ["Pearl Tulip", "Rose Box"]
+    assert p.title() == "Pink Tulip Bouquet — Unbox Love"
+    meta = p.locator('meta[name="description"]')
+    assert "Wrapped by hand." in meta.get_attribute("content")
+    share = urlsplit(p.locator(".gift-share a").get_attribute("href"))
+    clean = "https://local.test/gifts/gift-0"
+    assert share.netloc == "wa.me" and parse_qs(share.query)["text"] == ["Pink Tulip Bouquet — Unbox Love\n" + clean]
+    p.evaluate("Object.defineProperty(navigator, 'clipboard', {value: {writeText: async url => { window.copied = url }}})")
+    p.click('[data-action="copy-gift"]')
+    assert p.evaluate("window.copied") == clean
+    p.evaluate("() => { navigator.clipboard.writeText = async () => { throw new Error('Denied') } }")
+    p.press('[data-action="copy-gift"]', "Enter")
+    field = p.get_by_label("Gift link")
+    assert field.is_visible() and field.input_value() == clean and field.evaluate("e => e === document.activeElement && e.selectionEnd === e.value.length")
     fits("gallery")
     assert p.get_by_role("button", name="Show photo 1 of 6").count() == 1
     p.click(".gift-heading .wish")
@@ -142,6 +169,7 @@ def check(browser, width, height):
     assert p.locator(".recent-list a").count() == 1
     p.goto("https://local.test/index.html?nosplash#/")
     p.wait_for_selector("#hero-title")
+    p.wait_for_function("!document.querySelector('meta[name=description]').content.includes('Wrapped by hand.')")
     p.wait_for_selector(".recent-list")
     assert p.locator(".recent-list a").count() == 2
     p.click('[data-action="clear-recent"]')
@@ -179,6 +207,22 @@ def check(browser, width, height):
     p.click(".pdp-media")
     p.wait_for_selector(".photo-stage [role=status]")
     assert p.is_disabled(".viewer-zoom") and not p.is_visible("[data-step]")
+    p.goto("https://local.test/gifts/gift-0")
+    p.wait_for_selector(".gift-share")
+    assert p.url == clean and p.locator('meta[property="og:url"]').get_attribute("content") == clean
+    assert p.inner_text(".gift-heading h1") == items[0]["name"]
+    p.reload()
+    p.wait_for_selector(".gift-share")
+    p.click('.crumbs a[href="#/shop"]')
+    p.wait_for_selector(".card-title")
+    assert p.url == "https://local.test/preview/index.html#/shop"
+    assert not p.locator("[data-gift-meta]").count()
+    p.go_back()
+    p.wait_for_selector(".gift-share")
+    assert p.url == clean and p.inner_text(".gift-heading h1") == items[0]["name"]
+    p.go_forward()
+    p.wait_for_selector(".card-title")
+    assert p.url == "https://local.test/preview/index.html#/shop"
     assert not errors, errors
     print("PASS", width, height, flush=True)
     p.close()

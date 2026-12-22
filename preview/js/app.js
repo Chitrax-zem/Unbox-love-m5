@@ -22,8 +22,12 @@
     return { re, keys, view };
   });
 
+  const sharedSlug = document.documentElement.dataset.gift;
+  const sharedEntry = () => sharedSlug && location.pathname === '/gifts/' + sharedSlug && !location.hash;
+  const description = document.querySelector('meta[name="description"]');
+  const storeSummary = sharedSlug ? 'Unbox Love: gift hampers, jewellery and cute gifts with Pan India delivery.' : description?.content;
   const parseHash = () => {
-    const raw = location.hash.slice(1) || '/';
+    const raw = location.hash.slice(1) || (sharedEntry() ? '/product/' + sharedSlug : '/');
     const [path, qs] = raw.split('?');
     return { path: path || '/', query: Object.fromEntries(new URLSearchParams(qs || '')) };
   };
@@ -83,6 +87,10 @@
     if (pending) pending.outerHTML = res.html;
     else $app.innerHTML = res.html;
     document.title = res.title;
+    if (!sharedEntry()) {
+      document.querySelectorAll('[data-gift-meta]').forEach(tag => tag.remove());
+      if (description) description.content = storeSummary;
+    }
     if (!keepScroll) { closeMobileNav(); UL.drawer.close(true); }
     UL.modal.isOpen() && path !== '/' && UL.modal.close();
     markNav(path, query);
@@ -360,6 +368,18 @@
     async 'qty-dec'(el) { const r = await UL.cart.adjustQty(el.dataset.key, -1); if (!r.ok) UL.toast(r.reason, 'error'); },
     async remove(el) { const r = await UL.cart.remove(el.dataset.key); UL.toast(r.ok ? 'Removed from your box' : r.reason, r.ok ? 'info' : 'error'); },
     async 'clear-cart'() { const r = await UL.cart.clear(); UL.toast(r.ok ? 'Your box is empty' : r.reason, r.ok ? 'info' : 'error'); },
+    async 'copy-gift'(el) {
+      const input = el.closest('.gift-share').querySelector('input');
+      try {
+        await navigator.clipboard.writeText(input.value);
+        UL.toast('Gift link copied', 'info');
+      } catch {
+        input.hidden = false;
+        input.focus();
+        input.select();
+        UL.toast('Select Copy to save this gift link.', 'info');
+      }
+    },
     async 'copy-number'(el) {
       const label = el.dataset.tracking ? 'Tracking number' : 'Order number';
       try {
@@ -504,7 +524,23 @@
   });
   UL.on('catalogue', () => { renderFooter(); });
 
-  window.addEventListener('hashchange', async () => {
+  // Leave the clean product address intact on entry and on browser Back.
+  // Later routes must never reuse another gift's link on refresh or sharing.
+  function normaliseGiftNavigation() {
+    if (sharedSlug && location.hash && location.pathname.startsWith('/gifts/')) {
+      history.replaceState(history.state, '', '/preview/index.html' + location.hash);
+    }
+  }
+  normaliseGiftNavigation();
+  let previousPath = location.pathname;
+  window.addEventListener('hashchange', navigate);
+  // History traversal across different pathnames does not fire hashchange.
+  if (sharedSlug) window.addEventListener('popstate', () => {
+    if (location.pathname !== previousPath) void navigate();
+  });
+  async function navigate() {
+    normaliseGiftNavigation();
+    previousPath = location.pathname;
     document.querySelector('.toast-added')?.remove();
     if (document.querySelector('#modal-root .photo-viewer')) UL.modal.close();
     const route = location.hash;
@@ -543,14 +579,14 @@
     } finally {
       if (navigation === token && route === location.hash) await render({ earlyRead, catalogueReady });
     }
-  });
+  }
   window.addEventListener('focus', () => { void refreshAvailability(); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) void refreshAvailability(); });
 
   /* ---------- boot ---------- */
   function initSplash() {
     const s = document.getElementById('splash');
-    let skip = matchMedia('(max-width: 860px)').matches || parseHash().path === '/' || /nosplash/.test(location.search) || UL.reduceMotion();
+    let skip = sharedSlug || matchMedia('(max-width: 860px)').matches || parseHash().path === '/' || /nosplash/.test(location.search) || UL.reduceMotion();
     try { if (sessionStorage.getItem('ul_splash')) skip = true; sessionStorage.setItem('ul_splash', '1'); } catch (er) { /* ignore */ }
     if (skip) { s.remove(); return; }
     document.getElementById('splash-art').innerHTML = UL.art.hamper({ hero: true, bg: '#FCE7EA' });

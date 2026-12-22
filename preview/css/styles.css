@@ -438,6 +438,12 @@ table.t { width: 100%; border-collapse: collapse; font-size: .92rem; min-width: 
 .reveal.in { opacity: 1; transform: none; }
 #app:focus { outline: none; }
 
+html[data-gift] #splash { display: none; }
+.gift-share { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .8rem 0 1rem; }
+.gift-share .btn { min-height: 44px; }
+.gift-share input:not([hidden]) { flex: 1 0 100%; min-width: 0; width: 100%; padding: .6rem; border: 1px solid var(--line); border-radius: .6rem; }
+.gift-share input[hidden] { display: none; }
+
 /* ---------- splash ---------- */
 #splash { position: fixed; inset: 0; z-index: 300; background: var(--blush); display: grid; place-items: center; text-align: center; animation: splashOut .5s ease 1.5s forwards; }
 #splash .box { width: 190px; margin: 0 auto .4rem; }

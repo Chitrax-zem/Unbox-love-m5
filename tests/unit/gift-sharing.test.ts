@@ -1,0 +1,59 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { giftOrigin, giftSitemap, publishedGift, renderGift } from '../../src/lib/catalogue/sharing';
+import { CAT_HIDDEN, memoryRepo, product } from '../helpers/catalogue-fixtures';
+
+const shell = readFileSync('preview/index.html', 'utf8');
+const origin = 'https://store.example';
+const photo = 'https://res.cloudinary.com/demo/image/upload/v1/rose.jpg';
+
+test('shared gift is readable without JS and loads the original store with absolute asset paths', async () => {
+  const item = product({ slug: 'rose-box', name: 'Rose & Pearl', pricePaise: 39905,
+    images: [{ url: photo, alt: 'Pink "rose"', publicId: 'PRIVATE' }] });
+  const gift = await publishedGift(memoryRepo([item]), item.slug);
+  assert.ok(gift);
+  const html = renderGift(shell, gift, origin);
+  for (const text of ['data-gift="rose-box"', '<h1>Rose &amp; Pearl</h1>', '₹399.05', 'In stock',
+    'rel="canonical" href="https://store.example/gifts/rose-box"', 'property="og:image" content="' + photo + '"',
+    'Pink &quot;rose&quot;', 'noindex, nofollow', 'href="/preview/mark.svg"', 'href="/preview/css/styles.css"',
+    'src="/preview/js/app.js"']) assert.ok(html.includes(text), text);
+  assert.equal(html.match(/<title>/g)?.length, 1);
+  assert.equal(html.match(/name="description"/g)?.length, 1);
+  assert.doesNotMatch(html, /PRIVATE|FIX-|src="js\/|Loading Unbox Love/);
+  const schema = JSON.parse(html.match(/application\/ld\+json">(.+?)<\/script>/)![1]);
+  assert.equal(schema['@type'], 'Product');
+  assert.deepEqual(schema.offers, { '@type': 'Offer', url: origin + '/gifts/rose-box',
+    priceCurrency: 'INR', price: '399.05', availability: 'https://schema.org/InStock' });
+});
+
+test('sold out, no photo and special characters in product copy', async () => {
+  const item = product({ stock: 0, images: [], name: 'Gift $& "♥"', description: '</script><p>Just text</p>' });
+  const gift = await publishedGift(memoryRepo([item]), item.slug);
+  assert.ok(gift);
+  const html = renderGift(shell, gift, origin);
+  assert.doesNotMatch(html, /<\/script><p>Just text|property="og:image"/);
+  assert.match(html, /Gift \$&amp; &quot;♥&quot;/);
+  const schema = JSON.parse(html.match(/application\/ld\+json">(.+?)<\/script>/)![1]);
+  assert.equal(schema.description, item.description);
+  assert.equal(schema.offers.availability, 'https://schema.org/OutOfStock');
+});
+
+test('only public slugs resolve and the launch sitemap covers all pages of visible gifts', async () => {
+  const gifts = Array.from({ length: 51 }, () => product());
+  const hidden = [product({ status: 'draft' }), product({ status: 'archived' }), product({ categoryId: CAT_HIDDEN })];
+  const repo = memoryRepo([...gifts, ...hidden]);
+  for (const slug of [...hidden.map(item => item.slug), gifts[0].id, 'unknown', '../', 'a'.repeat(101)]) {
+    assert.equal(await publishedGift(repo, slug), null);
+  }
+  const urls = await giftSitemap(repo, origin);
+  assert.deepEqual(urls.map(entry => entry.url).sort(), gifts.map(item => origin + '/gifts/' + item.slug).sort());
+});
+
+test('canonical URLs stay on configured origins across deployments', () => {
+  const preview = 'https://preview.example';
+  assert.equal(giftOrigin(preview + '/gifts/rose-box', [preview], origin), preview);
+  assert.equal(giftOrigin('https://other.example', [preview], origin), preview);
+  assert.equal(giftOrigin('https://other.example', [], origin), origin);
+  assert.throws(() => giftOrigin('https://other.example', []));
+});
