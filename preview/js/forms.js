@@ -269,7 +269,24 @@
   };
 
   /* ---------- checkout: POST /api/checkout (creates the order; does NOT open any payment) ---------- */
+  // A request can reach the server even when the tab reloads before its response.
+  // Store only an opaque retry key for this customer in this tab, never form data.
   let idemKey = null;
+  const attemptSlot = customer => 'ul_checkout_attempt_' + customer;
+  function rememberAttempt(customer, key) {
+    idemKey = key;
+    try {
+      if (key) sessionStorage.setItem(attemptSlot(customer), key);
+      else sessionStorage.removeItem(attemptSlot(customer));
+    } catch (_) { /* Keep in-memory protection when storage is unavailable. */ }
+  }
+  function restoreAttempt(customer) {
+    if (idemKey || !customer) return;
+    try {
+      const key = sessionStorage.getItem(attemptSlot(customer));
+      if (/^[a-zA-Z0-9_-]{16,64}$/.test(key || '')) idemKey = key;
+    } catch (_) { /* Storage is optional. */ }
+  }
   const newKey = () => (window.crypto && crypto.randomUUID ? crypto.randomUUID().replace(/-/g, '') : (Date.now().toString(36) + Math.random().toString(36).slice(2) + 'xxxxxxxxxxxxxxxx').slice(0, 32));
 
   const addressFields = ['fullName', 'phone', 'line1', 'line2', 'city', 'state', 'pin'];
@@ -279,11 +296,13 @@
   let pendingRefresh = null;
   UL.on('auth', () => { idemKey = null; });
 
+  const digits = value => value.replace(/[०-९]/g, n => String(n.charCodeAt(0) - 0x0966));
   function delivery(form) {
     const values = {};
     for (const key of addressFields) values[key] = form.elements[key].value.trim();
-    values.phone = values.phone.replace(/[\s-]/g, '').replace(/^(\+91|91|0)(?=\d{10}$)/, '');
-    values.pin = values.pin.replace(/\s/g, '');
+    values.phone = digits(values.phone).replace(/[\s()-]/g, '').replace(/^(\+91|91|0)(?=\d{10}$)/, '');
+    values.pin = digits(values.pin).replace(/\s/g, '').replace(/^(\d{3})-(\d{3})$/, '$1$2');
+    for (const key of ['fullName', 'line1', 'line2', 'city']) values[key] = values[key].replace(/ {2,}/g, ' ');
     return values;
   }
 
@@ -299,8 +318,13 @@
     check('line1', 5, 120, 'Enter the house number and street or area (at least 5 characters).');
     check('line2', 0, 120);
     check('city', 2, 60, 'Enter the city or town.');
+    for (const key of ['fullName', 'city', 'line1']) {
+      if (!errors[key] && !/\p{L}/u.test(f[key])) errors[key] = key === 'line1'
+        ? 'Include a street, village or area name.' : 'Include letters in the name.';
+    }
     if (!UL.STATES.includes(f.state)) errors.state = 'Select the state or UT.';
-    if (!/^[1-9]\d{5}$/.test(f.pin)) errors.pin = 'Enter 6 digits. A PIN cannot start with zero.';
+    if (!/^[1-9]\d{5}$/.test(f.pin)) errors.pin = f.pin.startsWith('0')
+      ? 'A PIN cannot start with zero.' : 'Enter the 6-digit PIN for your delivery address.';
     return errors;
   }
 
@@ -311,10 +335,39 @@
     control.form.querySelector('#' + control.id + '-err').textContent = message || '';
   }
 
+  function updateReview(form) {
+    const f = delivery(form);
+    const card = form.querySelector('[data-delivery-review]');
+    card.hidden = Object.keys(deliveryErrors(f)).length > 0;
+    card.querySelector('p').textContent = card.hidden ? '' :
+      [f.fullName + ' · ' + f.phone, [f.line1, f.line2].filter(Boolean).join(', '),
+        f.city + ', ' + f.state + ' ' + f.pin].join('\n');
+  }
+
   UL.checkout = {
     mount(form) {
       form.dataset.customer = UL.auth.user()?.id;
-      function validate({ target, type }) {
+      restoreAttempt(UL.auth.user()?.id);
+      if (idemKey) {
+        form.querySelector('[data-check-orders]').hidden = false;
+        formError(form, 'A previous order may have gone through. Check order history before retrying with the same details.');
+      }
+      form.querySelector('[data-edit-address]').addEventListener('click', () => form.elements.line1.focus());
+      form.querySelector('[data-review-box]').addEventListener('click', () => {
+        const details = form.closest('.checkout-layout').querySelector('details');
+        details.open = true;
+        details.querySelector('summary').focus();
+        details.scrollIntoView({ block: 'start' });
+      });
+      function validate({ target, type, relatedTarget }) {
+        // Avoid pushing the button away between pointer-down and click.
+        // Submission checks the complete form, including the field that lost focus.
+        if (type === 'focusout' && relatedTarget?.matches('button[type=submit]')) return;
+        if (addressFields.includes(target.name)) updateReview(form);
+        if (type === 'focusout' && ['phone', 'pin'].includes(target.name)) {
+          const values = delivery(form);
+          if (!deliveryErrors(values)[target.name]) target.value = values[target.name];
+        }
         if (type === 'input' && !target.hasAttribute('aria-invalid')) return;
         if (addressFields.includes(target.name)) showField(target, deliveryErrors(delivery(form))[target.name]);
         if (target.name === 'ack' && target.checked) showField(target, '');
@@ -343,6 +396,7 @@
       const next = root.querySelector('[data-form="checkout"]');
       if (!fields || !next || !customer || customer !== UL.auth.user()?.id) return;
       for (const [key, value] of fields) next.elements[key].value = value;
+      updateReview(next);
       const details = root.querySelector('.checkout-layout details');
       details.open = true;
       details.querySelector('summary').insertAdjacentHTML('afterend', '<p class="review-change" role="status">Your box changed. Review the items and total before confirming again.</p>');
@@ -369,7 +423,7 @@
     try { reviewedQuote = JSON.parse(form.elements.reviewedQuote.value); }
     catch { formError(form, 'Please return to your cart and review your total.'); return; }
     const key = idemKey || newKey();
-    idemKey = key;
+    rememberAttempt(customer, key);
     const body = {
       idempotencyKey: key, name: f.fullName, phone: f.phone, reviewedQuote,
       address: { line1: f.line1, line2: f.line2, city: f.city, state: f.state, pincode: f.pin },
@@ -385,7 +439,7 @@
       const r = await UL.net.post('/api/checkout', body);
       if (customer !== UL.auth.user()?.id || idemKey !== key) return;
       if (r.ok && r.data?.order?.id) {
-        idemKey = null;
+        rememberAttempt(customer, null);
         blocked = true;
         if (form.isConnected) {
           UL.toast('Order created. Check your order page for its current status.', 'info');
@@ -397,7 +451,7 @@
       if (r.status === 401) { idemKey = null; await UL.auth.signOut(); return; }
       const code = r.error?.code;
       if (cartConflicts.has(code)) {
-        idemKey = null;
+        rememberAttempt(customer, null);
         blocked = true;
         await UL.cart.load();
         return;
@@ -405,7 +459,7 @@
       if (!form.isConnected) return;
       if (['checkout_attempt_closed', 'payment_unavailable', 'idempotency_conflict'].includes(code)) {
         blocked = true;
-        idemKey = null;
+        rememberAttempt(customer, null);
         formError(form, r.error.message);
         history.hidden = false;
         await UL.cart.load({ silent: true });
@@ -415,6 +469,7 @@
           'We couldn’t confirm your order. Check your order history first. If it’s missing, retry here with the same details.');
         history.hidden = false;
       } else {
+        if (code === 'invalid_input') rememberAttempt(customer, null);
         const map = { name: ['fullName', 'Name'], phone: ['phone', 'Mobile number'], 'address.line1': ['line1', 'Address'], 'address.line2': ['line2', 'Address line 2'], 'address.city': ['city', 'City'], 'address.state': ['state', 'State'], 'address.pincode': ['pin', 'PIN code'] };
         const fieldErrs = UL.problemsToErrors(r.error, map);
         if (Object.keys(fieldErrs).length) {
@@ -443,44 +498,107 @@
   let rzpLoading = null;
   const loadRazorpay = () => {
     if (window.Razorpay) return Promise.resolve(window.Razorpay);
-    rzpLoading = rzpLoading || new Promise((resolve, reject) => {
+    if (rzpLoading) return rzpLoading;
+    rzpLoading = new Promise((resolve, reject) => {
       const s = document.createElement('script');
-      s.src = 'https://checkout.razorpay.com/v1/checkout.js'; s.async = true;
-      s.onload = () => (window.Razorpay ? resolve(window.Razorpay) : reject(new Error('unavailable')));
-      s.onerror = () => { rzpLoading = null; reject(new Error('unavailable')); };
+      const timer = setTimeout(() => finish(false), 12000);
+      function finish(loaded) {
+        clearTimeout(timer);
+        s.onload = s.onerror = null;
+        if (loaded && window.Razorpay) resolve(window.Razorpay);
+        else {
+          s.remove();
+          reject(new Error('unavailable'));
+        }
+      }
+      s.src = 'https://checkout.razorpay.com/v1/checkout.js';
+      s.async = true;
+      s.onload = () => finish(true);
+      s.onerror = () => finish(false);
       document.head.appendChild(s);
-    });
+    }).finally(() => { rzpLoading = null; });
     return rzpLoading;
   };
 
-  /** Gets the Razorpay order the server already created for this order, opens Checkout, and sends the result to
-   *  POST /api/payments/verify. The browser's "success" callback is never trusted: the server checks the signature. */
+  // Only one modal or verification may be active, including after a route refresh.
+  let paying = false;
   UL.payOrder = async (btn) => {
     const orderId = btn.dataset.id;
+    const user = UL.auth.user();
+    if (!user || !btn.isConnected || btn.disabled || paying) return;
+    const current = () => btn.isConnected && user.id === UL.auth.user()?.id;
+    const feedback = btn.parentElement.querySelector('[data-payment-feedback]');
+    const label = btn.textContent;
+    let checkFirst = false;
+    function notice(text, review = false) {
+      if (!current()) return;
+      checkFirst = review;
+      feedback.textContent = text;
+      UL.toast(text, 'info', 6000);
+    }
+    paying = true;
     btn.disabled = true;
-    const done = () => { btn.disabled = false; };
-    const r = await UL.net.post('/api/orders/' + encodeURIComponent(orderId) + '/payment');
-    if (!r.ok) { UL.toast(r.error.message, 'error', 6000); done(); UL.router.refresh(); return; }
-    const pay = r.data.payment;
-    if (!pay || typeof pay.keyId !== 'string') { UL.toast('Online payment isn’t set up on the server yet.', 'error'); done(); return; }
-    if (!/^rzp_test_/.test(pay.keyId)) { UL.toast('This storefront only opens Razorpay in test mode. Payment was not started.', 'error', 7000); done(); return; }
-    let Rzp;
-    try { Rzp = await loadRazorpay(); } catch (er) { UL.toast('Couldn’t load Razorpay. Check your connection and try again.', 'error'); done(); return; }
-    const u = UL.auth.user() || {};
-    const outcome = await new Promise((resolve) => {
-      const rzp = new Rzp({
-        key: pay.keyId, amount: pay.amountPaise, currency: pay.currency, order_id: pay.razorpayOrderId,
-        name: 'Unbox Love', description: 'Order ' + (btn.dataset.number || ''), prefill: { name: u.name || '', email: u.email || '' }, theme: { color: '#8C2F4B' },
-        handler: async (resp) => {
-          const v = await UL.net.post('/api/payments/verify', { orderId, razorpayOrderId: resp.razorpay_order_id, razorpayPaymentId: resp.razorpay_payment_id, razorpaySignature: resp.razorpay_signature });
-          resolve(v.ok ? 'paid' : v.error.code === 'paid_after_expiry' ? 'refund' : 'failed');
-        },
-        modal: { ondismiss: () => resolve('dismissed') },
+    btn.setAttribute('aria-busy', 'true');
+    btn.textContent = 'Preparing payment…';
+    feedback.textContent = '';
+    try {
+      const r = await UL.net.post('/api/orders/' + encodeURIComponent(orderId) + '/payment');
+      if (!current()) return;
+      if (!r.ok) {
+        notice(r.error?.message || 'Couldn’t open payment. Refresh the order status.', true);
+        return;
+      }
+      const pay = r.data?.payment;
+      if (!pay || typeof pay.keyId !== 'string') {
+        notice('Payment isn’t ready. Refresh the order status before trying again.', true);
+        return;
+      }
+      if (!/^rzp_test_/.test(pay.keyId)) {
+        notice('This storefront only opens Razorpay in test mode. Payment was not started.');
+        return;
+      }
+      const Rzp = await loadRazorpay();
+      if (!current()) return;
+      btn.textContent = 'Payment open…';
+      const response = await new Promise(resolve => {
+        const modal = new Rzp({
+          key: pay.keyId, amount: pay.amountPaise, currency: pay.currency, order_id: pay.razorpayOrderId,
+          name: 'Unbox Love', description: 'Order ' + (btn.dataset.number || ''),
+          prefill: { name: user.name || '', email: user.email || '' }, theme: { color: '#8C2F4B' },
+          handler: resolve,
+          modal: { ondismiss: () => resolve(null) },
+        });
+        modal.open();
       });
-      rzp.open();
-    });
-    done();
-    UL.toast(outcome === 'paid' ? 'Payment received — thank you!' : outcome === 'refund' ? 'Your payment arrived after the hold expired. We’ll refund it.' : outcome === 'failed' ? 'We couldn’t confirm that payment yet. Check your order status shortly.' : 'Payment cancelled — your order is still held for a short while.', outcome === 'paid' ? 'ok' : 'info', 6000);
-    UL.router.refresh();
+      if (user.id !== UL.auth.user()?.id) return;
+      if (!response) {
+        notice('Payment cancelled. Refresh the order status before trying again.');
+        return;
+      }
+      // Resolve the modal once, then verify once, even if it also fires ondismiss.
+      btn.textContent = 'Checking payment…';
+      checkFirst = true;
+      const v = await UL.net.post('/api/payments/verify', {
+        orderId, razorpayOrderId: response.razorpay_order_id,
+        razorpayPaymentId: response.razorpay_payment_id, razorpaySignature: response.razorpay_signature,
+      });
+      if (!current()) return;
+      if (v.ok && v.data?.order?.id === orderId && v.data.order.paymentStatus === 'paid') {
+        UL.toast('Payment received — thank you!', 'ok', 6000);
+        await UL.router.refresh();
+      } else {
+        notice(v.error?.code === 'paid_after_expiry' || v.error?.code === 'payment_mismatch'
+          ? v.error.message : 'We couldn’t confirm payment. If you were charged, don’t pay again. Refresh the order status or contact us.', true);
+      }
+    } catch (_) {
+      notice(checkFirst ? 'Check your order status before paying again.' :
+        'Couldn’t open Razorpay. Check your connection and try again.', checkFirst);
+    } finally {
+      paying = false;
+      btn.removeAttribute('aria-busy');
+      btn.disabled = false;
+      btn.textContent = checkFirst ? 'Refresh order status' : label;
+      if (checkFirst) btn.dataset.action = 'refresh-order';
+    }
   };
 })();

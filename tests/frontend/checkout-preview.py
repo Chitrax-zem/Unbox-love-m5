@@ -10,7 +10,7 @@ PREVIEW = Path(__file__).resolve().parents[2] / "preview"
 
 def check(browser, width, height):
     page = browser.new_page(viewport=dict(width=width, height=height), reduced_motion="reduce")
-    page.set_default_timeout(5000)
+    page.set_default_timeout(12000)
     errors, posts = [], []
     page.on("pageerror", lambda error: errors.append(str(error)))
     user = dict(id="fixture", role="customer", emailVerified=True, name="Test Customer")
@@ -18,6 +18,12 @@ def check(browser, width, height):
                 lineTotalPaise=129900, name="Garden Hamper", slug="garden", issue=None)
     cart = dict(lines=[], subtotalPaise=0, shippingPaise=0, totalPaise=0, canCheckout=False)
     offline = True
+    payments, verifications = [], []
+    order = dict(id='fixture', orderNumber='UL-TEST1234', status='pending_payment', paymentStatus='pending',
+                 subtotalPaise=259800, shippingPaise=0, totalPaise=259800, items=[line],
+                 customer=dict(name=user['name'], phone='9876543210'), createdAt='2026-12-19T11:00:00Z',
+                 address=dict(line1='4 Garden Road', city='Lucknow', state='Uttar Pradesh', pincode='226001'),
+                 canResumePayment=True, canPay=True)
 
     def fixture(route):
         nonlocal offline
@@ -47,11 +53,22 @@ def check(browser, width, height):
                     "code": "invalid_input", "problems": [{"field": "address.city", "reason": "needs correction"}]}})
             cart.update(lines=[], subtotalPaise=0, totalPaise=0, canCheckout=False)
             return route.fulfill(status=201, json={"order": {"id": "fixture"}})
+        if url.path == '/api/orders/fixture/payment' and req.method == 'POST':
+            payments.append(req.url)
+            key = 'rzp_live_fixture' if len(payments) == 1 else 'rzp_test_fixture'
+            return route.fulfill(json=dict(order=order, payment=dict(
+                keyId=key, amountPaise=259800, currency='INR', razorpayOrderId='order_fixture')))
+        if url.path == '/api/payments/verify' and req.method == 'POST':
+            verifications.append(req.post_data_json)
+            if len(verifications) == 1:
+                return route.abort()
+            order.update(status='confirmed', paymentStatus='paid', canResumePayment=False, canPay=False)
+            return route.fulfill(json=dict(order=order))
         if req.method != 'GET':
             errors.append(req.method + ' ' + url.path)
             return route.abort()
-        if url.path.startswith('/api/orders/'):
-            return route.fulfill(status=404, json={"error": {"message": "Fixture only"}})
+        if url.path == '/api/orders/fixture':
+            return route.fulfill(json=dict(order=order))
         data = {'/api/auth/me': {'user': user}, '/api/favourites': {'ids': []}, '/api/cart': cart}
         route.fulfill(json=data.get(url.path, {'items': []}))
 
@@ -86,10 +103,23 @@ def check(browser, width, height):
     for field in ['phone', 'pin', 'line1', 'line2', 'city', 'state', 'ack']:
         expect(page.locator('#f-' + field)).to_have_attribute("aria-invalid", "true")
     assert not posts
+    page.fill('#f-city', '12345')
+    page.fill('#f-pin', '2260011')
+    submit.click()
+    expect(page.locator('#f-city')).to_have_attribute("aria-invalid", "true")
+    expect(page.locator('#f-pin')).to_have_attribute("aria-invalid", "true")
+    expect(page.locator('[data-delivery-review]')).to_be_hidden()
     for field, value in [('phone', '+91 98765-43210'), ('pin', '226 001'), ('line1', '4 Garden Road'),
                          ('line2', 'Near the park'), ('city', 'Lucknow')]:
         page.fill('#f-' + field, value)
     page.select_option('#f-state', 'Uttar Pradesh')
+    review = page.locator('[data-delivery-review]')
+    expect(review).to_contain_text('Lucknow, Uttar Pradesh 226001')
+    page.click('[data-edit-address]')
+    expect(page.locator('#f-line1')).to_be_focused()
+    page.click('[data-review-box]')
+    expect(page.locator('.mini-line')).to_contain_text('₹1,299 × 1')
+    expect(page.locator('.review-total')).to_contain_text('₹50')
     page.check('#f-ack')
     expect(page.locator('#app [aria-invalid=true]')).to_have_count(0)
     page.click('#cart-btn')
@@ -98,12 +128,25 @@ def check(browser, width, height):
     page.keyboard.press('Escape')
     expect(page.locator('#f-ack')).not_to_be_checked()
     expect(page.locator('#f-line1')).to_have_value('4 Garden Road')
+    expect(review).to_contain_text('Near the park')
+    expect(page.locator('.mini-line')).to_contain_text('₹1,299 × 2')
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.check('#f-ack')
     submit.evaluate("b => { b.form.requestSubmit(); b.form.requestSubmit(); }")
     expect(page.locator('[data-check-orders]')).to_be_visible()
     assert len(posts) == 1 and posts[0]['phone'] == '9876543210'
     assert posts[0]['address']['pincode'] == '226001'
     assert posts[0]['reviewedQuote']['totalPaise'] == 264800
+    page.reload()
+    expect(page.locator('[data-check-orders]')).to_be_visible()
+    expect(page.locator('#f-ack')).not_to_be_checked()
+    expect(page.locator('#f-line1')).to_have_value('')
+    for field, value in [('phone', '(+91) ९८७६५ ४३२१०'), ('pin', '२२६-००१'), ('line1', '4   Garden Road'),
+                         ('line2', 'Near the park'), ('city', 'Lucknow')]:
+        page.fill('#f-' + field, value)
+    page.select_option('#f-state', 'Uttar Pradesh')
+    page.check('#f-ack')
+    expect(review).to_contain_text('226001')
     submit.click()
     retry = page.locator('#app [data-action=retry-cart]')
     expect(retry).to_be_visible()
@@ -131,6 +174,47 @@ def check(browser, width, height):
     submit.click()
     page.wait_for_url('**#/order/fixture')
     page.wait_for_function('UL.cart.count() === 0')
+    assert page.evaluate("!sessionStorage.getItem('ul_checkout_attempt_fixture')")
+    pay = page.locator('[data-action=pay-order]')
+    feedback = page.locator('[data-payment-feedback]')
+    pay.click()
+    expect(feedback).to_contain_text('test mode')
+    assert not verifications
+    # Provider script is blocked by the offline fixture. The button must recover.
+    pay.click()
+    expect(feedback).to_contain_text('Couldn’t open Razorpay')
+    expect(pay).to_be_enabled()
+    page.evaluate("""() => {
+      window.Razorpay = class {
+        constructor(options) { this.options = options; }
+        open() { window.paymentWindow = this.options; }
+      };
+    }""")
+    pay.evaluate("btn => { btn.click(); btn.click(); }")
+    page.wait_for_function("!!window.paymentWindow")
+    assert len(payments) == 3
+    page.evaluate("paymentWindow.modal.ondismiss()")
+    expect(feedback).to_contain_text('cancelled')
+    assert not verifications
+    for attempt in range(2):
+        page.evaluate("window.paymentWindow = null")
+        pay.click()
+        page.wait_for_function("!!window.paymentWindow")
+        page.evaluate("""() => {
+          const r = {razorpay_order_id:'order_fixture', razorpay_payment_id:'pay_fixture', razorpay_signature:'fixture'};
+          paymentWindow.handler(r);
+          paymentWindow.handler(r);
+          paymentWindow.modal.ondismiss();
+        }""")
+        if attempt == 0:
+            expect(feedback).to_contain_text('don’t pay again')
+            expect(pay).to_have_count(0)
+            page.click('.summary [data-action=refresh-order]')
+            expect(pay).to_be_visible()
+        else:
+            expect(page.locator('.order-detail .summary .hint')).to_have_text('Paid')
+            expect(pay).to_have_count(0)
+    assert len(payments) == 5 and len(verifications) == 2
     assert len(posts) == 4 and not errors, errors
     page.close()
     print(f"PASS checkout {width}x{height}", flush=True)
@@ -139,6 +223,6 @@ def check(browser, width, height):
 if __name__ == '__main__':
     with sync_playwright() as pw:
         chromium = pw.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
-        for size in [(320, 568), (1280, 800)]:
+        for size in [(320, 568), (390, 844), (1280, 800)]:
             check(chromium, *size)
         chromium.close()

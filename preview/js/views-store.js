@@ -669,6 +669,7 @@
     }
     const t = UL.cart.totals();
     const unavailable = lines.some((l) => l.issue);
+    const count = lines.reduce((n, l) => n + l.qty, 0);
     return {
       title: 'Checkout — Unbox Love',
       html: `<div class="page-head"><div class="container"><h1>Checkout</h1><p>Almost there — just a few details.</p></div></div>
@@ -676,7 +677,11 @@
         <aside class="summary" aria-label="Order summary">
           <details ${window.matchMedia('(max-width: 1020px)').matches ? '' : 'open'}>
           <summary>Order summary <strong>${UL.formatINR(t.totalPaise)}</strong></summary>
-          ${lines.map((l) => `<div class="mini-line"><span>${e(l.product ? l.product.name : 'Item')} × ${l.qty}</span><strong>${l.issue ? '—' : UL.formatINR(l.linePaise)}</strong></div>`).join('')}
+          ${lines.map(l => `<div class="mini-line">
+            <div class="review-photo">${UL.artFor(l.product || { name: 'Gift' }, null, 'thumb')}</div>
+            <span>${e(l.product?.name || 'Item')}<small>${l.issue ? 'Review in your box' : UL.formatINR(l.unitPaise) + ' × ' + l.qty}</small></span>
+            <strong>${l.issue ? '—' : UL.formatINR(l.linePaise)}</strong>
+          </div>`).join('')}
           ${priceRows(t, lines)}
           <a class="edit-box" href="#/cart">Edit your box</a>
           </details>
@@ -691,7 +696,7 @@
             shippingPaise: t.shippingPaise,
             totalPaise: t.totalPaise,
           }))}">
-          <div class="note-box">This preview is for testing only. Review your items and total before continuing.</div>
+          <div class="note-box">This preview is for testing only. Payment is a separate step after placing your order.</div>
           ${unavailable ? '<div class="mock-banner" style="background:#FDECEF;border-color:#F0B9C3;color:#7A1F31" role="alert">Some items in your box need attention. Please fix them in your <a href="#/cart">cart</a>.</div>' : ''}
           <h2 style="font-size:1.35rem">Contact</h2>
           <div class="form-grid">
@@ -704,11 +709,19 @@
             <div class="full">${UL.field({ name: 'line2', label: 'Address line 2 / landmark', autocomplete: 'address-line2', placeholder: 'Nearby landmark (optional)' })}</div>
             ${UL.field({ name: 'city', label: 'City', required: true, autocomplete: 'address-level2' })}
             ${UL.field({ name: 'state', label: 'State / UT', required: true, options: [['', 'Select…'], ...STATES], autocomplete: 'address-level1' })}
-            ${UL.field({ name: 'pin', label: 'PIN code', required: true, attrs: 'inputmode="numeric" enterkeyhint="done"', autocomplete: 'postal-code', placeholder: '226001', hint: 'Enter the 6-digit delivery PIN.' })}
+            ${UL.field({ name: 'pin', label: 'PIN code', required: true, attrs: 'inputmode="numeric" enterkeyhint="done"', autocomplete: 'postal-code', placeholder: '226001', hint: 'Enter 6 digits, e.g. 226 001.' })}
           </div>
+          <section class="delivery-review" data-delivery-review hidden>
+            <div><strong>Deliver to</strong><button class="link-btn" type="button" data-edit-address>Edit address</button></div>
+            <p></p>
+          </section>
           <div class="note-box policy"><strong>Cancellation, returns &amp; refunds.</strong> Change-of-mind cancellations, returns and refunds aren’t offered after purchase. This does not affect your rights under applicable Indian consumer law; damaged, defective, incorrect, misdescribed or late orders are reviewed. <a href="#/policy/refunds" target="_blank" rel="noopener">Read the full policy</a> <em>(draft)</em>.</div>
           <label class="check" data-field="ack"><input type="checkbox" name="ack" id="f-ack" required aria-describedby="f-ack-err"><span>I have read and accept the cancellation, return &amp; refund policy (version <code>${e(UL.config.policyVersion)}</code>).</span></label>
           <p class="field-error" id="f-ack-err" role="alert"></p>
+          <div class="review-total">
+            <button type="button" class="link-btn" data-review-box>Review ${count} ${count === 1 ? 'item' : 'items'}</button>
+            <span>${unavailable ? 'Check availability' : t.shippingPaise ? 'Shipping included · ' + UL.formatINR(t.shippingPaise) : 'Free shipping'}</span>
+          </div>
           <p class="field-error" data-form-error role="alert"></p>
           <a href="#/account" target="_blank" rel="noopener" data-check-orders hidden>Check order history</a>
           <button class="btn btn-primary btn-block" type="submit" ${unavailable || !t.canCheckout ? 'disabled' : ''}>Place order — ${UL.formatINR(t.totalPaise)}</button>

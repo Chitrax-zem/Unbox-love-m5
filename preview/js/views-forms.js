@@ -278,6 +278,7 @@
           <div class="sum-row total"><span>Total</span><span>${UL.formatINR(o.totalPaise)}</span></div>
           <p class="hint">${e(PAY[o.paymentStatus] || o.paymentStatus)}</p>
           ${payNote ? `<div class="note-box">${payNote}</div>` : ''}
+          <p class="payment-feedback" role="status" data-payment-feedback></p>
           ${o.canResumePayment ? `<button class="btn btn-primary btn-block" type="button" data-action="pay-order" data-id="${e(o.id)}" data-number="${e(o.orderNumber)}">${o.canPay ? "Pay now" : "Continue payment"}</button>` : ''}
         </aside>
       </div></div>`,
