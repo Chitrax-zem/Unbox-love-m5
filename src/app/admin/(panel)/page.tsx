@@ -1,3 +1,5 @@
+import { formatPaise } from '@/lib/admin/rupees';
+import { recentSales } from '../_components/orderRead';
 import Link from 'next/link';
 import { LOW_STOCK_THRESHOLD } from '@/lib/catalogue/constants';
 import { getDashboard } from '@/lib/admin/service';
@@ -12,7 +14,10 @@ export default async function OverviewPage() {
   const g = await requireOwnerPage();
   if (!g.ok) return <Denied reason={g.denied} />;
 
-  const res = await getDashboard(g.deps.repo).catch(() => null);
+  const [res, sales] = await Promise.all([
+    getDashboard(g.deps.repo).catch(() => null),
+    recentSales(),
+  ]);
   const cloud = cloudinaryStatus();
   const c = res?.ok ? res.data.counts : null;
   const catalogue = [
@@ -30,6 +35,20 @@ export default async function OverviewPage() {
         <input type="search" name="q" aria-label="Product name or SKU" placeholder="Name or SKU" maxLength={80} />
         <button className="adm-btn adm-btn--primary" type="submit">Search</button>
       </form>
+      <section className="adm-card adm-sales" aria-labelledby="paid-sales">
+        <h2 id="paid-sales">Paid sales · Last 30 days</h2>
+        {sales ? (
+          <>
+            <dl>
+              <div><dt>Product sales</dt><dd>{formatPaise(sales.salesPaise)}</dd></div>
+              <div><dt>Paid orders</dt><dd>{sales.orders}</dd></div>
+              <div><dt>Units sold</dt><dd>{sales.units}</dd></div>
+              <div><dt>Shipping fees</dt><dd>{formatPaise(sales.shippingPaise)}</dd></div>
+            </dl>
+            <p className="adm-hint">By order date. Excludes cancellations and pending or completed refunds. Shipping is shown separately.</p>
+          </>
+        ) : <ErrorState text="Sales totals are unavailable. Try reloading the dashboard." />}
+      </section>
       <div className="adm-overview">
         <section className="adm-card">
           <div className="adm-section-title"><h2>Stock alerts</h2><Link href="/admin/inventory">Inventory →</Link></div>
@@ -53,6 +72,8 @@ export default async function OverviewPage() {
             <Link href="/admin/orders?status=confirmed">Confirmed</Link>
             <Link href="/admin/orders?status=processing">Processing</Link>
             <Link href="/admin/orders?status=shipped">Shipped</Link>
+            <Link href="/admin/orders?status=delivered">Delivered</Link>
+            <Link href="/admin/orders?status=pending_payment">Awaiting payment</Link>
             <Link href="/admin/orders?refundRequired=true">Refunds due</Link>
           </div>
         </section>

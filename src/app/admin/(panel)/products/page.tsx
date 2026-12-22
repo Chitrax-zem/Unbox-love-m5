@@ -49,13 +49,22 @@ export default async function ProductsPage({ searchParams }: { searchParams: Sea
             <tbody>
               {items.map((p) => (
                 <tr key={p.id}>
-                  <td data-label="Image"><Thumb url={p.images[0]?.url} alt={p.images[0]?.alt} /></td>
+                  <td data-label="Image">
+                    <Link href={`/admin/products/${p.id}#img-h`} aria-label={`Edit images for ${p.name}`} className="adm-photo-link">
+                      <Thumb url={p.images[0]?.url} alt={p.images[0]?.alt} />
+                      {p.images.length} {p.images.length === 1 ? 'photo' : 'photos'}
+                    </Link>
+                  </td>
                   <td data-label="Product"><div className="adm-product-cell"><Link href={`/admin/products/${p.id}`} className="adm-strong">{p.name}</Link><code>{p.sku}</code></div></td>
                   <td data-label="Category">{p.categoryName ?? <span className="adm-muted">—</span>}</td>
                   <td data-label="Price" className="num"><span>{formatPaise(p.pricePaise)}
                     {p.comparePricePaise ? <del aria-label="Compare at">{formatPaise(p.comparePricePaise)}</del> : null}
                   </span></td>
-                  <td data-label="Stock" className="num"><span>{p.stock} <StockBadge status={p.stockStatus} /></span></td>
+                  <td data-label="Stock" className="num">
+                    <Link href={`/admin/inventory?q=${encodeURIComponent(p.sku)}`} aria-label={`View inventory for ${p.name}, ${p.stock} available`}>
+                      {p.stock} <StockBadge status={p.stockStatus} />
+                    </Link>
+                  </td>
                   <td data-label="Status"><StatusBadge status={p.status} /></td>
                   <td data-label="Actions"><ProductActions csrfToken={g.csrfToken} id={p.id} name={p.name} status={p.status} /></td>
                 </tr>

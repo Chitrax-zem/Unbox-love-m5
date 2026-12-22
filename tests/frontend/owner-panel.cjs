@@ -5,12 +5,13 @@ import { createRoot } from 'react-dom/client';
 import layout from '@/app/admin/(panel)/layout';
 import overview from '@/app/admin/(panel)/page';
 import products from '@/app/admin/(panel)/products/page';
+import newProduct from '@/app/admin/(panel)/products/new/page';
 import inventory from '@/app/admin/(panel)/inventory/page';
 import orders from '@/app/admin/(panel)/orders/page';
 import detail from '@/app/admin/(panel)/orders/[id]/page';
 
 const params = Object.fromEntries(new URLSearchParams(location.search));
-const page = { '/admin': overview, '/admin/products': products, '/admin/inventory': inventory,
+const page = { '/admin': overview, '/admin/products': products, '/admin/products/new': newProduct, '/admin/inventory': inventory,
   '/admin/orders': orders, '/admin/orders/one': detail }[location.pathname];
 (async () => {
   const children = await page({ searchParams: Promise.resolve(params), params: Promise.resolve({ id: 'one' }) });
@@ -19,14 +20,14 @@ const page = { '/admin': overview, '/admin/products': products, '/admin/inventor
 })();
 `;
 const fixtures = `
-export default function Link(props) { return <a {...props} />; }
+export default function Link({prefetch, ...props}) { return <a {...props} />; }
 export const usePathname = () => location.pathname;
 export const useRouter = () => ({ refresh: () => window.refreshed = true });
 export const notFound = () => { throw Error('unknown page'); };
 const params = new URLSearchParams(location.search);
 export async function requireOwnerPage() {
   return params.has('denied') ? {ok:false, denied:'forbidden'} :
-    {ok:true, deps:{repo:{}}, csrfToken:'test-only', user:{name:'Sample owner'}};
+    {ok:true, deps:{repo:{allCategories:async()=>[{id:'c', name:'Gift baskets'}]}}, csrfToken:'test-only', user:{name:'Sample owner'}};
 }
 export const cloudinaryStatus = () => ({configured:true});
 export const getShopDeps = async () => ({repo:{}});
@@ -48,7 +49,30 @@ export const getDashboard = async () => result({counts:{totalProducts:42, publis
   lowStock:6, outOfStock:2,totalCategories:9}});
 export const listProductsWithCategories = async () => result({items:[product,{...product,id:'two',sku:'ROSE-02'}],
   categories:[{id:'c',name:'Gift baskets'}],pagination});
-export const listAllOrders = async () => result({items:[order],pagination});
+export const listAllOrders = async (_, filters) => {
+  window.orderSearch = filters.get('q');
+  return result({items:[order],pagination});
+};
+export const Order = {
+  aggregate(pipeline) {
+    window.salesQuery = pipeline;
+    return {option:async () => {
+      if (params.has('nosales')) throw Error('Unavailable');
+      return params.has('empty') ? [] : [{orders:2,units:4,salesPaise:439800,shippingPaise:5000}];
+    }};
+  },
+  find(query) {
+    window.lookupQuery = query;
+    return {
+      select(){return this}, sort(){return this}, limit(){return this}, maxTimeMS(){return this},
+      lean:async () => {
+        if (params.has('lookupfail')) throw Error('Unavailable');
+        return Array.from({length:params.has('many') ? 11 : params.has('empty') ? 0 : 1},
+          (_,i) => ({...order, _id:i ? String(i) : 'one', createdAt:new Date(createdAt)}));
+      }
+    };
+  }
+};
 export async function listIssues() {
   if (params.has('failed')) throw Error('Fixture unavailable');
   return result({items:[]});

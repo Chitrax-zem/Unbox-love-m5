@@ -245,3 +245,29 @@ fieldset.adm-catfields { border: 0; min-width: 0; margin: 0; padding: 0; }
   .adm-root .adm-filters select { padding-inline: .35rem; }
   .adm-dialog__actions .adm-btn { font-size: .88rem; padding-inline: .75rem; }
 }
+
+.adm-sales dl { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr; gap: 1rem; margin: .9rem 0; }
+.adm-sales dl > div { display: flex; flex-direction: column; gap: .25rem; min-width: 0; }
+.adm-sales dt, .adm-lookup [role="status"] span { font-size: .86rem; color: var(--muted); }
+.adm-sales dd { margin: 0; font-size: 1.4rem; font-weight: 700; color: var(--maroon); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.adm-sales .adm-hint { border-top: 1px solid var(--line); padding-top: .7rem; margin-bottom: 0; }
+.adm-lookup summary { cursor: pointer; font-weight: 700; color: var(--maroon); padding: .4rem 0; }
+.adm-lookup [role="status"] a { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .25rem 1rem; padding: .7rem 0; border-top: 1px solid var(--line); }
+.adm-lookup [role="status"] a:hover { background: var(--cream); }
+.adm-photo-link { display: inline-grid; gap: .2rem; font-size: .78rem; justify-items: center; white-space: nowrap; }
+.adm-stepper { display: flex; align-items: center; gap: .25rem; }
+.adm-stepper .adm-btn { width: 44px; min-height: 44px; padding: 0; font-size: 1.15rem; }
+.adm-stepper .adm-input-sm { text-align: center; min-height: 44px !important; }
+.adm-stock-change { flex-basis: 100%; color: var(--maroon); font-size: .85rem; }
+.adm-image__body, .adm-image, .adm-upload > *, .adm-find input { min-width: 0; }
+.adm-upload input:disabled + label { cursor: default; opacity: .65; }
+.adm-upload input:focus-visible + label { outline: 2px solid var(--maroon); }
+#img-h { scroll-margin-top: 1rem; }
+@media (max-width: 760px) {
+  .adm-sales dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .adm-lookup summary { min-height: 44px; }
+}
+@media (max-width: 430px) {
+  .adm-image { grid-template-columns: minmax(0, 1fr); }
+  .adm-image__actions button { flex: 1 1 auto; }
+}

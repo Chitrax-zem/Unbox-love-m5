@@ -1,7 +1,7 @@
 'use client';
 import { useRouter } from 'next/navigation';
 import { useState, useTransition, type FormEvent } from 'react';
-import { MAX_STOCK } from '@/lib/catalogue/constants';
+import { LOW_STOCK_THRESHOLD, MAX_STOCK } from '@/lib/catalogue/constants';
 import { adminFetch } from './api';
 import { ConfirmDialog } from './ConfirmDialog';
 
@@ -49,13 +49,24 @@ export function StockEditor({ csrfToken, id, name, stock }: { csrfToken: string;
   return (
     <form onSubmit={check} className="adm-stockform" noValidate>
       <label className="adm-visually-hidden" htmlFor={`stock-${id}`}>Available stock for {name}</label>
-      <input id={`stock-${id}`} className="adm-input-sm" inputMode="numeric" disabled={locked} value={value}
-        onChange={e => { setError(''); setValue(e.target.value); }} aria-invalid={error ? true : undefined}
-        aria-describedby={error ? `stock-err-${id}` : undefined} />
+      <div className="adm-stepper">
+        <button type="button" className="adm-btn adm-btn--ghost adm-btn--sm" aria-label={`Decrease stock for ${name}`}
+          disabled={locked || !valid || next === 0} onClick={() => { setError(''); setValue(String(next - 1)); }}>−</button>
+        <input id={`stock-${id}`} className="adm-input-sm" inputMode="numeric" disabled={locked} value={value}
+          onChange={e => { setError(''); setValue(e.target.value); }} aria-invalid={error ? true : undefined}
+          aria-describedby={error ? `stock-err-${id}` : undefined} />
+        <button type="button" className="adm-btn adm-btn--ghost adm-btn--sm" aria-label={`Increase stock for ${name}`}
+          disabled={locked || !valid || next >= MAX_STOCK} onClick={() => { setError(''); setValue(String(next + 1)); }}>+</button>
+      </div>
       {stale ? <button type="button" className="adm-btn adm-btn--ghost adm-btn--sm" onClick={reload}>Reload stock</button> :
         <button type="submit" className="adm-btn adm-btn--primary adm-btn--sm" disabled={locked || !dirty}>
           {busy || refreshing ? 'Saving…' : 'Review'}
         </button>}
+      {valid && dirty && !error && (
+        <span role="status" className="adm-stock-change">{next > stock ? '+' : ''}{next - stock} {Math.abs(next - stock) === 1 ? 'unit' : 'units'}
+          {next === 0 ? ' · Sold out' : next <= LOW_STOCK_THRESHOLD ? ' · Low stock' : ''}
+        </span>
+      )}
       {error && <p className="adm-error" id={`stock-err-${id}`} role="alert">{error}</p>}
       <ConfirmDialog open={review} title="Update available stock?" confirmLabel="Save stock" danger={next === 0}
         onCancel={() => setReview(false)} onConfirm={save} busy={busy}>

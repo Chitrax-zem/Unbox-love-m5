@@ -10,14 +10,21 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def check(browser, bundle, width, height):
     p = browser.new_page(viewport=dict(width=width, height=height), reduced_motion='reduce')
-    p.set_default_timeout(4000)
-    errors, writes = [], []
+    p.set_default_timeout(12000)
+    errors, writes, uploads = [], [], []
     p.on('pageerror', lambda e: errors.append(str(e)))
 
     def route(r):
         req = r.request
         assert req.url.startswith('https://owner.test/')
         path = req.url.split('owner.test')[1]
+        if path == '/api/admin/uploads':
+            assert req.method == 'POST' and req.headers['x-csrf-token'] == 'test-only'
+            uploads.append(path)
+            img = f'mock-{len(uploads)}'
+            return r.fulfill(json={'image': {'url': 'https://owner.test/admin/' + img, 'publicId': img}})
+        if path.startswith('/admin/mock-'):
+            return r.fulfill(content_type='image/svg+xml', body='<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"/>')
         if req.method != 'GET':
             assert req.method == 'PATCH' and req.headers['x-csrf-token'] == 'test-only'
             writes.append((path, req.post_data_json))
@@ -29,7 +36,7 @@ def check(browser, bundle, width, height):
         if path == '/admin.css':
             return r.fulfill(path=ROOT / 'src/app/admin/admin.css')
         assert path.startswith('/admin')
-        r.fulfill(content_type='text/html', body='<!doctype html><link rel="stylesheet" href="/admin.css"><div id="root"></div><script src="/bundle.js"></script>')
+        r.fulfill(content_type='text/html', body='<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/admin.css"><div id="root"></div><script src="/bundle.js"></script>')
 
     p.route('**/*', route)
 
@@ -42,30 +49,49 @@ def check(browser, bundle, width, height):
 
     def visit(suffix):
         p.goto('https://owner.test/admin' + suffix)
+        assert not errors, errors
         p.wait_for_selector('h1')
         fits()
 
     visit('/orders?denied')
     expect(p.locator('h1')).to_have_text('Access denied')
     expect(p.locator('.adm-table')).to_have_count(0)
+    if width == 390:
+        visit('?denied')
+        assert not p.evaluate('!!window.salesQuery')
+        visit('?nosales')
+        expect(p.locator('.adm-sales')).to_contain_text('unavailable')
+        visit('?empty')
+        expect(p.locator('.adm-sales dd').first).to_have_text('₹0')
     visit('')
+    expect(p.locator('.adm-sales dd')).to_have_text(['₹4,398', '2', '4', '₹50'])
+    match = p.evaluate('window.salesQuery[0].$match')
+    assert match['paymentStatus'] == 'paid' and 'cancelled' not in match['status']['$in']
+    assert match['refundRequired'] == {'$ne': True} and 'refunded' in match['refundStatus']['$nin']
     expect(p.locator('.adm-stat--bad')).to_contain_text('2')
     p.click('.adm-stat--warn')
     expect(p.locator('select[name=stock]')).to_have_value('low')
     expect(p.locator('select[name=status]')).to_have_value('active')
     fits()
+    stepper = p.locator('.adm-stepper').first
+    stepper.locator('button').last.click()
+    expect(p.locator('#stock-one')).to_have_value('3')
+    stepper.locator('button').first.click()
+    expect(p.locator('#stock-one')).to_have_value('2')
     p.fill('#stock-one', '-2')
-    p.locator('.adm-stockform button').first.click()
+    p.locator('.adm-stockform [type=submit]').first.click()
     expect(p.locator('#stock-err-one')).to_be_visible()
     p.fill('#stock-one', '0')
-    p.locator('.adm-stockform button').first.click()
+    expect(stepper.locator('button').first).to_be_disabled()
+    expect(p.locator('.adm-stock-change')).to_contain_text('Sold out')
+    p.locator('.adm-stockform [type=submit]').first.click()
     expect(p.locator('dialog[open]')).to_contain_text('sold out')
     p.keyboard.press('Escape')
     expect(p.locator('dialog[open]')).to_have_count(0)
     assert not writes
     for n in [5, 7]:
         p.fill('#stock-one', str(n))
-        p.locator('.adm-stockform button').first.click()
+        p.locator('.adm-stockform [type=submit]').first.click()
         p.get_by_role('button', name='Save stock').click()
         if n == 5:
             expect(p.locator('#stock-one')).to_be_disabled()
@@ -75,6 +101,49 @@ def check(browser, bundle, width, height):
     assert writes == [('/api/admin/inventory/one', {'stock':n,'expectedStock':2}) for n in (5,7)]
     visit('/products?q=rose&category=c&status=draft&stock=low&page=2')
     expect(p.locator('.adm-quick a').nth(1)).to_have_attribute('href','/admin/products?q=rose&category=c&status=draft&stock=out')
+    expect(p.locator('.adm-photo-link').first).to_have_attribute('href', '/admin/products/one#img-h')
+    expect(p.locator('td[data-label="Stock"] a').first).to_have_attribute('href', '/admin/inventory?q=ROSE-01')
+    visit('/products/new')
+    p.set_input_files('#img-input', [dict(name=f'p{i}.png',mimeType='image/png',buffer=b'fixture') for i in range(9)])
+    photos = p.locator('.adm-image')
+    expect(photos).to_have_count(8)
+    expect(p.locator('#img-input')).to_be_disabled()
+    assert len(uploads) == 8
+    photos.nth(2).locator('input').fill('Third image')
+    photos.nth(2).get_by_text('Move earlier').click()
+    photos.nth(1).get_by_text('Make cover').click()
+    expect(photos.first.locator('input')).to_have_value('Third image')
+    photos.first.get_by_text('Remove').click()
+    expect(photos).to_have_count(7)
+    p.get_by_text('Undo last removal').click()
+    expect(photos.first.locator('img')).to_have_attribute('src', 'https://owner.test/admin/mock-3')
+    expect(photos).to_have_count(8)
+    fits()
+    visit('/orders?q=abcd1234')
+    assert p.evaluate('window.orderSearch') == 'UL-ABCD1234'
+    p.click('.adm-lookup summary')
+    def search(term):
+        p.fill('.adm-lookup input', term)
+        p.click('.adm-lookup button')
+        expect(p.locator('.adm-lookup [role=status]')).not_to_be_empty()
+
+    search('+91 98765 43210')
+    assert p.evaluate('window.lookupQuery') == {'customer.phone':'9876543210'}
+    search('example+1@test.com')
+    assert p.evaluate('window.lookupQuery')['customer.email']['$regex'] == r'^example\+1@test\.com$'
+    search('Exa.')
+    assert p.evaluate('window.lookupQuery')['customer.name']['$regex'] == r'^Exa\.'
+    assert p.url.endswith('/orders?q=abcd1234')
+    expect(p.locator('.adm-lookup a')).to_have_attribute('href','/admin/orders/one')
+    fits()
+    if width == 390:
+        for flag, message in [('empty', 'No matching orders'), ('lookupfail', 'unavailable'), ('many', '10 newest')]:
+            visit('/orders?' + flag)
+            p.click('.adm-lookup summary')
+            search('Example')
+            expect(p.locator('.adm-lookup [role=status]')).to_contain_text(message)
+            if flag == 'many':
+                expect(p.locator('.adm-lookup a')).to_have_count(10)
     visit('/orders?failed')
     expect(p.locator('[role=alert]')).to_contain_text('Payment issues')
     p.click('a[href="/admin/orders/one"]')

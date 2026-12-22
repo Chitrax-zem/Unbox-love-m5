@@ -5,6 +5,7 @@ import { listIssues } from '@/lib/shop/issues';
 import { listAllOrders } from '@/lib/shop/orders';
 import { requireOwnerPage } from '@/server/admin/guard';
 import { getShopDeps } from '@/server/shop';
+import { CustomerLookup } from '../../_components/CustomerLookup';
 import { Denied } from '../../_components/Denied';
 import { ResolveIssueForm } from '../../_components/ResolveIssueForm';
 import { EmptyState, ErrorState, PageHeader, Pager, QuickFilters, toParams, type SearchParams } from '../../_components/ui';
@@ -17,6 +18,8 @@ export default async function AdminOrdersPage({ searchParams }: { searchParams: 
   const g = await requireOwnerPage(); // the owner is verified HERE, before any order data is read
   if (!g.ok) return <Denied reason={g.denied} />;
   const params = toParams(await searchParams);
+  const q = params.get('q')?.trim().toUpperCase();
+  if (q && /^[A-Z0-9]{3,12}$/.test(q)) params.set('q', 'UL-' + q);
 
   let res: Awaited<ReturnType<typeof listAllOrders>>;
   let issues: Awaited<ReturnType<typeof listIssues>> | null;
@@ -59,8 +62,9 @@ export default async function AdminOrdersPage({ searchParams }: { searchParams: 
           </ul>
         </section>
       ) : null}
+      <CustomerLookup />
       <form key={params.toString()} method="get" className="adm-filters" role="search" aria-label="Filter orders">
-        <label className="adm-field adm-field--grow"><span>Order number</span><input type="search" name="q" defaultValue={params.get('q') ?? ''} maxLength={40} placeholder="UL-…" /></label>
+        <label className="adm-field adm-field--grow"><span>Order number</span><input type="search" name="q" defaultValue={params.get('q') ?? ''} maxLength={40} placeholder="UL-… or short code" /></label>
         <label className="adm-field"><span>Status</span><select name="status" defaultValue={params.get('status') ?? ''}><option value="">All</option>{ORDER_STATUSES.map((s) => <option key={s} value={s}>{label(s)}</option>)}</select></label>
         <label className="adm-field"><span>Payment</span><select name="paymentStatus" defaultValue={params.get('paymentStatus') ?? ''}><option value="">All</option>{PAYMENT_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}</select></label>
         <label className="adm-field"><span>Refund needed</span><select name="refundRequired" defaultValue={params.get('refundRequired') ?? ''}><option value="">Any</option><option value="true">Only these</option></select></label>
@@ -68,6 +72,7 @@ export default async function AdminOrdersPage({ searchParams }: { searchParams: 
       </form>
       <QuickFilters base="/admin/orders" params={params} field="status" total={pagination.total} options={[
         ['', 'Any status'], ['confirmed', 'Confirmed'], ['processing', 'Processing'], ['shipped', 'Shipped'],
+        ['delivered', 'Delivered'], ['pending_payment', 'Awaiting payment'], ['cancelled', 'Cancelled'],
       ]} />
       {items.length === 0 ? <EmptyState title={filtered ? 'No orders match' : 'No orders yet'} text={filtered ? 'Try different filters.' : 'Orders appear here as customers check out.'} /> : (
         <div className="adm-tablewrap">
