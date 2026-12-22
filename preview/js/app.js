@@ -59,7 +59,7 @@
     return request?.then(value => ({ value }), error => ({ error }));
   }
 
-  async function render({ keepScroll = false, earlyRead = null } = {}) {
+  async function render({ keepScroll = false, earlyRead = null, catalogueReady = null } = {}) {
     const my = ++token;
     const { path, query } = parseHash();
     const pending = path === '/' && $app.querySelector('#home-pending');
@@ -71,7 +71,7 @@
       if (m) { viewName = r.view; r.keys.forEach((k, i) => (params[k] = decodeURIComponent(m[i + 1]))); break; }
     }
     current = { path, query, params, viewName };
-    const ctx = { path, query, params, earlyRead, heroReady: !!pending };
+    const ctx = { path, query, params, earlyRead, catalogueReady, heroReady: !!pending };
     let res;
     try {
       res = await Promise.resolve(V[viewName](ctx));
@@ -285,6 +285,7 @@
       const label = el.textContent;
       el.disabled = true;
       el.setAttribute('aria-busy', 'true');
+      if (el.dataset.from === 'pdp') updatePurchase();
       el.textContent = 'Adding…';
       let res;
       try {
@@ -504,6 +505,7 @@
 
   window.addEventListener('hashchange', async () => {
     document.querySelector('.toast-added')?.remove();
+    if (document.querySelector('#modal-root .photo-viewer')) UL.modal.close();
     const route = location.hash;
     const path = parseHash().path;
     const navigation = ++token; // prevent an earlier async view from overwriting the new route
@@ -517,13 +519,16 @@
       showLoading();
     }
     if (booting) return; // boot renders the latest hash when its reads finish
-    let earlyRead;
+    let earlyRead, catalogueReady;
     try {
       if (path === '/' || path === '/shop' || path === '/favourites' || path.startsWith('/product/')) {
-        const refresh = UL.catalogue.refresh();
+        // The product endpoint always checks this item's price and stock. Only
+        // recommendations need the full catalogue, which can span many pages.
+        const product = path.startsWith('/product/');
+        catalogueReady = UL.catalogue.refresh(product && !UL.catalogue.refreshError ? 60000 : 5000);
         earlyRead = readRoute();
-        await Promise.all([
-          refresh,
+        if (!product) await Promise.all([
+          catalogueReady,
           path === '/favourites' && !UL.wish.busy ? UL.wish.load() : undefined,
         ]);
       }
@@ -535,7 +540,7 @@
     } catch (_) {
       if (route === location.hash) UL.toast('Could not refresh this page. Please try again.', 'error');
     } finally {
-      if (navigation === token && route === location.hash) await render({ earlyRead });
+      if (navigation === token && route === location.hash) await render({ earlyRead, catalogueReady });
     }
   });
   window.addEventListener('focus', () => { void refreshAvailability(); });
@@ -568,11 +573,12 @@
       UL.auth.loadError = 'Could not check your session. Please try again.';
     }
     try {
-      await Promise.allSettled([catalogueReady, UL.cart.load({ silent: true }), UL.wish.load()]);
+      await Promise.allSettled([UL.cart.load({ silent: true }), UL.wish.load()]);
+      if (!parseHash().path.startsWith('/product/')) await catalogueReady;
       updateChrome();
     } finally {
       booting = false;
-      await render({ earlyRead: initialRoute === location.hash ? earlyRead : null });
+      await render({ earlyRead: initialRoute === location.hash ? earlyRead : null, catalogueReady });
       document.getElementById('splash')?.remove();
     }
   })().catch(() => {

@@ -22,16 +22,25 @@ def check(browser, width, height):
                   availability="sold_out" if i == 2 else "low_stock", stockLeft=2)
              for i, name in enumerate(["Pink Tulip Bouquet", "Pearl Tulip", "Sold Tulip", "Rose Box"])]
     cart = dict(lines=[], subtotalPaise=0, totalPaise=0, shippingPaise=0, canCheckout=False)
+    fail_detail = False
+    saved = []
 
     def fixture(route):
         request = route.request
         path = urlsplit(request.url).path
+        if path == "/image/broken":
+            return route.fulfill(status=404, body="")
+        if path == "/api/products/gift-3" and fail_detail:
+            return route.fulfill(status=503, json={"error": {"message": "Try again later"}})
         if path.startswith("/image/"):
             return route.fulfill(content_type="image/svg+xml", body=(
                 '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320">'
                 f'<text x="140" y="170" font-size="40">{path[-1]}</text></svg>'))
         if not path.startswith("/api/"):
             return route.fulfill(path=PREVIEW / path.lstrip("/"))
+        if path == "/api/favourites" and request.method == "POST":
+            saved.append(request.post_data_json["productId"])
+            return route.fulfill(json={"ids": saved})
         if request.method == "POST":
             posts.append(request.post_data_json)
             if len(posts) == 1:
@@ -43,7 +52,7 @@ def check(browser, width, height):
             return route.fulfill(json={"product": items[int(path[-1])]})
         user = dict(id="fixture", role="customer", name="Shopper", emailVerified=True)
         data = {"/api/auth/me": {"user": user}, "/api/categories": {"items": [cat]},
-                "/api/favourites": {"ids": []}, "/api/products": {"items": items}}.get(path, cart)
+                "/api/favourites": {"ids": saved}, "/api/products": {"items": items}}.get(path, cart)
         route.fulfill(json=data)
 
     def fits(label):
@@ -69,6 +78,10 @@ def check(browser, width, height):
     p.wait_for_selector(".gallery")
     assert p.locator("#related .card-title").all_text_contents() == ["Pearl Tulip", "Rose Box"]
     fits("gallery")
+    assert p.get_by_role("button", name="Show photo 1 of 6").count() == 1
+    p.click(".gift-heading .wish")
+    p.wait_for_selector('.gift-heading .wish[aria-pressed="true"]')
+    assert saved == ["0"]
     p.click('[data-photo="1"]')
     image = p.locator(".pdp-media img")
     assert image.get_attribute("alt") == "Photo 2"
@@ -84,9 +97,27 @@ def check(browser, width, height):
     assert image.get_attribute("alt") == "Photo 3"
     p.click(".pdp-media")
     assert p.locator(".full-photo").get_attribute("alt") == "Photo 3"
+    fits("viewer")
+    assert p.locator(".viewer-zoom").evaluate("""el => {
+      const rect = el.getBoundingClientRect();
+      return document.elementFromPoint(rect.left + rect.width / 2, rect.bottom - 4) === el;
+    }""")
+    p.click(".viewer-zoom")
+    assert p.locator(".photo-stage").evaluate("""el =>
+      el.scrollWidth > el.clientWidth && el.scrollHeight > el.clientHeight""")
+    p.click('[data-step="1"]')
+    assert p.inner_text(".viewer-title") == "Photo 4 of 6"
+    assert not p.is_visible(".photo-stage.zoomed")
+    assert image.get_attribute("alt") == "Photo 4"
+    p.keyboard.press("ArrowLeft")
+    assert p.inner_text(".viewer-title") == "Photo 3 of 6"
     p.keyboard.press("Escape")
     assert not p.is_visible(".full-photo")
+    assert p.locator(".pdp-media").evaluate("el => el === document.activeElement")
+    assert image.get_attribute("alt") == "Photo 3"
     p.click('[data-action="pdp-inc"]')
+    assert "798" in p.inner_text("#box-status")
+    fits("quantity")
     add = p.locator('[data-from="pdp"]')
     add.click()
     p.wait_for_selector(".toast-error")
@@ -96,6 +127,7 @@ def check(browser, width, height):
     assert add.is_disabled() and "2 in your box" in p.inner_text("#box-status")
     assert not p.is_visible(".toast-error") and not p.is_visible("#pdp-qty")
     assert p.is_visible(".full-box")
+    assert p.inner_text("[data-pdp] .stock") == "All available units in your box"
     assert posts == [{"productId": "0", "quantity": 2}] * 2
     fits("added")
     p.click(".toast-added a")
@@ -113,7 +145,41 @@ def check(browser, width, height):
     p.wait_for_selector(".recent-list")
     assert p.locator(".recent-list a").count() == 2
     p.click('[data-action="clear-recent"]')
-    assert not p.is_visible(".recent-list") and not errors, errors
+    assert not p.is_visible(".recent-list")
+
+    # Hold back the catalogue. A fresh product response must stand on its own.
+    p.evaluate("""() => {
+      const original = window.fetch;
+      window.fetch = async (path, opts) => {
+        if (path === '/api/categories') {
+          await new Promise(resolve => { window.finishCatalogue = resolve; });
+          window.fetch = original;
+        }
+        return original(path, opts);
+      };
+      UL.catalogue.loadedAt = 0;
+      location.hash = '#/product/gift-2';
+    }""")
+    p.wait_for_function("!!window.finishCatalogue")
+    p.wait_for_selector("[data-pdp] .stock.out")
+    assert not p.is_visible('[data-from="pdp"]') and not p.is_visible("#related .card-title")
+    p.evaluate("window.finishCatalogue()")
+    p.wait_for_selector("#related .card-title")
+
+    # A cached listing cannot supply purchase controls if the detail request fails.
+    fail_detail = True
+    p.goto("https://local.test/index.html?nosplash#/product/gift-3")
+    p.wait_for_selector('#pdp-root [data-action="reload-route"]')
+    assert not p.is_visible('[data-from="pdp"]')
+    fail_detail = False
+    items[3]["images"] = [{"url": "https://local.test/image/broken"}]
+    p.click('#pdp-root [data-action="reload-route"]')
+    p.wait_for_selector(".missing-photo")
+    assert add.is_enabled()
+    p.click(".pdp-media")
+    p.wait_for_selector(".photo-stage [role=status]")
+    assert p.is_disabled(".viewer-zoom") and not p.is_visible("[data-step]")
+    assert not errors, errors
     print("PASS", width, height, flush=True)
     p.close()
 

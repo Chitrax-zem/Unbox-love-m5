@@ -127,9 +127,88 @@
         <span class="photo-counter" aria-hidden="true">${UL.icon('search')}<span>1 / ${photos.length}</span></span>
       </button>
       ${photos.length > 1 ? `<div class="photo-strip">${photos.map((photo, i) =>
-        `<button type="button" data-photo="${i}" aria-label="Show photo ${i} of ${photos.length}" aria-pressed="${i === 0}">
+        `<button type="button" data-photo="${i}" aria-label="Show photo ${i + 1} of ${photos.length}" aria-pressed="${i === 0}">
           ${UL.artFor({ name: p.name, images: [photo] }, null, 'thumb')}</button>`).join('')}</div>` : ''}
     </div>`;
+  }
+
+  // Horizontal swipes switch photos. Leave vertical scrolling and pinch gestures alone.
+  function onSwipe(element, move) {
+    let start;
+    element.addEventListener('touchstart', ev => {
+      start = ev.touches.length === 1 ? ev.touches[0] : null;
+    }, { passive: true });
+    element.addEventListener('touchcancel', () => { start = null; });
+    element.addEventListener('touchend', ev => {
+      if (!start) return;
+      const end = ev.changedTouches[0];
+      const dx = end.clientX - start.clientX;
+      const dy = end.clientY - start.clientY;
+      start = null;
+      if (Math.abs(dx) <= 40 || Math.abs(dx) <= Math.abs(dy)) return;
+      if (ev.cancelable) ev.preventDefault();
+      move(dx < 0 ? 1 : -1);
+    }, { passive: false });
+  }
+
+  function openViewer(p, photos, index, select) {
+    const multiple = photos.length > 1;
+    UL.modal.open(`<section class="photo-viewer">
+      <div class="viewer-title" role="status"></div>
+      <div class="photo-stage" tabindex="0" role="group" aria-label="Full photo"></div>
+      <div class="photo-tools">
+        ${multiple ? '<button type="button" aria-label="Previous photo" data-step="-1">‹</button>' : ''}
+        <button type="button" class="viewer-zoom" aria-pressed="false">Zoom 2×</button>
+        ${multiple ? '<button type="button" aria-label="Next photo" data-step="1">›</button>' : ''}
+      </div>
+    </section>`, p.name + ' — enlarged photo', true);
+    const viewer = document.querySelector('#modal-root .photo-viewer');
+    const stage = viewer.querySelector('.photo-stage');
+    const zoom = viewer.querySelector('.viewer-zoom');
+
+    function setZoom(on) {
+      stage.classList.toggle('zoomed', on);
+      zoom.textContent = on ? 'Fit photo' : 'Zoom 2×';
+      zoom.setAttribute('aria-pressed', String(on));
+      stage.scrollLeft = (stage.scrollWidth - stage.clientWidth) / 2;
+      stage.scrollTop = (stage.scrollHeight - stage.clientHeight) / 2;
+    }
+
+    function show() {
+      const photo = photos[index];
+      viewer.querySelector('.viewer-title').textContent = `Photo ${index + 1} of ${photos.length}`;
+      const image = new Image();
+      image.className = 'full-photo';
+      image.alt = photo.alt || p.name;
+      image.addEventListener('error', () => {
+        if (!stage.contains(image)) return;
+        setZoom(false);
+        zoom.disabled = true;
+        stage.innerHTML = '<p role="status">Photo unavailable</p>';
+      });
+      stage.replaceChildren(image);
+      zoom.disabled = false;
+      setZoom(false);
+      image.src = photo.url;
+    }
+    function move(step) {
+      index = (index + step + photos.length) % photos.length;
+      select(index);
+      show();
+    }
+    viewer.querySelectorAll('[data-step]').forEach(b =>
+      b.addEventListener('click', () => move(Number(b.dataset.step))));
+    zoom.addEventListener('click', () => setZoom(!stage.classList.contains('zoomed')));
+    if (multiple) {
+      onSwipe(stage, step => { if (!stage.classList.contains('zoomed')) move(step); });
+      viewer.closest('.modal').addEventListener('keydown', ev => {
+        if (ev.target === stage && stage.classList.contains('zoomed')) return;
+        if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
+        ev.preventDefault();
+        move(ev.key === 'ArrowRight' ? 1 : -1);
+      });
+    }
+    show();
   }
 
   function attachGallery(box, p) {
@@ -140,10 +219,24 @@
     const buttons = [...gallery.querySelectorAll('[data-photo]')];
     let current = 0;
 
+    // art.js retries a failed Cloudinary derivative with the original first.
+    gallery.addEventListener('error', ev => {
+      const img = ev.target;
+      if (!img.matches('img.photo') || !img.complete || img.naturalWidth) return;
+      if (img.closest('.photo-strip')) {
+        img.replaceWith(String(Number(img.parentElement.dataset.photo) + 1));
+      } else if (main.contains(img)) {
+        img.replaceWith(Object.assign(document.createElement('span'), {
+          className: 'missing-photo', textContent: 'Photo unavailable',
+        }));
+        main.setAttribute('aria-label', 'Retry photo ' + (current + 1) + ' in viewer');
+      }
+    }, true);
+
     function select(n) {
       current = (n + photos.length) % photos.length;
       const photo = photos[current];
-      main.querySelector('img').outerHTML = UL.artFor({ ...p, images: [photo] }, null, 'detail');
+      main.querySelector('img, .missing-photo').outerHTML = UL.artFor({ ...p, images: [photo] }, null, 'detail');
       main.querySelector('.photo-counter span').textContent = `${current + 1} / ${photos.length}`;
       main.setAttribute('aria-label', 'Enlarge ' + (photo.alt || p.name) + ', photo ' + (current + 1));
       buttons.forEach((b, i) => b.setAttribute('aria-pressed', String(i === current)));
@@ -160,25 +253,8 @@
       select(current + (ev.key === 'ArrowRight' ? 1 : -1));
       if (ev.target !== main) buttons[current].focus({ preventScroll: true });
     });
-    let start;
-    main.addEventListener('touchstart', ev => {
-      start = ev.touches.length === 1 ? ev.touches[0] : null;
-    }, { passive: true });
-    main.addEventListener('touchend', ev => {
-      if (!start || photos.length < 2) return;
-      const end = ev.changedTouches[0];
-      const dx = end.clientX - start.clientX;
-      if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(end.clientY - start.clientY)) {
-        if (ev.cancelable) ev.preventDefault();
-        select(current + (dx < 0 ? 1 : -1));
-      }
-      start = null;
-    }, { passive: false });
-    main.addEventListener('click', () => {
-      const photo = photos[current];
-      UL.modal.open(`<img class="full-photo" src="${e(photo.url)}" alt="${e(photo.alt || p.name)}">`,
-        p.name + ' — enlarged photo', true);
-    });
+    if (photos.length > 1) onSwipe(main, step => select(current + step));
+    main.addEventListener('click', () => openViewer(p, photos, current, select));
   }
 
   UL.discovery = { clear, record, recent, related, suggest, historyHTML, attachSuggestions, galleryHTML, attachGallery };

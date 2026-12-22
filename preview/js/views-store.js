@@ -19,17 +19,21 @@
   };
 
   /* ---------- shared parts ---------- */
+  function wishButton(p) {
+    const wished = UL.wish.has(p._id);
+    return `<button data-product-name="${e(p.name)}" class="wish ${wished ? 'on' : ''}" type="button" data-action="wish" data-id="${e(p._id)}" aria-pressed="${wished}" aria-label="${wished ? 'Remove' : 'Save'} ${e(p.name)} ${wished ? 'from' : 'to'} favourites">${UL.icon('heart')}</button>`;
+  }
+
   P.productCard = (p, i = 0) => {
     const cat = UL.catBySlug(p.categorySlug);
     const sold = p.stock <= 0;
     const low = !sold && p.stock <= UL.config.lowStockThreshold;
     const hasVariants = (p.variants || []).length > 0;
-    const wished = UL.wish.has(p._id);
     return `<article class="card reveal" style="--d:${(i % 4) * 70}ms">
       <a class="card-media" href="#/product/${e(p.slug)}" aria-label="${e(p.name)}">${UL.artFor(p)}
         <span class="badges">${p.isNew ? '<span class="badge b-new">New</span>' : ''}${sold ? '<span class="badge b-sold">Sold out</span>' : low ? `<span class="badge b-low">Only ${p.stock} left</span>` : ''}</span>
       </a>
-      <button data-product-name="${e(p.name)}" class="wish ${wished ? 'on' : ''}" type="button" data-action="wish" data-id="${e(p._id)}" aria-pressed="${wished}" aria-label="${wished ? 'Remove' : 'Save'} ${e(p.name)} ${wished ? 'from' : 'to'} favourites">${UL.icon('heart')}</button>
+      ${wishButton(p)}
       <div class="card-body">
         <p class="eyebrow">${e(cat.name)}</p>
         <h3 class="card-title"><a href="#/product/${e(p.slug)}">${e(p.name)}</a></h3>
@@ -509,7 +513,7 @@
 
   /* ---------- PRODUCT DETAIL ---------- */
   function pdpHTML(p) {
-    const cat = UL.catBySlug(p.categorySlug);
+    const cat = p.categoryName ? { name: p.categoryName, slug: p.categorySlug } : UL.catBySlug(p.categorySlug);
     const sold = p.stock <= 0;
     const low = !sold && p.stock <= UL.config.lowStockThreshold;
     const wa = UL.whatsappUrl(`Hi Unbox Love! I'm interested in "${p.name}" and would like to customise it.`);
@@ -519,12 +523,11 @@
       ${UL.discovery.galleryHTML(p)}
       <div data-pdp data-id="${e(p._id)}">
         <p class="eyebrow"><a href="#/shop?cat=${e(cat.slug)}" style="color:inherit">${e(cat.name)}</a></p>
-        <h1>${e(p.name)}</h1>
+        <div class="gift-heading"><h1>${e(p.name)}</h1>${wishButton(p)}</div>
         <div class="pdp-price"><span>${UL.formatINR(p.pricePaise)}</span>${p.comparePricePaise ? `<span class="compare">${UL.formatINR(p.comparePricePaise)}</span>` : ''}</div>
         <p><span class="stock ${sold ? 'out' : low ? 'low' : ''}">${sold ? 'Sold out' : low ? `Only ${p.stock} left` : 'In stock'}</span> </p>
-        <p>${e(p.description)}</p>
         ${(p.variants || []).length ? `<div class="note-box"><strong>Options:</strong> ${(p.variants || []).map((v) => `${e(v.label)}: ${v.options.map(e).join(', ')}`).join(' · ')}<br><small>Choosing an option isn’t recorded by online orders yet — message us on Instagram to confirm yours before you pay.</small></div>` : ''}
-        <div class="buy-row">
+        <div class="buy-row gift-controls">
           ${sold ? '<button class="btn btn-ghost" type="button" disabled>Sold out</button>' : `
           <div class="qty" role="group" aria-label="Quantity">
             <button type="button" data-action="pdp-dec" disabled aria-label="Decrease quantity">${UL.icon('minus')}</button>
@@ -535,6 +538,7 @@
           <a class="btn btn-primary full-box" href="#/cart" hidden>View box</a>`}
         </div>
         ${sold ? '' : '<p id="box-status" class="hint" role="status" hidden></p>'}
+        ${p.description ? `<p>${e(p.description)}</p>` : ''}
         ${p.customizable ? `<div class="buy-row" style="margin-top:-.4rem"><a class="btn btn-soft btn-sm" href="#/customize?product=${e(p.slug)}">💌 Ask for customisation</a>${wa ? `<a class="btn btn-ghost btn-sm" href="${e(wa)}" target="_blank" rel="noopener noreferrer">${UL.icon('chat')} WhatsApp us</a>` : '<button class="btn btn-ghost btn-sm" type="button" disabled title="The owner hasn’t supplied a WhatsApp number yet">WhatsApp — not set up yet</button>'}</div>` : ''}
         <ul class="info-list">
           <li>${UL.icon('truck')}<span><strong>${e(UL.config.shipping.coverage)} delivery.</strong> Shipping is shown in your cart. Dispatch time: <em>to be confirmed by the owner</em>.</span></li>
@@ -553,20 +557,31 @@
     const limit = Math.max(0, p.stock - inBox);
     const qty = Math.min(limit, Math.max(1, Number(output.textContent) + step));
     output.textContent = String(qty);
-    root.querySelector('[data-action="pdp-dec"]').disabled = qty <= 1;
-    root.querySelector('[data-action="pdp-inc"]').disabled = qty >= limit;
     const add = root.querySelector('[data-from="pdp"]');
-    add.disabled = !limit || add.hasAttribute('aria-busy');
+    const busy = add.hasAttribute('aria-busy');
+    root.querySelector('[data-action="pdp-dec"]').disabled = busy || qty <= 1;
+    root.querySelector('[data-action="pdp-inc"]').disabled = busy || qty >= limit;
+    add.disabled = !limit || busy;
     add.hidden = !limit;
     output.closest('.qty').hidden = !limit;
     root.querySelector('.full-box').hidden = !!limit;
     const status = root.querySelector('#box-status');
-    status.hidden = !inBox;
+    const badge = root.querySelector('.stock');
+    const capped = p.stock >= UL.config.maxQtyPerLine;
+    if (inBox > p.stock) badge.textContent = 'Stock changed';
+    else if (!limit) badge.textContent = capped ? 'Order limit reached' : 'All available units in your box';
+    else if (p.stock <= UL.config.lowStockThreshold) {
+      badge.textContent = inBox ? `${limit} more available` : `Only ${p.stock} left`;
+    } else badge.textContent = 'In stock';
+    const atLimit = qty === limit;
+    status.hidden = !inBox && !atLimit && qty === 1;
     if (limit) {
-      status.innerHTML = inBox ? `${inBox} in your box. <a href="#/cart">View box</a>` : '';
+      const selected = qty > 1 ? `${qty} × ${UL.formatINR(p.pricePaise)} = ${UL.formatINR(qty * p.pricePaise)}. ` : '';
+      const saved = inBox ? `${inBox} in your box. <a href="#/cart">View box</a> ` : '';
+      const reason = capped ? 'Order limit reached.' : 'All remaining units selected.';
+      status.innerHTML = selected + saved + (atLimit ? reason : '');
     } else {
-      const reason = p.stock < UL.config.maxQtyPerLine ? 'No more available.' : 'Order limit reached.';
-      status.textContent = `${inBox} in your box. ${reason}`;
+      status.textContent = `${inBox} in your box.` + (inBox > p.stock ? ' Review the quantity before checkout.' : '');
     }
   };
 
@@ -577,12 +592,14 @@
       <div id="related"></div></div>`,
     async mount(root) {
       const box = root.querySelector('#pdp-root');
+      let p;
       try {
         // Show recent public artwork while the server checks price and availability.
         const recent = UL.catalogue.loaded && !UL.catalogue.refreshError &&
           Date.now() - UL.catalogue.loadedAt < 60000;
         const known = recent && UL.db.products.find(x => x.status === 'published' && x.slug === ctx.params.slug);
         if (known) {
+          root.querySelector('#crumb-name').textContent = known.name;
           box.innerHTML = `<div class="pdp" aria-busy="true">
             <div class="pdp-media">${UL.artFor(known, null, 'detail')}</div>
             <div><h1>${e(known.name)}</h1><p role="status">Checking price and availability…</p></div>
@@ -590,7 +607,7 @@
         }
         const early = ctx.earlyRead ? await ctx.earlyRead : null;
         if (early?.error) throw early.error;
-        const p = early ? early.value : await UL.api.getProduct(ctx.params.slug);
+        p = early ? early.value : await UL.api.getProduct(ctx.params.slug);
         if (!box.isConnected) return;
         if (!p) {
           box.innerHTML = P.state({ emoji: '🫥', title: 'We couldn’t find that gift', text: 'It may have been unpublished or the link might be old.', actions: '<a class="btn btn-primary btn-sm" href="#/shop">Browse all gifts</a>' });
@@ -604,14 +621,20 @@
         UL.discovery.attachGallery(box, p);
         P.syncPurchase(box, p);
         UL.discovery.record(p._id);
-        const viewed = UL.discovery.recent(p._id);
-        const rel = UL.discovery.related(p, viewed);
-        root.querySelector('#related').innerHTML = (rel.length ? `<section class="section" style="padding-top:1rem"><div class="section-head"><div><p class="eyebrow">You might also love</p><h2>More gifts to explore</h2></div></div><div class="grid-products">${rel.map(P.productCard).join('')}</div></section>` : '') + UL.discovery.historyHTML(viewed);
-        UL.initReveal();
       } catch (err) {
         if (!box.isConnected) return;
-        box.innerHTML = P.state({ error: true, emoji: '😿', title: 'Couldn’t load this gift', text: err.message, actions: '<button class="btn btn-primary btn-sm" type="button" data-action="reload-route">Try again</button>' });
+        document.title = 'Gift unavailable — Unbox Love';
+        root.querySelector('#crumb-name').textContent = 'Unavailable';
+        box.innerHTML = P.state({ error: true, emoji: '😿', title: 'Couldn’t load this gift', text: err.message, actions: '<button class="btn btn-primary btn-sm" type="button" data-action="reload-route">Try again</button><a class="btn btn-ghost btn-sm" href="#/shop">Browse gifts</a>' });
+        return;
       }
+      // A later navigation can replace the page while the catalogue refreshes.
+      if (ctx.catalogueReady && !(await ctx.catalogueReady)) return;
+      if (!box.isConnected || UL.catalogue.refreshError) return;
+      const viewed = UL.discovery.recent(p._id);
+      const rel = UL.discovery.related(p, viewed);
+      root.querySelector('#related').innerHTML = (rel.length ? `<section class="section" style="padding-top:1rem"><div class="section-head"><div><p class="eyebrow">You might also love</p><h2>More gifts to explore</h2></div></div><div class="grid-products">${rel.map(P.productCard).join('')}</div></section>` : '') + UL.discovery.historyHTML(viewed);
+      UL.initReveal();
     },
   });
 
