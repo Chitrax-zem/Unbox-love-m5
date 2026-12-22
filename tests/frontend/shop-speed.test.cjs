@@ -45,3 +45,23 @@ it('rechecks expired, failed or invalidated results', async () => {
     assert.equal(calls.length, before + 1, reason);
   }
 });
+
+it('sends stock and budget through to each results page without reusing the default cache', async () => {
+  const { UL, calls } = storefront();
+  await UL.catalogue.load();
+  assert.equal((await UL.api.shopPage()).pages, 2);
+  for (const page of [1, 2]) {
+    await UL.api.shopPage({ budget: '500', q: 'gift', cat: 'cards', inStock: 'true' }, page);
+    const qs = new URL(calls.at(-1), 'https://example.org').searchParams;
+    assert.equal(qs.get('maxPrice'), '50000');
+    assert.equal(qs.get('inStock'), 'true');
+    assert.equal(qs.get('category'), 'cards');
+    assert.equal(qs.get('q'), 'gift');
+    assert.equal(qs.get('page') || '1', String(page));
+  }
+  assert.equal(UL.shopFilters({ budget: '-3', inStock: 'false' }).budget, '');
+  const before = calls.length;
+  await assert.rejects(UL.api.shopPage({ q: 'one two three four five six' }), /five words/);
+  await assert.rejects(UL.api.shopPage({ q: 'a'.repeat(81) }), /80 characters/);
+  assert.equal(calls.length, before);
+});

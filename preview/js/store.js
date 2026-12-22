@@ -69,6 +69,7 @@
   let sequence = 0;
   let pending = null;
   let featuredPage = null;
+  let featuredPages = 1;
   const versions = new Map();
   const remember = (p, seq, updateList = true) => {
     const m = UL.mapProduct(p);
@@ -128,6 +129,7 @@
       const fresh = all.map(p => remember(p, seq, false)).filter(Boolean);
       // Absence is not proof of deletion when the existing pagination cap is reached.
       // Keep the exact first page, including its server-defined sort and page boundary.
+      featuredPages = firstPage.data.pagination?.totalPages || 1;
       featuredPage = firstPage.data.items.map(p => cache.get(p.id)).filter(Boolean);
       UL.db.categories = categories;
       UL.db.products = [...new Map(fresh.map(p => [p._id, p])).values()];
@@ -162,21 +164,41 @@
     try { return await UL.api.getProduct(id); } catch (_) { return null; }
   };
 
+  // Store the ceiling in rupees in shareable shop URLs. The API uses paise.
+  UL.budgets = ['300', '500', '1000', '2000'];
+  UL.shopFilters = (query = {}) => ({
+    q: query.q || '', cat: query.cat || '', occ: query.occ || '',
+    sort: ['newest', 'price-asc', 'price-desc', 'name'].includes(query.sort) ? query.sort : 'featured',
+    budget: UL.budgets.includes(query.budget) ? query.budget : '',
+    inStock: query.inStock === 'true' ? 'true' : '',
+  });
+  UL.searchProblem = (q) => q.trim().length > 80 ? 'Use up to 80 characters in your search.'
+    : q.trim().split(/\s+/).length > 5 ? 'Try a shorter search with up to five words.' : '';
+
   UL.api = {
-    async listProducts({ q = '', cat = '', occ = '', sort = 'featured' } = {}) {
+    async listProducts(query) {
+      return (await UL.api.shopPage(query)).items;
+    },
+    async shopPage(query, page = 1) {
+      const { q, cat, occ, sort, budget, inStock } = UL.shopFilters(query);
+      const problem = UL.searchProblem(q);
+      if (problem) throw new Error(problem);
       const seq = ++sequence;
-      if (!q.trim() && !cat && !occ && sort === 'featured' && featuredPage &&
+      if (page === 1 && !budget && !inStock && !q.trim() && !cat && !occ && sort === 'featured' && featuredPage &&
           !pending && !UL.catalogue.refreshError && Date.now() - UL.catalogue.loadedAt < 5000 &&
           featuredPage.every(p => cache.get(p._id) === p)) {
-        return featuredPage.slice();
+        return { items: featuredPage.slice(), pages: featuredPages };
       }
       const qs = new URLSearchParams({ limit: '48', sort });
+      if (page > 1) qs.set('page', String(page));
+      if (budget) qs.set('maxPrice', String(Number(budget) * 100));
+      if (inStock) qs.set('inStock', 'true');
       if (q.trim()) qs.set('q', q.trim());
       if (cat) qs.set('category', cat);
       if (occ) qs.set('occasion', occ);
       const r = await UL.net.get('/api/products?' + qs);
       if (!r.ok) throw new Error(r.error.message);
-      return r.data.items.map(p => remember(p, seq)).filter(Boolean);
+      return { items: r.data.items.map(p => remember(p, seq)).filter(Boolean), pages: r.data.pagination?.totalPages || 1 };
     },
 
     async getProduct(slug) {

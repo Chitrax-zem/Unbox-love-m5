@@ -120,6 +120,10 @@ def check(browser, width, height):
     page.click('[data-review-box]')
     expect(page.locator('.mini-line')).to_contain_text('₹1,299 × 1')
     expect(page.locator('.review-total')).to_contain_text('₹50')
+    page.click('[data-return-delivery]')
+    expect(page.locator('#f-ack')).to_be_focused()
+    expect(page.locator('#f-ack')).not_to_be_checked()
+    assert not posts
     page.check('#f-ack')
     expect(page.locator('#app [aria-invalid=true]')).to_have_count(0)
     page.click('#cart-btn')

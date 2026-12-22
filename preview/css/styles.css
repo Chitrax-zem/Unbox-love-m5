@@ -625,6 +625,20 @@ html[data-gift] #splash { display: none; }
 #shop-search { scroll-margin-top: 5rem; }
 .buy-row .btn[data-from="pdp"] { flex: 1 1 180px; }
 .filter-reset { min-height: 44px; }
+.mobile-nav a[aria-current="page"] { background: var(--blush); color: var(--maroon); }
+.shop-status { display: flex; align-items: center; flex-wrap: wrap; gap: 0 1rem; margin: .5rem 0 .9rem; }
+.shop-status .result-meta { margin: 0 0 0 auto; }
+.stock-choice { display: inline-flex; align-items: center; gap: .45rem; min-height: 44px; cursor: pointer; font-size: .92rem; font-weight: 600; }
+.stock-choice input { width: 1.12rem; height: 1.12rem; accent-color: var(--maroon); margin: 0; }
+#shop-budget:has(option:checked:not([value=""])) { background: var(--blush); color: var(--maroon); border-color: var(--rose); }
+.more-gifts { margin-top: 1.75rem; }
+.grid-products .card a { scroll-margin-top: 6.5rem; }
+.gift-starters { max-width: 58rem; margin: 2rem auto; }
+.gift-starters h2 { font-size: 1.55rem; margin-bottom: 1rem; }
+.gift-starters .recent-list a { background: #fff; }
+.gift-starters .recent-list a:hover { background: var(--blush); }
+.review-links { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; margin-top: .75rem; }
+.review-links .link-btn { min-height: 44px; }
 .checkout-layout summary { cursor: pointer; color: var(--maroon); font-weight: 700; padding: .65rem 0; }
 .checkout-layout summary strong { float: right; }
 .checkout-layout details[open] summary strong { display: none; }
@@ -660,6 +674,11 @@ html[data-gift] #splash { display: none; }
   .page-head { padding: 1rem 0; }
   .page-head .crumbs { margin-bottom: .25rem; }
   .page-head p { font-size: .9rem; }
+  .shop-head .crumbs, .shop-head #shop-sub.generic { display: none; }
+  .shop-head { padding-block: .7rem; }
+  .shop-status { margin: 0 0 .5rem; gap: 0 .5rem; }
+  .shop-status .result-meta { font-size: .85rem; }
+  .shop-status .filter-reset { margin-left: auto; }
   .toolbar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; margin: 1rem 0 .4rem; }
   .toolbar .search { grid-column: 1 / -1; min-width: 0; }
   .toolbar .search input { padding-block: .6rem; }

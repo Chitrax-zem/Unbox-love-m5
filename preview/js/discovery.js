@@ -28,27 +28,35 @@
     return ids.filter(id => id !== exclude).map(id => products.get(id)).filter(Boolean).slice(0, 4);
   }
 
+  function availablePicks() {
+    if (UL.catalogue?.refreshError) return [];
+    return UL.db.products.filter(x => UL.isPurchasable(x) && !UL.cart?.qtyOf(x._id));
+  }
+
   function related(p, skip = []) {
     const seen = new Set([p._id, ...skip.map(x => x._id)]);
-    return UL.db.products.filter(x => UL.isPurchasable(x) && !seen.has(x._id))
+    const picks = availablePicks();
+    const savedCategories = new Set(picks.filter(x => UL.wish?.has(x._id)).map(x => x.categorySlug));
+    return picks.filter(x => !seen.has(x._id))
       .map(x => ({
         item: x,
         category: Number(x.categorySlug === p.categorySlug),
         occasions: x.occasions.filter(o => p.occasions.includes(o)).length,
+        affinity: Number(savedCategories.has(x.categorySlug)),
         distance: Math.abs(x.pricePaise - p.pricePaise),
       }))
-      .sort((a, b) => b.category - a.category || b.occasions - a.occasions || a.distance - b.distance)
+      .sort((a, b) => b.category - a.category || b.occasions - a.occasions || b.affinity - a.affinity || a.distance - b.distance)
       .slice(0, 4).map(x => x.item);
   }
 
   const normalize = s => s.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
-  function suggest(query, { cat, occ }) {
+  function suggest(query, { cat, occ, budget }) {
     const q = normalize(query);
     if (q.length < 2) return [];
     const words = q.split(' ');
     const matches = [];
     for (const p of UL.db.products) {
-      if (!UL.isPurchasable(p) || (cat && cat !== p.categorySlug) || (occ && !p.occasions.includes(occ))) continue;
+      if ((budget && p.pricePaise > Number(budget) * 100) || !UL.isPurchasable(p) || (cat && cat !== p.categorySlug) || (occ && !p.occasions.includes(occ))) continue;
       const name = normalize(p.name);
       const text = normalize([name, p.categoryName, ...p.occasions].join(' '));
       if (!words.every(word => text.includes(word))) continue;
@@ -59,6 +67,30 @@
 
   const preview = p => `<span class="gift-thumb">${UL.artFor(p, null, 'thumb')}</span>
     <span class="gift-caption"><strong>${e(p.name)}</strong><small>${p.stock ? UL.formatINR(p.pricePaise) : 'Sold out'}</small></span>`;
+
+  // Keep empty-state suggestions local to the current account and catalogue.
+  function starterPicks(useSaved) {
+    const picks = availablePicks();
+    const saved = useSaved ? picks.filter(p => UL.wish?.has(p._id)) : [];
+    if (saved.length) return { title: 'From your favourites', items: saved.slice(0, 3) };
+    const viewed = recent().filter(p => picks.includes(p));
+    if (viewed.length) return { title: 'Take another look', items: viewed.slice(0, 3) };
+    const ranked = picks.map(p => ({ item: p, rank: p.featured ? 0 : p.isNew ? 1 : 2 }));
+    ranked.sort((a, b) => a.rank - b.rank || a.item.pricePaise - b.item.pricePaise);
+    const categories = new Set(), distinct = [], rest = [];
+    for (const { item } of ranked) {
+      (categories.has(item.categorySlug) ? rest : distinct).push(item);
+      categories.add(item.categorySlug);
+    }
+    return { title: 'Ideas to get you started', items: distinct.concat(rest).slice(0, 3) };
+  }
+  function starterHTML(useSaved) {
+    const { title, items } = starterPicks(useSaved);
+    if (!items.length) return '';
+    return `<section class="gift-starters" aria-label="${e(title)}">
+      <h2>${e(title)}</h2><div class="recent-list">${items.map(p =>
+        `<a href="#/product/${e(p.slug)}">${preview(p)}</a>`).join('')}</div></section>`;
+  }
 
   function historyHTML(items = recent()) {
     if (!items.length) return '';
@@ -257,5 +289,5 @@
     main.addEventListener('click', () => openViewer(p, photos, current, select));
   }
 
-  UL.discovery = { clear, record, recent, related, suggest, historyHTML, attachSuggestions, galleryHTML, attachGallery };
+  UL.discovery = { clear, record, recent, related, suggest, starterPicks, starterHTML, historyHTML, attachSuggestions, galleryHTML, attachGallery };
 })();

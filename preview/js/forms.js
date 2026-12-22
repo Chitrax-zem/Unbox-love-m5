@@ -353,6 +353,13 @@
         formError(form, 'A previous order may have gone through. Check order history before retrying with the same details.');
       }
       form.querySelector('[data-edit-address]').addEventListener('click', () => form.elements.line1.focus());
+      form.closest('.checkout-layout').querySelector('[data-return-delivery]').addEventListener('click', () => {
+        const errors = deliveryErrors(delivery(form));
+        const first = addressFields.find(key => errors[key]);
+        const target = form.elements[first || 'ack'];
+        target.focus({ preventScroll: true });
+        target.scrollIntoView({ block: 'center' });
+      });
       form.querySelector('[data-review-box]').addEventListener('click', () => {
         const details = form.closest('.checkout-layout').querySelector('details');
         details.open = true;

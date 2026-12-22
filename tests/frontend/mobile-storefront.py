@@ -68,7 +68,14 @@ def check(browser, width, height):
         page.keyboard.press("Escape")
         assert page.evaluate("document.activeElement.id") == "burger"
         page.tap("#burger")
+        assert nav.locator('a[href="#/shop"]').get_attribute("aria-current") == "page"
+        page.tap('#mobile-nav a[href="#/shop?budget=500&inStock=true"]')
+        page.wait_for_selector("#shop-stock:checked")
+        assert page.input_value("#shop-budget") == "500"
+        assert not nav.is_visible()
+        page.tap("#burger")
         page.tap('#mobile-nav a[href="#/shop"]')
+        page.wait_for_selector("#shop-stock:not(:checked)")
         assert not nav.is_visible()
         page.select_option("[data-select=cat]", "candles")
         page.select_option("[data-select=occ]", index=1)
@@ -110,9 +117,12 @@ def check(browser, width, height):
     assert details.evaluate("e => e.open") == (width > 1020)
     if mobile:
         page.tap("summary")
-    assert "Gift × 3" in details.inner_text()
+    last_line = details.locator(".mini-line").last.inner_text()
+    assert "Gift" in last_line and "₹1,299 × 3" in last_line and "₹3,897" in last_line, last_line
     assert "9,093" in details.inner_text()
     assert page.locator("#f-state").bounding_box()["width"] < width
+    page.click("[data-return-delivery]")
+    assert page.locator("#f-phone:focus").count() == 1
     page.click('form[data-form="checkout"] button[type="submit"]')
     page.wait_for_selector("#f-phone:focus")
     assert writes == [("PATCH", "/api/cart/items/4")] * 2, writes

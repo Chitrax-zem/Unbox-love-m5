@@ -335,7 +335,7 @@
             title: 'No favourites yet',
             text: 'Tap a heart on a gift to save it here.',
             actions: '<a class="btn btn-primary" href="#/shop">Explore gifts</a>',
-          });
+          }) + UL.discovery.starterHTML(false);
         }
 
         if (failed) {
@@ -375,7 +375,7 @@
   };
 
   V.shop = (ctx) => {
-    const st = { q: ctx.query.q || '', cat: ctx.query.cat || '', occ: ctx.query.occ || '', sort: ctx.query.sort || 'featured' };
+    const st = UL.shopFilters(ctx.query);
     const cats = UL.db.categories.filter((c) => c.visible).sort((a, b) => a.order - b.order);
     const occasions = UL.occasionCalendar.cards();
     // Keep a bookmarked filter visible even after its campaign ends.
@@ -389,7 +389,7 @@
     return {
       title: 'Shop gifts — Unbox Love',
       html: `
-      <div class="page-head"><div class="container">
+      <div class="page-head shop-head"><div class="container">
         <nav class="crumbs" aria-label="Breadcrumb"><a href="#/">Home</a> / <span>Shop</span></nav>
         <h1 id="shop-title">Shop gifts</h1>
         <p id="shop-sub">Cute, thoughtful and ready to be unboxed.</p>
@@ -401,15 +401,22 @@
           </div>
           <select class="select mobile-filter" data-select="cat" aria-label="Filter by category"></select>
           <select class="select mobile-filter" data-select="occ" aria-label="Filter by occasion"></select>
+          <select class="select" id="shop-budget" aria-label="Maximum price">
+            <option value="">Any price</option>
+            ${UL.budgets.map(b => `<option value="${b}">Up to ₹${b}</option>`).join('')}
+          </select>
           <label class="sr" for="shop-sort">Sort</label>
           <select class="select" id="shop-sort">
             ${[['featured', 'Featured'], ['newest', 'Newest'], ['price-asc', 'Price: low to high'], ['price-desc', 'Price: high to low'], ['name', 'Name A–Z']].map(([v, l]) => `<option value="${v}" ${st.sort === v ? 'selected' : ''}>${l}</option>`).join('')}
           </select>
-          <button type="button" class="link-btn filter-reset" hidden>Clear filters</button>
         </div>
         <div class="chips" role="group" aria-label="Filter by category">${chip('cat', '', 'All')}${cats.map((c) => chip('cat', c.slug, c.name)).join('')}</div>
         <div class="chips" role="group" aria-label="Filter by occasion">${chip('occasion', '', 'Any occasion')}${occasions.map(o => chip('occasion', o.slug, `${o.emoji} ${o.name}`)).join('')}</div>
-        <p class="result-meta" id="result-meta" aria-live="polite"></p>
+        <div class="shop-status">
+          <label class="stock-choice"><input type="checkbox" id="shop-stock"> In stock only</label>
+          <button type="button" class="link-btn filter-reset" hidden>Clear filters</button>
+          <p class="result-meta" id="result-meta" tabindex="-1" aria-live="polite"></p>
+        </div>
         <div id="results" style="margin-bottom:4rem"></div>
       </div>`,
 
@@ -418,6 +425,8 @@
         const meta = root.querySelector('#result-meta');
         const input = root.querySelector('#shop-search');
         const sort = root.querySelector('#shop-sort');
+        const budget = root.querySelector('#shop-budget');
+        const stock = root.querySelector('#shop-stock');
         const reset = root.querySelector('.filter-reset');
         const selects = root.querySelectorAll('[data-select]');
         // Use the same options for desktop buttons and the mobile native pickers.
@@ -437,30 +446,85 @@
           history.replaceState(null, '', '#/shop' + (qs.toString() ? '?' + qs : ''));
           root.querySelectorAll('[data-filter]').forEach((b) => b.setAttribute('aria-pressed', String(pressed(b.dataset.filter, b.dataset.val))));
           selects.forEach(select => { select.value = st[select.dataset.select] || ''; });
+          budget.value = st.budget;
+          stock.checked = !!st.inStock;
           reset.hidden = !qs.toString();
           const cat = UL.db.categories.find((c) => c.slug === st.cat);
           const occ = occasions.find(o => o.slug === st.occ) || UL.db.occasions.find((o) => o.slug === st.occ);
           root.querySelector('#shop-title').textContent = cat ? cat.name : occ ? `${occ.name} gifts` : 'Shop gifts';
+          root.querySelector('#shop-sub').classList.toggle('generic', !cat && !occ);
           root.querySelector('#shop-sub').textContent = cat ? cat.description || '' : occ ? occ.blurb : 'Cute, thoughtful and ready to be unboxed.';
         };
 
+        let page = 0;
+        const shown = new Set();
+        function showCount() {
+          meta.textContent = `Showing ${shown.size} gift${shown.size === 1 ? '' : 's'}`;
+        }
+        async function more(button) {
+          if (button.disabled || !button.isConnected) return;
+          const id = ++reqId;
+          button.disabled = true;
+          button.textContent = 'Loading…';
+          try {
+            const next = await UL.api.shopPage(st, page + 1);
+            if (id !== reqId || !button.isConnected) return;
+            const grid = out.querySelector('.grid-products');
+            const offset = grid.children.length;
+            const fresh = next.items.filter(p => {
+              if (shown.has(p._id)) return false;
+              shown.add(p._id);
+              return true;
+            });
+            grid.insertAdjacentHTML('beforeend', fresh.map(P.productCard).join(''));
+            page++;
+            showCount();
+            UL.initReveal();
+            button.disabled = false;
+            button.textContent = 'Show more gifts';
+            const first = grid.children[offset]?.querySelector('a');
+            if (first) first.focus();
+            if (page >= next.pages) {
+              button.parentElement.remove();
+              if (!first) meta.focus();
+            } else if (!first) button.focus();
+          } catch {
+            if (id !== reqId || !button.isConnected) return;
+            meta.textContent = 'Couldn’t load the next gifts. Your results are still here.';
+            button.disabled = false;
+            button.textContent = 'Retry loading more';
+            button.focus();
+          }
+        }
         async function load() {
           if (!out.isConnected) return;
           const id = ++reqId;
+          const problem = UL.searchProblem(st.q);
+          if (problem) {
+            meta.textContent = problem;
+            out.innerHTML = '<button type="button" class="link-btn" data-edit-search>Edit search</button>';
+            return;
+          }
           out.innerHTML = P.skeletonGrid(8);
           meta.textContent = 'Finding gifts…';
           try {
             const early = id === 1 && ctx.earlyRead ? await ctx.earlyRead : null;
             if (early?.error) throw early.error;
-            const list = early ? early.value : await UL.api.listProducts(st);
+            const result = early ? early.value : await UL.api.shopPage(st);
             if (id !== reqId || !out.isConnected) return;
+            const list = result.items;
+            page = 1;
+            shown.clear();
+            list.forEach(p => shown.add(p._id));
             if (!list.length) {
               meta.textContent = '0 gifts found';
-              out.innerHTML = P.state({ emoji: '🔍', title: 'No gifts match that yet', text: st.q ? `We couldn’t find anything for “${st.q}”. Try another word, or clear the filters.` : 'Try a different category or occasion.', actions: '<button class="btn btn-primary btn-sm" type="button" data-filter-clear>Clear filters</button><a class="btn btn-ghost btn-sm" href="#/customize">Ask for something custom</a>' });
+              out.innerHTML = P.state({ emoji: '🔍', title: 'No gifts match that yet', text: st.q ? `We couldn’t find anything for “${st.q}”. Try another word, or clear the filters.` : 'Try another price, category or occasion.', actions: '<button class="btn btn-primary btn-sm" type="button" data-filter-clear>Clear filters</button><a class="btn btn-ghost btn-sm" href="#/customize">Ask for something custom</a>' });
               return;
             }
-            meta.textContent = `Showing ${list.length} gift${list.length === 1 ? '' : 's'}`;
+            showCount();
             out.innerHTML = `<div class="grid-products">${list.map(P.productCard).join('')}</div>`;
+            if (result.pages > 1) out.insertAdjacentHTML('beforeend',
+              '<div class="center more-gifts"><button type="button" class="btn btn-soft" data-more-gifts>Show more gifts</button></div>');
             // Make first-row results readable without waiting for staggered animations.
             out.querySelectorAll('.card:nth-child(-n+4)').forEach(card => card.classList.add('in'));
             UL.initReveal();
@@ -472,6 +536,7 @@
         }
 
         function update(changes) {
+          if (!out.isConnected) return;
           const next = { ...st, q: input.value, ...changes };
           if (Object.keys(st).every(key => st[key] === next[key])) return;
           Object.assign(st, next);
@@ -487,6 +552,8 @@
           update();
           input.blur();
         });
+        budget.addEventListener('change', () => update({ budget: budget.value }));
+        stock.addEventListener('change', () => update({ inStock: stock.checked ? 'true' : '' }));
         sort.addEventListener('change', () => update({ sort: sort.value }));
         selects.forEach(select => select.addEventListener('change', () =>
           update({ [select.dataset.select]: select.value })));
@@ -497,11 +564,14 @@
         function clearFilters() {
           input.value = '';
           sort.value = 'featured';
-          update({ cat: '', occ: '', sort: 'featured' });
+          update({ cat: '', occ: '', sort: 'featured', budget: '', inStock: '' });
           sort.focus({ preventScroll: true });
         }
         reset.addEventListener('click', clearFilters);
         out.addEventListener('click', ev => {
+          const button = ev.target.closest('[data-more-gifts]');
+          if (button) void more(button);
+          if (ev.target.closest('[data-edit-search]')) input.focus();
           if (ev.target.closest('[data-retry]')) load();
           if (ev.target.closest('[data-filter-clear]')) clearFilters();
         });
@@ -662,7 +732,7 @@
       <div class="container">${lines.length ? `<div class="cart-layout">
         <div><div class="cart-lines">${lines.map(P.cartLine).join('')}</div><p style="margin-top:1rem"><button class="link-btn" type="button" data-action="clear-cart">Empty the box</button></p></div>
         <aside aria-label="Order summary">${P.totalsBox(t, lines)}</aside></div>`
-        : `<div style="padding:2.5rem 0 4rem">${emptyBox()}<p class="center"><a href="#/customize">Customise a hamper</a></p>${UL.discovery.historyHTML()}</div>`}
+        : `<div style="padding:2.5rem 0 4rem">${emptyBox()}<p class="center"><a href="#/customize">Customise a hamper</a></p>${UL.discovery.starterHTML(true)}</div>`}
       </div>`,
     };
   };
@@ -693,7 +763,9 @@
             <strong>${l.issue ? '—' : UL.formatINR(l.linePaise)}</strong>
           </div>`).join('')}
           ${priceRows(t, lines)}
-          <a class="edit-box" href="#/cart">Edit your box</a>
+          <div class="review-links"><a class="edit-box" href="#/cart">Edit your box</a>
+            <button type="button" class="link-btn" data-return-delivery>Continue checkout</button>
+          </div>
           </details>
         </aside>
         <form class="form-card" data-form="checkout" novalidate>

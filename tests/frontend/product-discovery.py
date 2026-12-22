@@ -25,11 +25,24 @@ def check(browser, width, height):
              for i, name in enumerate(["Pink Tulip Bouquet", "Pearl Tulip", "Sold Tulip", "Rose Box"])]
     cart = dict(lines=[], subtotalPaise=0, totalPaise=0, shippingPaise=0, canCheckout=False)
     fail_detail = False
+    fail_more = True
     saved = []
 
     def fixture(route):
+        nonlocal fail_more
         request = route.request
         path = urlsplit(request.url).path
+        query = parse_qs(urlsplit(request.url).query)
+        if path == "/api/products" and "maxPrice" in query:
+            if query["maxPrice"] == ["30000"]:
+                return route.fulfill(json={"items": [], "pagination": {"totalPages": 0}})
+            if query.get("inStock") == ["true"] and query["maxPrice"] == ["50000"]:
+                more = query.get("page") == ["2"]
+                if more and fail_more:
+                    fail_more = False
+                    return route.fulfill(status=503, json={"error": {"message": "Offline"}})
+                return route.fulfill(json={"items": [items[1], items[3]] if more else items[:2],
+                                           "pagination": {"totalPages": 2}})
         if path == "/gifts/gift-0":
             return route.fulfill(content_type="text/html; charset=utf-8", body=gift_html)
         if path.startswith("/preview/"):
@@ -75,8 +88,41 @@ def check(browser, width, height):
           JSON.parse(fs.readFileSync(0, 'utf8')), 'https://local.test'));"""
     ], cwd=PREVIEW.parent, input=json.dumps(items[0]), text=True)
     p.route("**/*", fixture)
+    p.goto("https://local.test/index.html?nosplash#/favourites")
+    p.wait_for_selector(".gift-starters")
+    assert "Sold Tulip" not in p.inner_text(".gift-starters")
+    fits("empty favourites")
+    p.goto("https://local.test/index.html?nosplash#/cart")
+    p.wait_for_selector(".gift-starters")
+    assert p.locator(".gift-starters a").count() == 3
+    fits("empty box")
     p.goto("https://local.test/index.html?nosplash#/shop")
     p.wait_for_selector(".card-title")
+    p.select_option("#shop-budget", "300")
+    p.wait_for_selector("[data-filter-clear]")
+    p.fill("#shop-search", "tulip")
+    assert not p.is_visible("#gift-options")
+    p.fill("#shop-search", "one two three four five six")
+    p.press("#shop-search", "Enter")
+    p.click("[data-edit-search]")
+    assert p.locator("#shop-search:focus").count() == 1
+    p.fill("#shop-search", "")
+    p.select_option("#shop-budget", "500")
+    p.check("#shop-stock")
+    p.wait_for_selector("[data-more-gifts]")
+    p.reload()
+    p.wait_for_selector("[data-more-gifts]")
+    assert p.input_value("#shop-budget") == "500" and p.is_checked("#shop-stock")
+    p.click("[data-more-gifts]")
+    p.wait_for_selector('button:text("Retry loading more")')
+    assert p.locator("#results .card").count() == 2
+    p.click("[data-more-gifts]")
+    p.wait_for_selector("#results .card:nth-child(3)")
+    assert p.locator("#results .card-title").all_text_contents() == ["Pink Tulip Bouquet", "Pearl Tulip", "Rose Box"]
+    assert not p.is_visible("[data-more-gifts]")
+    fits("shop pages")
+    p.click(".filter-reset")
+    p.wait_for_selector("#results .card:nth-child(4)")
     p.fill("#shop-search", "Tulip")
     options = p.locator("#gift-options [role=option]")
     assert options.count() == 2

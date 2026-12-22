@@ -21,7 +21,7 @@ function fixture(storage = {}) {
     on: (name, fn) => { events[name] = fn; } };
   vm.runInNewContext(readFileSync(join(__dirname, '../../preview/js/discovery.js'), 'utf8'),
     { window: { UL }, sessionStorage: storage });
-  return { ...UL.discovery, products, events };
+  return { ...UL.discovery, products, events, UL };
 }
 const ids = items => Array.from(items, p => p._id);
 
@@ -61,4 +61,35 @@ it('keeps a bounded in-memory history when storage is blocked', () => {
   assert.deepEqual(ids(recent()), ['e', 'd', 'c', 'b']);
   clear();
   assert.equal(recent().length, 0);
+});
+
+it('respects the budget ceiling, including exact paise, in suggestions', () => {
+  const { suggest, products } = fixture();
+  products[0].pricePaise = 30000;
+  products[1].pricePaise = 30001;
+  assert.deepEqual(ids(suggest('pink', { budget: '300' })), []);
+  assert.deepEqual(ids(suggest('gift', { budget: '300' })), ['a', 'e']);
+});
+
+it('personalises empty states with available favourites and skips gifts in the box', () => {
+  const { starterPicks, record, related, products, UL } = fixture();
+  UL.wish = { has: id => ['b', 'f', 'g'].includes(id) };
+  UL.cart = { qtyOf: id => id === 'd' ? 1 : 0 };
+  record('d');
+  record('c');
+  assert.deepEqual(ids(starterPicks(true).items), ['b']);
+  assert.deepEqual(ids(starterPicks(false).items), ['c']);
+  assert.deepEqual(ids(related(products[0])), ['c', 'e', 'b']);
+  UL.catalogue = { refreshError: 'Offline' };
+  assert.deepEqual(ids(starterPicks(true).items), []);
+  assert.deepEqual(ids(related(products[0])), []);
+});
+
+it('mixes categories and uses saved categories to rank equally relevant alternatives', () => {
+  const { starterPicks, related, products, UL } = fixture();
+  products[3].categorySlug = 'cards';
+  products[1].pricePaise = 200000;
+  UL.wish = { has: id => id === 'b' };
+  assert.deepEqual(ids(starterPicks(false).items), ['a', 'd', 'b']);
+  assert.deepEqual(ids(related(products[0])), ['c', 'e', 'b', 'd']);
 });

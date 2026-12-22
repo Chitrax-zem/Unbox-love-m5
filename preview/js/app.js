@@ -54,8 +54,8 @@
   function readRoute() {
     const { path, query } = parseHash();
     let request;
-    if (path === '/shop' && (query.q || query.cat || query.occ || (query.sort && query.sort !== 'featured'))) {
-      request = UL.api.listProducts({ ...query, sort: query.sort || 'featured' });
+    if (path === '/shop' && (query.q || query.cat || query.occ || query.budget || query.inStock || (query.sort && query.sort !== 'featured'))) {
+      request = UL.api.shopPage(query);
     } else if (/^\/product\/[^/]+\/?$/.test(path)) {
       try { request = UL.api.getProduct(decodeURIComponent(path.split('/')[2])); }
       catch (_) { return null; }
@@ -186,6 +186,10 @@
     else if (path === '/customize') key = 'customize';
     else if (path === '/about') key = 'about';
     else if (path === '/contact') key = 'contact';
+    document.querySelectorAll('#mobile-nav a').forEach(link => {
+      if (link.hash === location.hash) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    });
     const a = document.querySelector(`.nav a[data-nav="${key}"]`);
     if (a) a.setAttribute('aria-current', 'page');
   }
@@ -419,6 +423,8 @@
     'drawer-close'() { UL.drawer.close(); },
     'menu-toggle'() {
       if (mobileNav.classList.contains('open')) return closeMobileNav();
+      const { path, query } = parseHash();
+      markNav(path, query);
       mobileNav.classList.add('open');
       mobileNav.scrollTop = 0;
       burger.setAttribute('aria-expanded', 'true');
