@@ -77,7 +77,8 @@ export async function listIssues() {
   if (params.has('failed')) throw Error('Fixture unavailable');
   return result({items:[]});
 }
-export const getAnyOrder = async () => result({order});
+export const getAnyOrder = async () => result({order:params.has('packing')
+  ? {...order, status:'processing', allowedTransitions:['shipped','cancelled']} : order});
 `;
 build({
   stdin: {contents: pages, resolveDir: process.cwd(), loader:'jsx'},

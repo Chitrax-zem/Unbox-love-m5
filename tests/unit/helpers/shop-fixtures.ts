@@ -334,10 +334,11 @@ export function memoryShopRepo(opts: { jitter?: boolean } = {}) {
       return 'released';
     },
 
-    async transitionOrder({ orderId, from, to, note, now }) {
+    async transitionOrder({ orderId, from, to, shipment, note, now }) {
       await jitter();
       const o = orders.get(orderId);
       if (!o || !from.includes(o.status)) return null;
+      if (to === 'shipped' && shipment) o.shipment = shipment;
       o.status = to as OrderStatus; o.updatedAt = now;
       if (to === 'cancelled' && o.paymentStatus === 'paid') { o.refundRequired = true; o.refundStatus = 'pending'; o.restockStatus = 'pending_approval'; }
       o.history.push({ status: to, at: now, by: 'owner', note });

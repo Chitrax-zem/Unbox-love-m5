@@ -361,9 +361,10 @@
     async remove(el) { const r = await UL.cart.remove(el.dataset.key); UL.toast(r.ok ? 'Removed from your box' : r.reason, r.ok ? 'info' : 'error'); },
     async 'clear-cart'() { const r = await UL.cart.clear(); UL.toast(r.ok ? 'Your box is empty' : r.reason, r.ok ? 'info' : 'error'); },
     async 'copy-number'(el) {
+      const label = el.dataset.tracking ? 'Tracking number' : 'Order number';
       try {
         await navigator.clipboard.writeText(el.dataset.number);
-        UL.toast('Order number copied', 'info');
+        UL.toast(label + ' copied', 'info');
       } catch {
         const range = document.createRange();
         el.textContent = el.dataset.number;
@@ -371,7 +372,7 @@
         const selection = window.getSelection();
         selection.removeAllRanges();
         selection.addRange(range);
-        UL.toast('Select Copy to save the order number.', 'info');
+        UL.toast('Select Copy to save the ' + label.toLowerCase() + '.', 'info');
       }
     },
     async 'refresh-order'(el) {

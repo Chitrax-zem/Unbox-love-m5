@@ -1,6 +1,7 @@
 'use client';
 import { useRouter } from 'next/navigation';
 import { useState, useTransition, type FormEvent } from 'react';
+import { carriers, shipmentInfo, waybillPattern, type Shipment } from '@/lib/shop/shipment';
 import { adminFetch } from './api';
 import { ConfirmDialog } from './ConfirmDialog';
 
@@ -10,6 +11,8 @@ const label = (s: string) => s.replace(/_/g, ' ');
 export function OrderStatusForm({ csrfToken, orderId, number, current, allowed }: Props) {
   const router = useRouter();
   const [next, setNext] = useState('');
+  const [carrier, setCarrier] = useState<Shipment['carrier'] | ''>('');
+  const [waybill, setWaybill] = useState('');
   const [note, setNote] = useState('');
   const [review, setReview] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -20,21 +23,31 @@ export function OrderStatusForm({ csrfToken, orderId, number, current, allowed }
   const locked = busy || refreshing || stale;
   const cancelling = next === 'cancelled';
 
+  const shipping = next === 'shipped';
+  const shipment = shipping && carrier ? { carrier, waybill: waybill.trim() } : undefined;
+
   function check(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (shipping && (carrier || waybill.trim()) && !shipmentInfo(shipment)) {
+      setError('Choose a courier and enter a tracking number of 4–40 letters, numbers or hyphens.');
+      return;
+    }
+    setError('');
     if (!locked && allowed.includes(next)) setReview(true);
   }
 
   async function save() {
     if (locked || !review || !allowed.includes(next)) return;
     setBusy(true);
-    const res = await adminFetch<unknown>(csrfToken, 'PATCH', `/api/admin/orders/${orderId}`, { status: next, note: note.trim() });
+    const res = await adminFetch<unknown>(csrfToken, 'PATCH', `/api/admin/orders/${orderId}`, { status: next, note: note.trim(), shipment });
     setBusy(false);
     setReview(false);
     if (res.ok) {
       setError('');
       setNext('');
       setNote('');
+      setCarrier('');
+      setWaybill('');
       startRefresh(() => router.refresh());
     } else {
       setStale(res.status === 409);
@@ -50,6 +63,21 @@ export function OrderStatusForm({ csrfToken, orderId, number, current, allowed }
           {allowed.map(s => <option key={s} value={s}>{label(s)}</option>)}
         </select>
       </label>
+      {shipping && (
+        <>
+          <label className="adm-field"><span>Courier (optional)</span>
+            <select name="carrier" value={carrier} disabled={locked} onChange={e => setCarrier(e.target.value as typeof carrier)}>
+              <option value="">No tracking details</option>
+              {carriers.map(c => <option key={c}>{c}</option>)}
+            </select>
+          </label>
+          <label className="adm-field"><span>Tracking number</span>
+            <input name="waybill" autoComplete="off" value={waybill} disabled={locked} maxLength={40}
+              onChange={e => setWaybill(e.target.value)} aria-invalid={!!waybill && !waybillPattern.test(waybill.trim())} />
+            <small className="adm-hint">Customers can see this number. For unlisted couriers, choose Other to share the number only.</small>
+          </label>
+        </>
+      )}
       <label className="adm-field"><span>Internal note (optional)</span>
         <input name="note" maxLength={200} disabled={locked} value={note} onChange={e => setNote(e.target.value)} />
       </label>
@@ -60,6 +88,7 @@ export function OrderStatusForm({ csrfToken, orderId, number, current, allowed }
         confirmLabel={cancelling ? 'Cancel order' : 'Save status'} danger={cancelling} busy={busy}
         onCancel={() => setReview(false)} onConfirm={save}>
         <p>Change <strong>{number}</strong> from <strong>{label(current)}</strong> to <strong>{label(next)}</strong>?</p>
+        {shipping && <p>{shipment ? `Customer tracking · ${shipment.carrier} · ${shipment.waybill}` : 'Shipping without tracking details.'}</p>}
         {note.trim() && <p>{note.trim()}</p>}
         {cancelling && <p className="adm-alert adm-alert--warn">Cancellation is final. You must handle the refund and approve any restock separately.</p>}
       </ConfirmDialog>

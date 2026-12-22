@@ -41,6 +41,8 @@ def check(browser, width, height):
 
     orders = [order(i, status) for i, status in enumerate(
         ['shipped', 'pending_payment', 'cancelled', 'expired', 'processing', 'confirmed'] + ['delivered'] * 5)]
+    orders[0]['shipment'] = dict(carrier='Delhivery', waybill='1234567890', url='https://www.delhivery.com/tracking')
+    orders[4]['shipment'] = dict(carrier='Other', waybill='ABC12345', url='https://example.test/')
     fail_history = True
     fail_saved = False
 
@@ -94,6 +96,8 @@ def check(browser, width, height):
     expect(page.locator('#order-count')).to_have_text('11')
     expect(page.locator('.verified-email')).to_have_text('Email verified')
     expect(page.locator('.order-row')).to_have_count(10)
+    expect(page.locator('.order-row').first).to_contain_text('Tracking available')
+    expect(page.locator('.order-row').nth(2)).to_contain_text('Refund pending')
     fits()
     page.click('.order-pages a')
     expect(page.locator('.order-row')).to_have_count(1)
@@ -104,11 +108,21 @@ def check(browser, width, height):
     page.click('.order-pages a')
     page.click('.order-row')
     expect(page.locator('.order-progress li')).to_have_count(4)
+    expect(page.locator('.shipment-card a')).to_have_attribute('href', 'https://www.delhivery.com/tracking')
+    expect(page.locator('.shipment-card strong')).to_have_text('1234567890')
+    page.click('[data-tracking]')
+    expect(page.locator('.shipment-card')).to_contain_text('1234567890')
     expect(page.locator('.order-progress')).not_to_contain_text('Delivered')
     fits()
     orders[0] = order(0, 'delivered')
     page.click('[data-action=refresh-order]')
     expect(page.locator('.order-progress [aria-current=step]')).to_contain_text('Delivered')
+    expect(page.locator('.shipment-card')).to_have_count(0)
+    orders[0]['shipment'] = dict(carrier='Other', waybill='A' * 40, url='javascript:alert(1)')
+    page.click('[data-action=refresh-order]')
+    expect(page.locator('.shipment-card strong')).to_have_text('A' * 40)
+    expect(page.locator('.shipment-card a')).to_have_count(0)
+    fits()
     go('#/order/1')
     expect(page.locator('[data-action=pay-order]')).to_be_visible()
     expect(page.locator('.order-progress')).not_to_contain_text("Confirmed")
@@ -120,6 +134,9 @@ def check(browser, width, height):
     expect(page.locator('.order-progress [aria-current=step]')).to_contain_text('Expired')
     expect(page.locator('.order-progress')).not_to_contain_text('Shipped')
     expect(page.locator('[data-action=pay-order]')).to_have_count(0)
+    go('#/order/4')
+    expect(page.locator('.order-progress [aria-current=step]')).to_contain_text('Being prepared')
+    expect(page.locator('.shipment-card')).to_have_count(0)
     go('#/track')
     for value, result in [(' test0010 ', 'UL-TEST0010'), ('ul-nosuch99', 'No order with that number')]:
         page.fill('#f-orderNumber', value)

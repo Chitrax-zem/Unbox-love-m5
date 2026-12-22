@@ -1,4 +1,9 @@
 import 'server-only';
+import { after } from 'next/server';
+import { usesPreviewDatabase } from '@/lib/db-target';
+import { withOrderNotifications } from '@/lib/shop/order-notifications';
+import { serverOtpEmail } from '../auth/otp-email';
+import { getEnv } from '../env';
 import { parseCronSecret, parseShippingFee, resolveRazorpay } from '@/lib/shop/env';
 import type { ShopDeps } from '@/lib/shop/types';
 import { getAuthDeps } from '../auth';
@@ -36,7 +41,16 @@ export async function getShopDeps(): Promise<ShopDeps> {
   const rzp = resolveRazorpay(process.env);
   if (!rzp.config) console.warn('[shop] payments not configured:', rzp.problems.map((p) => `${p.name} ${p.reason}`).join('; ')); // names + fixed reasons only, never values
   const cron = parseCronSecret(process.env);
-  return { auth, repo: mongoShopRepo, razorpay: rzp.config, cronSecret: cron.ok ? cron.secret : null, shippingFeePaise: ship.paise };
+  let repo = mongoShopRepo;
+  // Separate opt-in per deploy context. Use the same transport rules as verification,
+  // but separate diagnostics and no new credentials. Never log a customer's details.
+  if (process.env.ORDER_EMAILS_ENABLED === 'true') {
+    const report = (label: string) => console.info('[order-email]', label);
+    const email = serverOtpEmail(process.env, usesPreviewDatabase(getEnv()), report);
+    if (!email) report('unconfigured');
+    repo = withOrderNotifications(mongoShopRepo, email, work => after(work), report);
+  }
+  return { auth, repo, razorpay: rzp.config, cronSecret: cron.ok ? cron.secret : null, shippingFeePaise: ship.paise };
 }
 
 /** For the expiry CLI script: needs only the database and the shop repo (no auth, no Razorpay). */

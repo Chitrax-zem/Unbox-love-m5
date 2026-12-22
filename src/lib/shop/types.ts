@@ -1,4 +1,5 @@
 /** Records, the repository contract and the dependency bundle for cart / checkout / orders / payments. */
+import type { Shipment } from './shipment';
 import type { AuthDeps } from '../auth/types';
 import type { OrderStatus, PaymentStatus, StockState } from './constants';
 import type { RazorpayConfig } from './env';
@@ -20,6 +21,7 @@ export type HistoryBy = 'customer' | 'system' | 'payment' | 'owner';
 export type HistoryEntry = { status: OrderStatus; at: Date; by: HistoryBy; note: string };
 
 export type OrderRecord = {
+  shipment?: Shipment | null;
   id: string;
   orderNumber: string;
   userId: string;
@@ -180,7 +182,7 @@ export interface ShopRepo {
    */
   releaseReservation(input: { orderId: string; reason: ReleaseReason; now: Date; allowAmbiguous?: boolean; expectedPaymentInitAt?: Date; expirySnapshot?: Pick<OrderRecord, 'id' | 'razorpayOrderId' | 'paymentInitAt' | 'paymentInitAmbiguous' | 'paymentStatus'> }): Promise<ReleaseResult>;
   // ---- owner
-  transitionOrder(input: { orderId: string; from: OrderStatus[]; to: OrderStatus; note: string; now: Date }): Promise<OrderRecord | null>;
+  transitionOrder(input: { orderId: string; from: OrderStatus[]; to: OrderStatus; shipment?: Shipment; note: string; now: Date }): Promise<OrderRecord | null>;
   approveOrderRestock(input: { orderId: string; ownerId: string; note: string; now: Date }): Promise<OrderRecord | null>;
   recordOrderRefund(input: { orderId: string; ownerId: string; reference: string; note: string; now: Date; expectedPaymentId: string; expectedAmountPaise: number }): Promise<OrderRecord | null>;
 }

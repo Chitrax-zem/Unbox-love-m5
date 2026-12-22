@@ -132,7 +132,33 @@
     return `<span class="order-chip ${tone}">${e(STATUS[o.status] || o.status)}</span>`;
   };
 
+  function orderUpdate(o) {
+    if (o.refund?.status === 'pending') return 'Refund pending';
+    if (o.refund?.status === 'recorded') return 'Refund recorded';
+    if (o.refund?.status === 'review_required') return 'Refund under review';
+    if (o.status === 'shipped' && o.shipment) return 'Tracking available';
+    if (o.canResumePayment) return 'Complete payment';
+    return '';
+  }
+
+  function shipmentCard(o) {
+    const s = o.shipment;
+    if (!s || !['shipped', 'delivered'].includes(o.status)) return '';
+    const link = ['https://www.delhivery.com/tracking', 'https://www.bluedart.com/how-to-track',
+      'https://www.dtdc.com/track-your-shipment/', 'https://www.indiapost.gov.in/'].includes(s.url);
+    return `<section class="shipment-card" aria-labelledby="tracking-title">
+      <h2 id="tracking-title">${UL.icon('truck')} Parcel tracking</h2>
+      <div class="meta">${s.carrier === 'Other' ? '' : e(s.carrier) + ' · '}Tracking number</div>
+      <div class="shipment-id"><strong>${e(s.waybill)}</strong>
+        <button class="link-btn" type="button" data-action="copy-number" data-tracking="yes" data-number="${e(s.waybill)}">Copy tracking number</button>
+      </div>
+      ${link ? `<p>Enter this number on the courier’s site to see the latest scans.</p>
+        <a class="btn btn-primary btn-sm" href="${e(s.url)}" target="_blank" rel="noopener noreferrer">Track with ${e(s.carrier)} ↗</a>` : ''}
+    </section>`;
+  }
+
   function orderRow(o, page) {
+    const update = orderUpdate(o);
     const first = o.items[0];
     const count = o.items.reduce((sum, item) => sum + item.quantity, 0);
     return `<a class="line order-row" href="#/order/${encodeURIComponent(o.id)}${page > 1 ? '?page=' + page : ''}">
@@ -141,6 +167,7 @@
         <div class="meta">${e(o.orderNumber)} · ${when(o.createdAt)}</div>
         <h3>${e(first?.name || 'Gift box')}${o.items.length > 1 ? ' + ' + (o.items.length - 1) + ' more' : ''}</h3>
         <div class="order-flags">${statusChip(o)} <span>${e(PAY[o.paymentStatus] || o.paymentStatus)}</span></div>
+        ${update ? `<strong class="order-update">${e(update)}</strong>` : ''}
       </div>
       <div class="order-value"><strong>${UL.formatINR(o.totalPaise)}</strong>
         <span>${count} ${count === 1 ? 'item' : 'items'}</span><span>View order →</span></div>
@@ -258,6 +285,7 @@
         </div>
         <div class="checkout-layout">
         <div class="order-items">
+          ${shipmentCard(o)}
           ${progress(o)}
           <h2>Gifts in this order</h2>
           <div class="cart-lines">${o.items.map((i) => `<div class="line"><div class="line-img">${UL.artFor({ images: [i.image], name: i.name }, null, 'thumb')}</div><div><h3>${e(i.name)}</h3><div class="meta">${UL.formatINR(i.unitPricePaise)} × ${i.quantity}</div></div><div class="line-side"><div class="line-total">${UL.formatINR(i.lineTotalPaise)}</div></div></div>`).join('')}</div>

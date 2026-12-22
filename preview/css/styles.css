@@ -905,3 +905,13 @@ table.t { width: 100%; border-collapse: collapse; font-size: .92rem; min-width: 
   .checkout-layout .mini-line strong { align-self: start; }
   .checkout-layout summary { min-height: 44px; }
 }
+
+/* Shipment details are scoped to the signed-in order page. */
+.order-update { color: var(--maroon); font-size: .88rem; }
+.shipment-card { background: var(--blush); border-radius: var(--radius); border: 1px solid var(--pink); padding: 1.15rem; margin-bottom: 1rem; overflow-wrap: anywhere; }
+.shipment-card h2 { display: flex; align-items: center; gap: .55rem; margin: 0 0 .65rem; font-size: 1.4rem; }
+.shipment-card h2 svg { width: 1.4rem; height: 1.4rem; }
+.shipment-card p { margin: .6rem 0; font-size: .94rem; }
+.shipment-id { display: flex; align-items: center; gap: .3rem 1rem; flex-wrap: wrap; }
+.shipment-id strong { font-variant-numeric: tabular-nums; letter-spacing: .05em; min-width: 0; user-select: all; }
+.shipment-id button, .shipment-card .btn { min-height: 44px; }

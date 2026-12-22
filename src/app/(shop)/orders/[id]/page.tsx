@@ -54,6 +54,12 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
       </div>
       <div className="sh-card">
         <h2>Delivery</h2>
+        {o.shipment && (
+          <div className="sh-alert" style={{ overflowWrap: 'anywhere' }}>
+            <strong>Tracking number {o.shipment.waybill}</strong>
+            {o.shipment.url && <p>Enter this number on the <a href={o.shipment.url} target="_blank" rel="noopener noreferrer">{o.shipment.carrier} tracking page ↗</a>.</p>}
+          </div>
+        )}
         <p>{o.customer.name} · {o.customer.phone}<br />{o.address.line1}{o.address.line2 ? `, ${o.address.line2}` : ''}<br />{o.address.city}, {o.address.state} {o.address.pincode}</p>
       </div>
       {o.refund.status !== 'not_required' ? (
@@ -74,7 +80,12 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
       ) : null}
       <div className="sh-card">
         <h2>Progress</h2>
-        <ul className="sh-lines">{o.history.map((h, n) => <li key={n} className="sh-line" style={{ gridTemplateColumns: '1fr auto' }}><Badge value={h.status} /><span className="sh-muted sh-small">{when(h.at)}</span></li>)}</ul>
+        <ol className="sh-lines">{o.history.map((h, n) => (
+          <li key={n} className="sh-line" aria-current={n === o.history.length - 1 ? 'step' : undefined}
+            style={{ gridTemplateColumns: 'auto 1fr', borderLeft: '3px solid var(--pink, #f6c1cc)', paddingLeft: '1rem' }}>
+            <Badge value={h.status} /><time className="sh-muted sh-small" dateTime={h.at}>{when(h.at)}</time>
+          </li>
+        ))}</ol>
       </div>
     </>
   );

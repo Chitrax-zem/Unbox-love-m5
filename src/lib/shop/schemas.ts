@@ -1,4 +1,5 @@
 /** Zod input schemas for the shop. All strict: unknown keys (a client-sent price, total, status...) are rejected, never ignored. */
+import { carriers, waybillPattern } from './shipment';
 import { z } from 'zod/v4';
 import { isObjectIdString, problemsFrom, type Problem } from '../catalogue/schemas';
 import { ADMIN_ORDERS_PAGE_SIZE, IDEMPOTENCY_KEY_RE, INDIAN_STATES, MAX_LINE_QTY, MAX_ORDERS_PAGE_SIZE, ORDER_STATUSES, ORDERS_PAGE_SIZE, PAYMENT_STATUSES, type OrderStatus, type PaymentStatus } from './constants';
@@ -56,8 +57,13 @@ export const parseVerifyPayment = (d: unknown) => run(z.object({
 
 export const parseStatusUpdate = (d: unknown) => run(z.object({
   status: z.enum(ORDER_STATUSES, 'is not a valid status'),
+  shipment: z.object({
+    carrier: z.enum(carriers),
+    waybill: z.string().trim().regex(waybillPattern, 'Use 4–40 letters, numbers or hyphens.'),
+  }).strict().optional(),
   note: text('note', 0, 200).optional().default(''),
-}).strict(), d);
+}).strict().refine(v => !v.shipment || v.status === 'shipped',
+  { path: ['shipment'], message: 'Tracking can only be added when shipping an order.' }), d);
 
 const intParam = (v: string | null, def: number, min: number, max: number): number | null => {
   if (v === null) return def;

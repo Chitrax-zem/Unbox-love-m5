@@ -162,6 +162,21 @@ def check(browser, bundle, width, height):
     p.get_by_text('Save status').click()
     p.wait_for_function('window.refreshed')
     assert len(writes) == 3 and writes[-1] == ('/api/admin/orders/one', {'status':'processing','note':'Packed'})
+    visit('/orders/one?packing')
+    p.select_option('select[name=status]', 'shipped')
+    p.select_option('select[name=carrier]', 'Delhivery')
+    p.fill('[name=waybill]', '123')
+    p.get_by_text('Review change').click()
+    expect(p.locator('.adm-form [role=alert]')).to_contain_text('tracking number')
+    assert len(writes) == 3
+    p.fill('[name=waybill]', '1234567890')
+    fits()
+    p.get_by_text('Review change').click()
+    expect(p.locator('dialog[open]')).to_contain_text('Delhivery · 1234567890')
+    p.get_by_text('Save status').click()
+    p.wait_for_function('window.refreshed')
+    assert len(writes) == 4 and writes[-1] == ('/api/admin/orders/one', {
+        'status': 'shipped', 'note': '', 'shipment': {'carrier': 'Delhivery', 'waybill': '1234567890'}})
     assert not errors, errors
     p.close()
     print(f'PASS owner dashboard {width}x{height}', flush=True)

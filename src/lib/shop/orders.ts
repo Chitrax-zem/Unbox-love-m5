@@ -1,3 +1,4 @@
+import { shipmentInfo } from './shipment';
 import { checkRefundEvidence, type RefundEvidenceReader } from './refund-evidence';
 /** Order reads (customer and owner), DTOs, and the owner's status transitions. */
 import { ADMIN_TRANSITIONS, type OrderStatus } from './constants';
@@ -13,6 +14,7 @@ export type CustomerRefund = {
 };
 
 export type CustomerOrder = {
+  shipment?: ReturnType<typeof shipmentInfo>;
   refund: CustomerRefund;
   id: string; orderNumber: string; status: OrderStatus; paymentStatus: OrderRecord['paymentStatus'];
   items: OrderItem[]; subtotalPaise: number; shippingPaise: number; totalPaise: number;
@@ -90,6 +92,7 @@ function customerRefund(o: OrderRecord): CustomerRefund {
 
 export function toCustomerOrder(o: OrderRecord, now: Date): CustomerOrder {
   return {
+    ...(o.status === 'shipped' || o.status === 'delivered' ? { shipment: shipmentInfo(o.shipment) } : {}),
     refund: customerRefund(o), id: o.id, orderNumber: o.orderNumber, status: o.status, paymentStatus: o.paymentStatus, items: o.items,
     subtotalPaise: o.subtotalPaise, shippingPaise: o.shippingPaise, totalPaise: o.totalPaise,
     customer: { name: o.customer.name, phone: o.customer.phone }, address: o.address,
@@ -156,7 +159,7 @@ export async function updateOrderStatus(ctx: OrdersCtx, rawId: string, input: un
   if (p.value.status === 'cancelled' && current.paymentStatus !== 'paid') {
     return conflict('paid_order_required', 'Only a paid order can be cancelled through this owner workflow.');
   }
-  const updated = await ctx.repo.transitionOrder({ orderId: id, from: [current.status], to: p.value.status, note: p.value.note, now });
+  const updated = await ctx.repo.transitionOrder({ orderId: id, from: [current.status], to: p.value.status, shipment: p.value.shipment, note: p.value.note, now });
   if (!updated) return conflict('order_changed', 'This order was changed by someone else. Reload and try again.');
   return done({ order: toAdminOrder(updated, now) });
 }

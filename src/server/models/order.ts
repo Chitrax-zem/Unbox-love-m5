@@ -38,6 +38,10 @@ const orderSchema = new Schema(
     subtotalPaise: { type: Number, required: true, min: 0, validate: whole },
     shippingPaise: { type: Number, required: true, min: 0, validate: whole },
     totalPaise: { type: Number, required: true, min: 0, validate: whole },
+    shipment: {
+      type: new Schema({ carrier: { type: String, required: true }, waybill: { type: String, required: true } }, { _id: false }),
+      default: undefined,
+    },
     customer: {
       name: { type: String, required: true }, phone: { type: String, required: true }, email: { type: String, required: true },
     },

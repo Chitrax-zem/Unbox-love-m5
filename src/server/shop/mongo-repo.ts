@@ -127,6 +127,7 @@ function toOrder(d: Lean): OrderRecord {
 
     subtotalPaise: d.subtotalPaise, shippingPaise: d.shippingPaise, totalPaise: d.totalPaise,
 
+    shipment: d.shipment ?? null,
     customer: { name: d.customer?.name ?? '', phone: d.customer?.phone ?? '', email: d.customer?.email ?? '' },
 
     address: { line1: d.address?.line1 ?? '', line2: d.address?.line2 ?? '', city: d.address?.city ?? '', state: d.address?.state ?? '', pincode: d.address?.pincode ?? '' } satisfies Address,
@@ -951,7 +952,7 @@ export const mongoShopRepo: ShopRepo = {
 
   // ------------------------------------------------------------------ owner
 
-  async transitionOrder({ orderId, from, to, note, now }) {
+  async transitionOrder({ orderId, from, to, shipment, note, now }) {
 
     // Paid cancellations create two independent owner tasks. No stock or money moves here.
 
@@ -959,7 +960,7 @@ export const mongoShopRepo: ShopRepo = {
 
       ? { status: to, refundRequired: true, refundStatus: 'pending' as const, restockStatus: 'pending_approval' as const }
 
-      : { status: to };
+      : { status: to, ...(to === 'shipped' && shipment ? { shipment } : {}) };
 
     const doc = (await Order.findOneAndUpdate(
 
