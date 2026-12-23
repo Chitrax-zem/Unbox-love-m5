@@ -32,6 +32,9 @@ export default async function InventoryPage({ searchParams }: { searchParams: Se
       {header}
       <CatalogueFilters base="/admin/inventory" params={params} categories={categories} total={pagination.total} />
 
+      {params.get('stock') === 'restock' && items.length > 0 && (
+        <p className="adm-hint">Lowest stock first. Quantities below show how many more units would clear each alert.</p>
+      )}
       {items.length === 0 ? (
         <EmptyState title={filtered ? 'Nothing matches' : 'No products yet'} text={filtered ? 'Try different filters.' : 'Add a product to start tracking its stock.'} action={filtered ? <Link className="adm-btn adm-btn--ghost" href="/admin/inventory">Clear filters</Link> : <Link className="adm-btn adm-btn--primary" href="/admin/products/new">+ Add product</Link>} />
       ) : (
@@ -43,7 +46,9 @@ export default async function InventoryPage({ searchParams }: { searchParams: Se
                 <tr key={p.id}>
                   <td data-label="Image"><Thumb url={p.images[0]?.url} alt={p.images[0]?.alt} /></td>
                   <td data-label="Product"><div className="adm-product-cell"><Link href={`/admin/products/${p.id}`} className="adm-strong">{p.name}</Link><code>{p.sku}</code></div></td>
-                  <td data-label="Stock level"><span><strong>{p.stock}</strong> <StockBadge status={p.stockStatus} /></span></td>
+                  <td data-label="Stock level"><span><strong>{p.stock}</strong> <StockBadge status={p.stockStatus} />
+                    {params.get('stock') === 'restock' && <small className="adm-gap">+{LOW_STOCK_THRESHOLD + 1 - p.stock} to clear alert</small>}
+                  </span></td>
                   <td data-label="Status"><StatusBadge status={p.status} /></td>
                   <td data-label="Update stock"><StockEditor key={p.stock} csrfToken={g.csrfToken} id={p.id} name={p.name} stock={p.stock} /></td>
                   <td data-label="Last updated" className="adm-small">{when(p.updatedAt)}</td>

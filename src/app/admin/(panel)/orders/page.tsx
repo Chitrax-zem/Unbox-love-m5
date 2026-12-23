@@ -35,7 +35,7 @@ export default async function AdminOrdersPage({ searchParams }: { searchParams: 
   }
   if (!res.ok) return (<><PageHeader title="Orders" /><div className="adm-alert adm-alert--error" role="alert">{res.message} <Link href="/admin/orders">Clear filters</Link></div></>);
   const { items, pagination } = res.data;
-  const filtered = ['q', 'status', 'paymentStatus', 'refundRequired'].some((k) => params.get(k));
+  const filtered = ['q', 'status', 'paymentStatus', 'refundRequired', 'restockStatus'].some((k) => params.get(k));
 
   return (
     <>
@@ -68,6 +68,13 @@ export default async function AdminOrdersPage({ searchParams }: { searchParams: 
         <label className="adm-field"><span>Status</span><select name="status" defaultValue={params.get('status') ?? ''}><option value="">All</option>{ORDER_STATUSES.map((s) => <option key={s} value={s}>{label(s)}</option>)}</select></label>
         <label className="adm-field"><span>Payment</span><select name="paymentStatus" defaultValue={params.get('paymentStatus') ?? ''}><option value="">All</option>{PAYMENT_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}</select></label>
         <label className="adm-field"><span>Refund needed</span><select name="refundRequired" defaultValue={params.get('refundRequired') ?? ''}><option value="">Any</option><option value="true">Only these</option></select></label>
+        <label className="adm-field"><span>Restock</span>
+          <select name="restockStatus" defaultValue={params.get('restockStatus') ?? ''}>
+            <option value="">Any</option>
+            <option value="pending_approval">Needs approval</option>
+            <option value="restocked">Restocked</option>
+          </select>
+        </label>
         <div className="adm-filters__actions"><button className="adm-btn adm-btn--primary" type="submit">Filter</button>{filtered ? <Link className="adm-btn adm-btn--ghost" href="/admin/orders">Clear</Link> : null}</div>
       </form>
       <QuickFilters base="/admin/orders" params={params} field="status" total={pagination.total} options={[

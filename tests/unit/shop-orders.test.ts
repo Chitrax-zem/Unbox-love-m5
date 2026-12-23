@@ -144,6 +144,12 @@ describe('owner order management', () => {
     assert.deepEqual(await list('paymentStatus=pending'), [pending.id]);
     assert.deepEqual(await list(`q=${pending.orderNumber.toLowerCase()}`), [pending.id]);
     assert.deepEqual(await list('refundRequired=true'), []);
+    assert.deepEqual(await list('restockStatus=pending_approval'), []);
+    assert.equal((await patch(w, paid.id, { status: 'cancelled', note: 'Cancelled before packing' })).status, 200);
+    assert.deepEqual(await list('restockStatus=pending_approval&refundRequired=true'), [paid.id]);
+    assert.deepEqual(await list('restockStatus=pending_approval&status=confirmed'), []);
+    assert.deepEqual(await list('restockStatus=restocked'), []);
+    assert.equal((await h.handleAdminListOrders(w.provider, w.request('/x', { who: 'owner' }), new URLSearchParams('restockStatus=other'))).status, 400);
     assert.equal((await h.handleAdminListOrders(w.provider, w.request('/x', { who: 'owner' }), new URLSearchParams('status=hacked'))).status, 400);
   });
   it('walks confirmed -> processing -> shipped -> delivered, recording every change with a timestamp and the actor', async () => {
@@ -244,6 +250,10 @@ describe('paid cancellation resolution workflow', () => {
     const saved = (await w.mem.repo.findOrder(o.id))!;
     assert.deepEqual([saved.restockStatus, saved.stockState, saved.restockApprovedBy, saved.restockNote], ['restocked', 'released', w.owner.id, 'sealed package returned']);
     assert.ok(saved.restockApprovedAt);
+    for (const status of ['pending_approval', 'restocked']) {
+      const r = await h.handleAdminListOrders(w.provider, w.request('/x', { who: 'owner' }), new URLSearchParams({ restockStatus: status }));
+      assert.deepEqual((r.body as { items: { id: string }[] }).items.map(i => i.id), status === 'restocked' ? [o.id] : []);
+    }
     assert.equal((await request()).status, 409);
     assert.equal(w.mem.stockOf(p.id), 9);
   });

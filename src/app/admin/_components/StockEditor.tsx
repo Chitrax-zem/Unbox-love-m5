@@ -62,6 +62,12 @@ export function StockEditor({ csrfToken, id, name, stock }: { csrfToken: string;
         <button type="submit" className="adm-btn adm-btn--primary adm-btn--sm" disabled={locked || !dirty}>
           {busy || refreshing ? 'Saving…' : 'Review'}
         </button>}
+      {!stale && (dirty || stock > 0) && (
+        <button type="button" className="adm-stock-shortcut" disabled={locked}
+          onClick={() => { setError(''); setValue(dirty ? String(stock) : '0'); }}>
+          {dirty ? 'Reset' : 'Mark sold out'}
+        </button>
+      )}
       {valid && dirty && !error && (
         <span role="status" className="adm-stock-change">{next > stock ? '+' : ''}{next - stock} {Math.abs(next - stock) === 1 ? 'unit' : 'units'}
           {next === 0 ? ' · Sold out' : next <= LOW_STOCK_THRESHOLD ? ' · Low stock' : ''}

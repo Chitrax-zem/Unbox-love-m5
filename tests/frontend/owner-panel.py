@@ -63,11 +63,41 @@ def check(browser, bundle, width, height):
         expect(p.locator('.adm-sales')).to_contain_text('unavailable')
         visit('?empty')
         expect(p.locator('.adm-sales dd').first).to_have_text('₹0')
+        expect(p.locator('.adm-comparison')).to_contain_text('unchanged')
+        expect(p.locator('.adm-comparison')).to_contain_text('—')
+        visit('?days=999')
+        expect(p.locator('#paid-sales')).to_contain_text('30 days')
+        p.get_by_text('90 days', exact=True).click()
+        expect(p.locator('#paid-sales')).to_contain_text('90 days')
     visit('')
     expect(p.locator('.adm-sales dd')).to_have_text(['₹4,398', '2', '4', '₹50'])
     match = p.evaluate('window.salesQuery[0].$match')
     assert match['paymentStatus'] == 'paid' and 'cancelled' not in match['status']['$in']
     assert match['refundRequired'] == {'$ne': True} and 'refunded' in match['refundStatus']['$nin']
+    expect(p.locator('.adm-comparison')).to_contain_text('₹2,199')
+    expect(p.locator('.adm-comparison')).to_contain_text('up ₹898')
+    p.get_by_text('7 days', exact=True).click()
+    expect(p.locator('.adm-sales [aria-current]')).to_have_text('7 days')
+    expect(p.locator('.adm-comparison')).to_contain_text('down ₹502')
+    assert p.evaluate("""() => {
+        const [match, group] = window.salesQuery
+        const date = match.$match.createdAt
+        const [field, boundary] = group.$group._id.$gte
+        const week = 7 * 86400000
+        return field === '$createdAt' && date.$lte - boundary === week && boundary - date.$gte === week
+    }""")
+    fits()
+    p.get_by_text('Restock approvals').click()
+    expect(p.locator('select[name=restockStatus]')).to_have_value('pending_approval')
+    expect(p.get_by_role('link', name='Cancelled', exact=True)).to_have_attribute('href', '/admin/orders?restockStatus=pending_approval&status=cancelled')
+    fits()
+    visit('')
+    p.get_by_text('View restock list (8)').click()
+    expect(p.locator('select[name=stock]')).to_have_value('restock')
+    expect(p.locator('select[name=status]')).to_have_value('active')
+    expect(p.locator('.adm-gap').first).to_have_text('+2 to clear alert')
+    fits()
+    visit('')
     expect(p.locator('.adm-stat--bad')).to_contain_text('2')
     p.click('.adm-stat--warn')
     expect(p.locator('select[name=stock]')).to_have_value('low')
@@ -81,7 +111,11 @@ def check(browser, bundle, width, height):
     p.fill('#stock-one', '-2')
     p.locator('.adm-stockform [type=submit]').first.click()
     expect(p.locator('#stock-err-one')).to_be_visible()
-    p.fill('#stock-one', '0')
+    p.get_by_text('Reset', exact=True).first.click()
+    expect(p.locator('#stock-one')).to_have_value('2')
+    p.get_by_text('Mark sold out', exact=True).first.click()
+    expect(p.locator('#stock-one')).to_have_value('0')
+    assert not writes
     expect(stepper.locator('button').first).to_be_disabled()
     expect(p.locator('.adm-stock-change')).to_contain_text('Sold out')
     p.locator('.adm-stockform [type=submit]').first.click()
@@ -101,9 +135,11 @@ def check(browser, bundle, width, height):
     assert writes == [('/api/admin/inventory/one', {'stock':n,'expectedStock':2}) for n in (5,7)]
     visit('/products?q=rose&category=c&status=draft&stock=low&page=2')
     expect(p.locator('.adm-quick a').nth(1)).to_have_attribute('href','/admin/products?q=rose&category=c&status=draft&stock=out')
+    expect(p.locator('.adm-price-link').first).to_have_attribute('href', '/admin/products/one#price-h')
     expect(p.locator('.adm-photo-link').first).to_have_attribute('href', '/admin/products/one#img-h')
     expect(p.locator('td[data-label="Stock"] a').first).to_have_attribute('href', '/admin/inventory?q=ROSE-01')
     visit('/products/new')
+    expect(p.locator('#price-h')).to_have_text('Price & stock')
     p.set_input_files('#img-input', [dict(name=f'p{i}.png',mimeType='image/png',buffer=b'fixture') for i in range(9)])
     photos = p.locator('.adm-image')
     expect(photos).to_have_count(8)

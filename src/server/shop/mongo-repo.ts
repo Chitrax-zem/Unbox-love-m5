@@ -510,6 +510,16 @@ export const mongoShopRepo: ShopRepo = {
 
     if (q.paymentStatus) match.paymentStatus = q.paymentStatus;
 
+    if (q.restockStatus === 'pending_approval') {
+      // Mirror toOrder for older cancellations. Keep the refund filter's $or independent.
+      match.$and = [{ $or: [
+        { restockStatus: 'pending_approval' },
+        { restockStatus: null, status: 'cancelled', paymentStatus: 'paid', stockState: 'committed' },
+      ] }];
+    } else if (q.restockStatus === 'restocked') {
+      match.restockStatus = 'restocked';
+    }
+
     if (q.refundRequired) {
 
       // Include paid cancellations created before F3, whose new workflow fields do not exist yet.

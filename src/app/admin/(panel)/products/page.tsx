@@ -57,7 +57,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Sea
                   </td>
                   <td data-label="Product"><div className="adm-product-cell"><Link href={`/admin/products/${p.id}`} className="adm-strong">{p.name}</Link><code>{p.sku}</code></div></td>
                   <td data-label="Category">{p.categoryName ?? <span className="adm-muted">—</span>}</td>
-                  <td data-label="Price" className="num"><span>{formatPaise(p.pricePaise)}
+                  <td data-label="Price" className="num"><span><Link className="adm-price-link" href={`/admin/products/${p.id}#price-h`} aria-label={`Edit price for ${p.name}, ${formatPaise(p.pricePaise)}`}>{formatPaise(p.pricePaise)}</Link>
                     {p.comparePricePaise ? <del aria-label="Compare at">{formatPaise(p.comparePricePaise)}</del> : null}
                   </span></td>
                   <td data-label="Stock" className="num">

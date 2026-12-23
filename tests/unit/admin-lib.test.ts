@@ -21,6 +21,8 @@ describe('admin Mongo match builder', () => {
     assert.deepEqual(buildAdminProductMatch({ tokens: [], categoryId: 'a'.repeat(24), status: 'draft', stock: 'out' }, oid), { categoryId: { oid: 'a'.repeat(24) }, status: 'draft', stock: { $lte: 0 } });
     assert.deepEqual(buildAdminProductMatch({ tokens: [], status: 'active' }, oid), { status: { $ne: 'archived' } });
     assert.deepEqual(buildAdminProductMatch({ tokens: [], stock: 'low' }, oid), { stock: { $gte: 1, $lte: LOW_STOCK_THRESHOLD } });
+    assert.deepEqual(buildAdminProductMatch({ tokens: [], stock: 'restock', status: 'active' }, oid),
+      { status: { $ne: 'archived' }, stock: { $lte: LOW_STOCK_THRESHOLD } });
     assert.deepEqual(buildAdminProductMatch({ tokens: [], stock: 'in' }, oid), { stock: { $gt: LOW_STOCK_THRESHOLD } });
     assert.deepEqual(buildAdminProductMatch({ tokens: [] }, oid), {});
   });

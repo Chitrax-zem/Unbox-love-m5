@@ -120,7 +120,7 @@ export type PaymentIssueRecord = Omit<PaymentIssueInput, 'now' | 'dedupeKey'> & 
 
 export type EventClaim = { kind: 'claimed'; token: string } | { kind: 'processed' } | { kind: 'in_progress' };
 
-export type OrderQuery = { userId?: string; orderNumber?: string; status?: OrderStatus; paymentStatus?: PaymentStatus; refundRequired?: boolean; search?: string; skip: number; limit: number };
+export type OrderQuery = { userId?: string; orderNumber?: string; status?: OrderStatus; paymentStatus?: PaymentStatus; refundRequired?: boolean; restockStatus?: 'pending_approval' | 'restocked'; search?: string; skip: number; limit: number };
 
 export interface ShopRepo {
   // ---- cart

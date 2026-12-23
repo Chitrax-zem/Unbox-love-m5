@@ -323,6 +323,9 @@ describe('list / search / filter / paginate', () => {
     assert.deepEqual(names(await list(w, '?category=' + CAT_B)), ['Pearl Necklace']);
     assert.deepEqual(names(await list(w, '?status=draft')), ['Pearl Necklace', 'Teddy 100% Soft']);
     assert.deepEqual(names(await list(w, '?stock=out')), ['Candle Box']);
+    assert.deepEqual(names(await list(w, '?stock=restock')), ['Candle Box', 'Pearl Necklace']);
+    assert.deepEqual(names(await list(w, '?status=active&stock=restock')), ['Pearl Necklace']);
+    assert.deepEqual(names(await list(w, '?stock=restock&limit=1&page=2')), ['Pearl Necklace']);
     assert.deepEqual(names(await list(w, '?stock=low')), ['Pearl Necklace']);
     assert.deepEqual(names(await list(w, '?stock=in')), ['Rose Gold Hamper', 'Teddy 100% Soft']);
     assert.deepEqual(names(await list(w, '?status=draft&stock=in')), ['Teddy 100% Soft']);

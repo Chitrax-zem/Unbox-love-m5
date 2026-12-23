@@ -162,6 +162,7 @@ export function memoryShopRepo(opts: { jitter?: boolean } = {}) {
     async listOrders(q: OrderQuery) {
       let all = [...orders.values()].filter((o) => (!q.userId || o.userId === q.userId) && (!q.status || o.status === q.status) && (!q.paymentStatus || o.paymentStatus === q.paymentStatus)
         && (!q.orderNumber || o.orderNumber === q.orderNumber)
+        && (!q.restockStatus || o.restockStatus === q.restockStatus)
         && (!q.refundRequired || o.refundRequired) && (!q.search || o.orderNumber.startsWith(q.search)));
       all = all.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id));
       return { items: all.slice(q.skip, q.skip + q.limit).map(clone), total: all.length };

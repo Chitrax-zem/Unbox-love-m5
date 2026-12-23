@@ -6,18 +6,21 @@ import { getDashboard } from '@/lib/admin/service';
 import { cloudinaryStatus } from '@/server/admin';
 import { requireOwnerPage } from '@/server/admin/guard';
 import { Denied } from '../_components/Denied';
-import { ErrorState, PageHeader } from '../_components/ui';
+import { ErrorState, PageHeader, type SearchParams } from '../_components/ui';
 
 export const dynamic = 'force-dynamic';
 
-export default async function OverviewPage() {
+export default async function OverviewPage({ searchParams }: { searchParams: SearchParams }) {
   const g = await requireOwnerPage();
   if (!g.ok) return <Denied reason={g.denied} />;
 
+  const period = (await searchParams).days;
+  const days = period === '7' ? 7 : period === '90' ? 90 : 30;
   const [res, sales] = await Promise.all([
     getDashboard(g.deps.repo).catch(() => null),
-    recentSales(),
+    recentSales(days),
   ]);
+  const change = sales ? sales.salesPaise - sales.previousPaise : 0;
   const cloud = cloudinaryStatus();
   const c = res?.ok ? res.data.counts : null;
   const catalogue = [
@@ -36,7 +39,14 @@ export default async function OverviewPage() {
         <button className="adm-btn adm-btn--primary" type="submit">Search</button>
       </form>
       <section className="adm-card adm-sales" aria-labelledby="paid-sales">
-        <h2 id="paid-sales">Paid sales · Last 30 days</h2>
+        <div className="adm-section-title">
+          <h2 id="paid-sales">Paid sales · Last {days} days</h2>
+          <nav aria-label="Sales period" className="adm-quick">
+            {[7, 30, 90].map(n => (
+              <Link key={n} prefetch={false} href={`/admin?days=${n}`} aria-current={n === days ? 'page' : undefined}>{n} days</Link>
+            ))}
+          </nav>
+        </div>
         {sales ? (
           <>
             <dl>
@@ -45,6 +55,12 @@ export default async function OverviewPage() {
               <div><dt>Units sold</dt><dd>{sales.units}</dd></div>
               <div><dt>Shipping fees</dt><dd>{formatPaise(sales.shippingPaise)}</dd></div>
             </dl>
+            <div className="adm-comparison">
+              <span>Average product sales per order <strong>{sales.orders ? formatPaise(Math.round(sales.salesPaise / sales.orders)) : '—'}</strong></span>
+              <span>Compared with the previous {days} days, product sales are <strong>
+                {change === 0 ? 'unchanged' : `${change > 0 ? 'up' : 'down'} ${formatPaise(Math.abs(change))}`}
+              </strong>.</span>
+            </div>
             <p className="adm-hint">By order date. Excludes cancellations and pending or completed refunds. Shipping is shown separately.</p>
           </>
         ) : <ErrorState text="Sales totals are unavailable. Try reloading the dashboard." />}
@@ -62,6 +78,9 @@ export default async function OverviewPage() {
                   <strong className="adm-stat__value">{c.lowStock}</strong>Low stock
                 </Link>
               </div>
+              <Link className="adm-btn adm-btn--ghost adm-restock" href="/admin/inventory?status=active&stock=restock">
+                View restock list ({c.outOfStock + c.lowStock})
+              </Link>
               <p className="adm-hint">Low stock means 1–{LOW_STOCK_THRESHOLD} available units. Both counts exclude archived products.</p>
             </>
           )}
@@ -75,6 +94,7 @@ export default async function OverviewPage() {
             <Link href="/admin/orders?status=delivered">Delivered</Link>
             <Link href="/admin/orders?status=pending_payment">Awaiting payment</Link>
             <Link href="/admin/orders?refundRequired=true">Refunds due</Link>
+            <Link className="adm-restock-link" href="/admin/orders?restockStatus=pending_approval">Restock approvals</Link>
           </div>
         </section>
       </div>

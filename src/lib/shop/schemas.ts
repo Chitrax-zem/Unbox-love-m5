@@ -71,7 +71,7 @@ const intParam = (v: string | null, def: number, min: number, max: number): numb
   const n = Number(v);
   return n >= min && n <= max ? n : null;
 };
-export type OrderListParams = { orderNumber?: string; page: number; limit: number; status?: OrderStatus; paymentStatus?: PaymentStatus; refundRequired?: boolean; search?: string };
+export type OrderListParams = { orderNumber?: string; page: number; limit: number; status?: OrderStatus; paymentStatus?: PaymentStatus; refundRequired?: boolean; restockStatus?: 'pending_approval' | 'restocked'; search?: string };
 
 export function parseOrderListQuery(params: URLSearchParams, admin: boolean): Parsed<OrderListParams> {
   const problems: Problem[] = [];
@@ -92,6 +92,9 @@ export function parseOrderListQuery(params: URLSearchParams, admin: boolean): Pa
     if (status !== null && status !== '') (ORDER_STATUSES as readonly string[]).includes(status) ? (out.status = status as OrderStatus) : problems.push({ field: 'status', reason: 'is not a valid status' });
     const pay = params.get('paymentStatus');
     if (pay !== null && pay !== '') (PAYMENT_STATUSES as readonly string[]).includes(pay) ? (out.paymentStatus = pay as PaymentStatus) : problems.push({ field: 'paymentStatus', reason: 'is not a valid payment status' });
+    const restock = params.get('restockStatus');
+    if (restock === 'pending_approval' || restock === 'restocked') out.restockStatus = restock;
+    else if (restock) problems.push({ field: 'restockStatus', reason: 'must be pending_approval or restocked' });
     const refund = params.get('refundRequired');
     if (refund === 'true') out.refundRequired = true;
     else if (refund !== null && refund !== '' && refund !== 'false') problems.push({ field: 'refundRequired', reason: 'must be true or false' });

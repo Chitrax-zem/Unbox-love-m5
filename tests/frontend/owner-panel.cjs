@@ -58,7 +58,10 @@ export const Order = {
     window.salesQuery = pipeline;
     return {option:async () => {
       if (params.has('nosales')) throw Error('Unavailable');
-      return params.has('empty') ? [] : [{orders:2,units:4,salesPaise:439800,shippingPaise:5000}];
+      return params.has('empty') ? [] : [
+        {_id:false,orders:1,units:3,salesPaise:params.get('days')==='7'?490000:350000,shippingPaise:0},
+        {_id:true,orders:2,units:4,salesPaise:439800,shippingPaise:5000}
+      ];
     }};
   },
   find(query) {

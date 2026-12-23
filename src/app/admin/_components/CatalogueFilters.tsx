@@ -32,6 +32,7 @@ export function CatalogueFilters({ base, categories, params, total }: Props) {
         <label className="adm-field"><span>Stock</span>
           <select name="stock" defaultValue={params.get('stock') ?? ''}>
             <option value="">Any</option><option value="in">{LOW_STOCK_THRESHOLD + 1}+ units</option>
+            <option value="restock">Sold out or low</option>
             <option value="low">Low stock</option><option value="out">Sold out</option>
           </select>
         </label>
@@ -41,7 +42,7 @@ export function CatalogueFilters({ base, categories, params, total }: Props) {
         </div>
       </form>
       <QuickFilters base={base} params={params} total={total} field="stock" options={[
-        ['', 'Any stock'], ['out', 'Sold out'], ['low', 'Low stock'], ['in', `${LOW_STOCK_THRESHOLD + 1}+ units`],
+        ['', 'Any stock'], ['out', 'Sold out'], ['low', 'Low stock'], ['restock', 'Sold out or low'], ['in', `${LOW_STOCK_THRESHOLD + 1}+ units`],
       ]} />
     </>
   );

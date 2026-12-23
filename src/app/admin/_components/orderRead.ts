@@ -6,23 +6,31 @@ import { Order } from '@/server/models/order';
 
 type Sales = { orders: number; units: number; salesPaise: number; shippingPaise: number };
 
-export async function recentSales(): Promise<Sales | null> {
+export async function recentSales(days: 7 | 30 | 90 = 30): Promise<(Sales & { previousPaise: number }) | null> {
   const owner = await requireOwnerPage();
   if (!owner.ok) return null;
+  if (![7, 30, 90].includes(days)) return null;
   const now = Date.now();
+  const duration = days * 86400000;
+  const start = new Date(now - duration);
   try {
-    const [row] = await Order.aggregate<Sales>([
+    const rows = await Order.aggregate<Sales & { _id: boolean }>([
       { $match: {
-        createdAt: { $gte: new Date(now - 30 * 86400000), $lte: new Date(now) },
+        createdAt: { $gte: new Date(now - 2 * duration), $lte: new Date(now) },
         paymentStatus: 'paid', status: { $in: ['confirmed', 'processing', 'shipped', 'delivered'] },
         refundRequired: { $ne: true }, refundStatus: { $nin: ['pending', 'refunded'] },
       } },
       { $group: {
-        _id: null, orders: { $sum: 1 }, units: { $sum: { $sum: '$items.quantity' } },
+        _id: { $gte: ['$createdAt', start] }, orders: { $sum: 1 }, units: { $sum: { $sum: '$items.quantity' } },
         salesPaise: { $sum: '$subtotalPaise' }, shippingPaise: { $sum: '$shippingPaise' },
       } },
     ]).option({ maxTimeMS: 3000 });
-    return row ?? { orders: 0, units: 0, salesPaise: 0, shippingPaise: 0 };
+    const current = rows.find(row => row._id);
+    return {
+      orders: current?.orders ?? 0, units: current?.units ?? 0,
+      salesPaise: current?.salesPaise ?? 0, shippingPaise: current?.shippingPaise ?? 0,
+      previousPaise: rows.find(row => !row._id)?.salesPaise ?? 0,
+    };
   } catch {
     return null;
   }

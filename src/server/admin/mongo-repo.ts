@@ -62,7 +62,7 @@ export const mongoAdminRepo: AdminRepo = {
   async listProducts(c) {
     const match = buildAdminProductMatch(c, toObjectId);
     const [docs, total] = await Promise.all([
-      Product.find(match).sort({ updatedAt: -1, _id: -1 }).skip(c.skip).limit(c.limit).lean(),
+      Product.find(match).sort(c.stock === 'restock' ? { stock: 1, _id: 1 } : { updatedAt: -1, _id: -1 }).skip(c.skip).limit(c.limit).lean(),
       Product.countDocuments(match),
     ]);
     return { items: (docs as Lean[]).map(storedProduct), total };

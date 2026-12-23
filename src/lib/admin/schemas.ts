@@ -99,7 +99,7 @@ export function parseAdminProductQuery(params: URLSearchParams): { ok: true; que
   const stock = params.get('stock');
   if (category && !isObjectIdString(category)) problems.push({ field: 'category', reason: 'must be a valid id' });
   if (status && !(STATUS_FILTERS as readonly string[]).includes(status)) problems.push({ field: 'status', reason: 'must be draft, published, archived or active' });
-  if (stock && !(STOCK_FILTERS as readonly string[]).includes(stock)) problems.push({ field: 'stock', reason: 'must be in, low or out' });
+  if (stock && !(STOCK_FILTERS as readonly string[]).includes(stock)) problems.push({ field: 'stock', reason: 'must be in, low, out or restock' });
   const page = readInt(params, 'page', 1, 1, MAX_PAGE, problems);
   const limit = readInt(params, 'limit', ADMIN_DEFAULT_PAGE_SIZE, 1, ADMIN_MAX_PAGE_SIZE, problems);
   if (problems.length) return { ok: false, problems };

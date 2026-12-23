@@ -162,11 +162,11 @@ export function ProductForm({ csrfToken, categories, cloudinaryConfigured, produ
       </section>
 
       <section className="adm-card">
-        <h2>Price &amp; stock</h2>
+        <h2 id="price-h" tabIndex={-1}>Price &amp; stock</h2>
         <div className="adm-grid3">
           <label className="adm-field"><span>Selling price (₹)</span><input inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} placeholder="499" required {...fieldProps('pricePaise')} /><Err f="pricePaise" /></label>
           <label className="adm-field"><span>Compare-at price (₹)</span><input inputMode="decimal" value={compare} onChange={(e) => setCompare(e.target.value)} placeholder="Optional, higher than the selling price" {...fieldProps('comparePricePaise')} /><Err f="comparePricePaise" /></label>
-          {editing ? <p className="adm-hint">Manage available stock on the <a href="/admin/inventory">Inventory page</a>.</p> : <label className="adm-field"><span>Stock</span><input inputMode="numeric" value={stock} onChange={(e) => setStock(e.target.value)} required {...fieldProps('stock')} /><Err f="stock" /></label>}
+          {editing ? <p className="adm-hint">Manage available stock on the <a href={`/admin/inventory?q=${encodeURIComponent(product.sku)}`}>Inventory page</a>.</p> : <label className="adm-field"><span>Stock</span><input inputMode="numeric" value={stock} onChange={(e) => setStock(e.target.value)} required {...fieldProps('stock')} /><Err f="stock" /></label>}
         </div>
         <p className="adm-hint">Prices are stored as whole paise (₹499.50 = 49950); no decimals are ever calculated with floating point.</p>
       </section>

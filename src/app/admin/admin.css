@@ -262,7 +262,21 @@ fieldset.adm-catfields { border: 0; min-width: 0; margin: 0; padding: 0; }
 .adm-image__body, .adm-image, .adm-upload > *, .adm-find input { min-width: 0; }
 .adm-upload input:disabled + label { cursor: default; opacity: .65; }
 .adm-upload input:focus-visible + label { outline: 2px solid var(--maroon); }
-#img-h { scroll-margin-top: 1rem; }
+#img-h, #price-h { scroll-margin-top: 1rem; }
+.adm-sales .adm-quick { margin: 0; gap: .35rem; }
+.adm-sales .adm-quick a { padding-inline: .65rem; }
+.adm-comparison { display: flex; flex-wrap: wrap; gap: .4rem 1.4rem; font-size: .9rem; }
+.adm-comparison strong { color: var(--maroon); font-variant-numeric: tabular-nums; }
+.adm-restock { margin-top: .75rem; width: 100%; }
+.adm-restock-link { grid-column: 1 / -1; }
+.adm-gap { display: block; margin-top: .3rem; color: var(--warn); }
+.adm-price-link, .adm-stock-shortcut { display: inline-flex; align-items: center; min-height: 44px; }
+.adm-stock-shortcut { background: none; border: 0; padding: .25rem; cursor: pointer; color: var(--maroon); text-decoration: underline; font: inherit; }
+@media (max-width: 760px) {
+  .adm-filters .adm-field:has(select[name="restockStatus"]) { grid-column: 1 / -1; }
+  .adm-sales .adm-quick { width: 100%; }
+  .adm-sales .adm-quick a { flex: 1; padding-inline: .25rem; }
+}
 @media (max-width: 760px) {
   .adm-sales dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .adm-lookup summary { min-height: 44px; }
