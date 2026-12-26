@@ -9,7 +9,8 @@ PREVIEW = Path(__file__).resolve().parents[2] / "preview"
 
 
 def check(browser, width, height):
-    page = browser.new_page(viewport=dict(width=width, height=height), reduced_motion="reduce")
+    context = browser.new_context(viewport=dict(width=width, height=height), reduced_motion="reduce")
+    page = context.new_page()
     page.set_default_timeout(12000)
     errors, posts = [], []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -19,6 +20,7 @@ def check(browser, width, height):
     cart = dict(lines=[], subtotalPaise=0, shippingPaise=0, totalPaise=0, canCheckout=False)
     offline = True
     payments, verifications = [], []
+    book, requests = [], []
     order = dict(id='fixture', orderNumber='UL-TEST1234', status='pending_payment', paymentStatus='pending',
                  subtotalPaise=259800, shippingPaise=0, totalPaise=259800, items=[line],
                  customer=dict(name=user['name'], phone='9876543210'), createdAt='2026-12-19T11:00:00Z',
@@ -33,6 +35,18 @@ def check(browser, width, height):
             return route.abort()
         if not url.path.startswith('/api/'):
             return route.fulfill(path=PREVIEW / url.path.lstrip('/'))
+        if url.path == '/api/account/addresses':
+            requests.append(req.method)
+            if len(requests) == 1:
+                return route.fulfill(status=503, json={'error': {'message': 'Use manual entry for now.'}})
+            if req.method == 'POST':
+                assert req.headers.get('x-csrf-token') == 'fixture-csrf'
+                data = req.post_data_json
+                if data['action'] == 'save':
+                    book.append(data['entry'])
+                elif data['action'] == 'remove':
+                    book.remove(data['entry'])
+            return route.fulfill(json={'customerId': user['id'], 'entries': book})
         if url.path == '/api/cart' and offline:
             return route.fulfill(status=503, json={"error": {"message": "Temporarily unavailable"}})
         if req.method == "PATCH" and url.path == '/api/cart/items/' + line['productId']:
@@ -69,7 +83,7 @@ def check(browser, width, height):
             return route.abort()
         if url.path == '/api/orders/fixture':
             return route.fulfill(json=dict(order=order))
-        data = {'/api/auth/me': {'user': user}, '/api/favourites': {'ids': []}, '/api/cart': cart}
+        data = {'/api/auth/me': {'user': user, 'csrfToken': 'fixture-csrf'}, '/api/favourites': {'ids': []}, '/api/cart': cart}
         route.fulfill(json=data.get(url.path, {'items': []}))
 
     page.route("**/*", fixture)
@@ -95,6 +109,9 @@ def check(browser, width, height):
     expect(page.locator('.drawer-foot .sum-row').nth(1)).to_contain_text('₹50')
     page.click('.drawer a[href="#/checkout"]')
     submit = page.locator('[data-form=checkout] [type=submit]')
+    assert not requests
+    page.click('[data-address-toggle]')
+    expect(page.locator('[data-book-note]')).to_contain_text('manual entry')
     page.fill('#f-phone', '5555')
     page.fill('#f-pin', '022601')
     page.fill('#f-line1', '4 Lane <A>')
@@ -115,6 +132,26 @@ def check(browser, width, height):
     page.select_option('#f-state', 'Uttar Pradesh')
     review = page.locator('[data-delivery-review]')
     expect(review).to_contain_text('Lucknow, Uttar Pradesh 226001')
+    page.click('[data-save-address]')
+    expect(page.locator('[data-save-note]')).to_have_text('Saved to your account.')
+    assert len(book) == 1 and book[0]['phone'] == '9876543210'
+    assert not posts
+    page.reload()
+    expect(page.locator('#f-line1')).to_have_value('')
+    page.check('#f-ack')
+    page.click('[data-address-toggle]')
+    expect(page.locator('.saved-recipient')).to_contain_text('Garden Road')
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.click('[data-use]')
+    expect(page.locator('#f-ack')).not_to_be_checked()
+    expect(page.locator('#f-line2')).to_have_value('Near the park')
+    expect(review).to_contain_text('Lucknow, Uttar Pradesh 226001')
+    page.click('[data-address-toggle]')
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.click('[data-remove]')
+    expect(page.locator('[data-book-note]')).to_contain_text('Removed')
+    assert not book and requests == ['GET', 'POST', 'GET', 'GET', 'POST']
+    page.click('[data-address-toggle]')
     page.click('[data-edit-address]')
     expect(page.locator('#f-line1')).to_be_focused()
     page.click('[data-review-box]')
@@ -136,6 +173,20 @@ def check(browser, width, height):
     expect(page.locator('.mini-line')).to_contain_text('₹1,299 × 2')
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.check('#f-ack')
+    other = page.context.new_page()
+    other.route("**/*", fixture)
+    other.goto("https://local.test/index.html?nosplash#/checkout")
+    other.evaluate("""() => new Promise(acquired => {
+      navigator.locks.request('ul_checkout_fixture', () => new Promise(release => {
+        window.releaseCheckout = release;
+        acquired();
+      }));
+    })""")
+    submit.click()
+    expect(page.locator('[data-form-error]')).to_contain_text('another tab')
+    assert not posts
+    other.close()
+    page.wait_for_function("async () => !(await navigator.locks.query()).held.some(l => l.name === 'ul_checkout_fixture')")
     submit.evaluate("b => { b.form.requestSubmit(); b.form.requestSubmit(); }")
     expect(page.locator('[data-check-orders]')).to_be_visible()
     assert len(posts) == 1 and posts[0]['phone'] == '9876543210'
@@ -161,6 +212,7 @@ def check(browser, width, height):
     assert posts[0] == posts[1]
     expect(page.locator('.review-change')).to_be_visible()
     expect(page.locator('.price-rows')).to_contain_text('Free')
+    expect(page.locator('.review-total')).to_contain_text('free delivery')
     expect(page.locator('#f-ack')).not_to_be_checked()
     expect(page.locator('#f-line2')).to_have_value('Near the park')
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -179,6 +231,8 @@ def check(browser, width, height):
     page.wait_for_url('**#/order/fixture')
     page.wait_for_function('UL.cart.count() === 0')
     assert page.evaluate("!sessionStorage.getItem('ul_checkout_attempt_fixture')")
+    expect(page.locator('.order-receipt')).to_contain_text('Payment pending')
+    expect(page.locator('.order-receipt')).to_contain_text('2,598')
     pay = page.locator('[data-action=pay-order]')
     feedback = page.locator('[data-payment-feedback]')
     pay.click()
@@ -217,10 +271,11 @@ def check(browser, width, height):
             expect(pay).to_be_visible()
         else:
             expect(page.locator('.order-detail .summary .hint')).to_have_text('Paid')
+            expect(page.locator('.order-receipt')).to_contain_text('Order confirmed')
             expect(pay).to_have_count(0)
     assert len(payments) == 5 and len(verifications) == 2
     assert len(posts) == 4 and not errors, errors
-    page.close()
+    context.close()
     print(f"PASS checkout {width}x{height}", flush=True)
 
 

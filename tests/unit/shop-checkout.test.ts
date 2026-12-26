@@ -62,6 +62,7 @@ describe('checkout: validation', () => {
       { name: 'A' }, { phone: '12345' }, { phone: '5876543210' }, { address: { ...ADDRESS, pincode: '012345' } }, { address: { ...ADDRESS, pincode: '4110' } },
       { address: { ...ADDRESS, state: 'Atlantis' } }, { address: { ...ADDRESS, line1: 'x' } }, { address: { ...ADDRESS, city: '<script>' } }, { idempotencyKey: 'short' },
       { address: { ...ADDRESS, country: 'IN' } },
+      { name: '1234' }, { address: { ...ADDRESS, line1: '------' } }, { address: { ...ADDRESS, city: '12345' } },
     ];
     for (const over of bad) {
       const r = await pay(w, checkoutBody(over));

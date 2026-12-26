@@ -265,6 +265,9 @@
     const o = r.data.order;
     const a = o.address || {};
     const back = historyUrl(accountPage(ctx));
+    const receipt = o.status === 'pending_payment'
+      ? (o.canResumePayment ? 'Order saved · Payment pending' : 'Order saved · Checking payment')
+      : o.status === 'confirmed' && o.paymentStatus === 'paid' ? 'Payment received · Order confirmed' : '';
     const payNote = o.paymentStatus === 'paid' ? `Paid${o.paidAt ? ' on ' + when(o.paidAt) : ''}.`
       : o.status === 'pending_payment' && o.canResumePayment
         ? `We’ve saved your order. Complete payment${o.reservationExpiresAt ? ' by ' + when(o.reservationExpiresAt) : ''} to confirm it.`
@@ -276,6 +279,10 @@
         <nav class="crumbs"><a href="${back}">← Order history</a></nav>
         <h1 class="order-title">Order <span>${e(o.orderNumber)}</span></h1>
         <div class="order-flags">${statusChip(o)}<span>Placed ${when(o.createdAt)}</span></div>
+        ${receipt ? `<div class="order-receipt" role="status"><strong>${receipt}</strong>
+          <span>${UL.formatINR(o.totalPaise)} · ${e(a.city)} ${e(a.pincode)}</span>
+          ${o.status === 'pending_payment' ? '<small>Use this order to finish payment. You don’t need to place it again.</small>' : ''}
+        </div>` : ''}
       </div></div>
       <div class="container order-detail">
         <div class="order-tools">

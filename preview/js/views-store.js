@@ -750,6 +750,7 @@
     const t = UL.cart.totals();
     const unavailable = lines.some((l) => l.issue);
     const count = lines.reduce((n, l) => n + l.qty, 0);
+    const book = user.role === 'customer' && user.emailVerified;
     return {
       title: 'Checkout — Unbox Love',
       html: `<div class="page-head"><div class="container"><h1>Checkout</h1><p>Almost there — just a few details.</p></div></div>
@@ -780,29 +781,34 @@
           }))}">
           <div class="note-box">This preview is for testing only. Payment is a separate step after placing your order.</div>
           ${unavailable ? '<div class="mock-banner" style="background:#FDECEF;border-color:#F0B9C3;color:#7A1F31" role="alert">Some items in your box need attention. Please fix them in your <a href="#/cart">cart</a>.</div>' : ''}
-          <h2 style="font-size:1.35rem">Contact</h2>
+          <div class="recipient-head">
+            <h2>Recipient</h2>
+            ${book ? '<button type="button" class="link-btn" data-address-toggle aria-expanded="false" aria-controls="saved-recipients">Saved addresses</button>' : ''}
+          </div>
+          ${book ? '<div id="saved-recipients" hidden></div><p class="book-note" role="status" data-book-note></p>' : ''}
           <div class="form-grid">
             ${UL.field({ name: 'fullName', label: 'Full name', required: true, value: user.name, autocomplete: 'name', attrs: 'enterkeyhint="next"' })}
             ${UL.field({ name: 'phone', label: 'Mobile number', required: true, type: 'tel', autocomplete: 'tel', attrs: 'enterkeyhint="next"', placeholder: '98765 43210', hint: 'For delivery updates. 10 digits, starting 6–9.' })}
           </div>
           <h2 style="font-size:1.35rem;margin-top:.6rem">Delivery address</h2>
           <div class="form-grid">
-            <div class="full">${UL.field({ name: 'line1', label: 'Address line 1', required: true, autocomplete: 'address-line1', placeholder: 'House or flat number, street and area' })}</div>
-            <div class="full">${UL.field({ name: 'line2', label: 'Address line 2 / landmark', autocomplete: 'address-line2', placeholder: 'Nearby landmark (optional)' })}</div>
-            ${UL.field({ name: 'city', label: 'City', required: true, autocomplete: 'address-level2' })}
+            <div class="full">${UL.field({ name: 'line1', label: 'Address line 1', required: true, autocomplete: 'address-line1', attrs: 'enterkeyhint="next"', placeholder: 'House or flat number, street and area' })}</div>
+            <div class="full">${UL.field({ name: 'line2', label: 'Address line 2 / landmark', autocomplete: 'address-line2', attrs: 'enterkeyhint="next"', placeholder: 'Nearby landmark (optional)' })}</div>
+            ${UL.field({ name: 'city', label: 'City', required: true, autocomplete: 'address-level2', attrs: 'enterkeyhint="next"' })}
             ${UL.field({ name: 'state', label: 'State / UT', required: true, options: [['', 'Select…'], ...STATES], autocomplete: 'address-level1' })}
             ${UL.field({ name: 'pin', label: 'PIN code', required: true, attrs: 'inputmode="numeric" enterkeyhint="done"', autocomplete: 'postal-code', placeholder: '226001', hint: 'Enter 6 digits, e.g. 226 001.' })}
           </div>
           <section class="delivery-review" data-delivery-review hidden>
             <div><strong>Deliver to</strong><button class="link-btn" type="button" data-edit-address>Edit address</button></div>
             <p></p>
+            ${book ? '<button type="button" class="link-btn" data-save-address>Save recipient and address to my account</button><small role="status" data-save-note></small>' : ''}
           </section>
           <div class="note-box policy"><strong>Cancellation, returns &amp; refunds.</strong> Change-of-mind cancellations, returns and refunds aren’t offered after purchase. This does not affect your rights under applicable Indian consumer law; damaged, defective, incorrect, misdescribed or late orders are reviewed. <a href="#/policy/refunds" target="_blank" rel="noopener">Read the full policy</a> <em>(draft)</em>.</div>
           <label class="check" data-field="ack"><input type="checkbox" name="ack" id="f-ack" required aria-describedby="f-ack-err"><span>I have read and accept the cancellation, return &amp; refund policy (version <code>${e(UL.config.policyVersion)}</code>).</span></label>
           <p class="field-error" id="f-ack-err" role="alert"></p>
           <div class="review-total">
             <button type="button" class="link-btn" data-review-box>Review ${count} ${count === 1 ? 'item' : 'items'}</button>
-            <span>${unavailable ? 'Check availability' : t.shippingPaise ? 'Shipping included · ' + UL.formatINR(t.shippingPaise) : 'Free shipping'}</span>
+            <span>${unavailable ? 'Check availability' : UL.formatINR(t.subtotalPaise) + ' + ' + (t.shippingPaise ? UL.formatINR(t.shippingPaise) + ' delivery' : 'free delivery')}</span>
           </div>
           <p class="field-error" data-form-error role="alert"></p>
           <a href="#/account" target="_blank" rel="noopener" data-check-orders hidden>Check order history</a>

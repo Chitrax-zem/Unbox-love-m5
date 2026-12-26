@@ -320,7 +320,8 @@
     check('city', 2, 60, 'Enter the city or town.');
     for (const key of ['fullName', 'city', 'line1']) {
       if (!errors[key] && !/\p{L}/u.test(f[key])) errors[key] = key === 'line1'
-        ? 'Include a street, village or area name.' : 'Include letters in the name.';
+        ? 'Include a street, village or area name.' : key === 'city'
+        ? 'Include letters in the city or town.' : 'Include letters in the name.';
     }
     if (!UL.STATES.includes(f.state)) errors.state = 'Select the state or UT.';
     if (!/^[1-9]\d{5}$/.test(f.pin)) errors.pin = f.pin.startsWith('0')
@@ -344,9 +345,119 @@
         f.city + ', ' + f.state + ' ' + f.pin].join('\n');
   }
 
+  function recipientOf(f) {
+    return {
+      name: f.fullName, phone: f.phone,
+      address: { line1: f.line1, line2: f.line2, city: f.city, state: f.state, pincode: f.pin },
+    };
+  }
+
+  // Fetch private data only on request. A slow response never fills or replaces a draft.
+  function bindAddressBook(form) {
+    const toggle = form.querySelector('[data-address-toggle]');
+    if (!toggle) return;
+    const list = form.querySelector('#saved-recipients');
+    const save = form.querySelector('[data-save-address]');
+    const feedback = form.querySelector('[data-save-note]');
+    const note = form.querySelector('[data-book-note]');
+    const path = '/api/account/addresses';
+    const active = () => form.isConnected && form.dataset.customer === UL.auth.user()?.id;
+    let waiting = false;
+    let entries = [];
+    function close() {
+      toggle.setAttribute('aria-expanded', 'false');
+      list.hidden = true;
+      list.replaceChildren();
+      note.textContent = '';
+      entries = [];
+    }
+    function show(items) {
+      entries = items;
+      list.innerHTML = entries.map(({ name, phone, address: a }, i) => `
+        <section class="saved-recipient">
+          <strong>${e(name)}</strong> · ${e(phone)}
+          <p>${e([a.line1, a.line2, a.city, a.state, a.pincode].filter(Boolean).join(', '))}</p>
+          <div>
+            <button class="btn btn-ghost btn-sm" type="button" data-use="${i}">Use address</button>
+            <button class="link-btn" type="button" data-remove="${i}">Remove</button>
+          </div>
+        </section>`).join('');
+      list.hidden = false;
+      toggle.setAttribute('aria-expanded', 'true');
+      note.textContent = entries.length ? '' : 'No saved addresses yet. Fill in the details below to save one.';
+    }
+    async function request(action, entry) {
+      if (waiting || submitting || !active()) return;
+      waiting = true;
+      const message = action === 'save' ? feedback : note;
+      message.textContent = action === 'save' ? 'Saving…' : action === 'remove' ? 'Removing…' : 'Loading saved addresses…';
+      toggle.disabled = save.disabled = true;
+      try {
+        const r = action ? await UL.net.post(path, { action, entry }) : await UL.net.get(path);
+        if (!active()) return;
+        if (!r.ok || r.data?.customerId !== form.dataset.customer || !Array.isArray(r.data.entries)) {
+          close();
+          message.textContent = r.error?.message || 'Couldn’t load saved addresses. You can still enter an address.';
+          return;
+        }
+        if (action === 'save') {
+          close();
+          feedback.textContent = JSON.stringify(entry) === JSON.stringify(recipientOf(delivery(form)))
+            ? 'Saved to your account.' : 'Previous details saved. Your edits haven’t been saved.';
+        } else {
+          show(r.data.entries);
+          if (action === 'remove') {
+            feedback.textContent = '';
+            note.textContent = 'Removed from your account. Your current delivery details are unchanged.';
+          }
+        }
+      } finally {
+        waiting = false;
+        toggle.disabled = save.disabled = false;
+        if (active() && action !== 'save') (list.querySelector('[data-use]') || toggle).focus({ preventScroll: true });
+      }
+    }
+    toggle.addEventListener('click', () => list.hidden ? request() : close());
+    save.addEventListener('click', () => {
+      const f = delivery(form);
+      const errors = deliveryErrors(f);
+      if (Object.keys(errors).length) { UL.showErrors(form, errors); return; }
+      request('save', recipientOf(f));
+    });
+    form.addEventListener('input', ev => {
+      if (addressFields.includes(ev.target.name)) feedback.textContent = '';
+    });
+    list.addEventListener('click', ev => {
+      const button = ev.target.closest('button');
+      if (!button || waiting || submitting || !active()) return;
+      const { use, remove } = button.dataset;
+      const entry = entries[use ?? remove];
+      if (!entry) return;
+      if (remove !== undefined) {
+        if (window.confirm('Remove this address from your saved addresses?')) request('remove', entry);
+        return;
+      }
+      const f = { fullName: entry.name, phone: entry.phone, ...entry.address, pin: entry.address.pincode };
+      for (const key of addressFields) {
+        form.elements[key].value = f[key] || '';
+        showField(form.elements[key], '');
+      }
+      form.elements.ack.checked = false;
+      showField(form.elements.ack, '');
+      feedback.textContent = '';
+      close();
+      updateReview(form);
+      const errors = deliveryErrors(delivery(form));
+      if (Object.keys(errors).length) { UL.showErrors(form, errors); return; }
+      form.querySelector('[data-edit-address]').focus({ preventScroll: true });
+      form.querySelector('[data-delivery-review]').scrollIntoView({ block: 'start' });
+    });
+  }
+
   UL.checkout = {
     mount(form) {
       form.dataset.customer = UL.auth.user()?.id;
+      bindAddressBook(form);
       restoreAttempt(UL.auth.user()?.id);
       if (idemKey) {
         form.querySelector('[data-check-orders]').hidden = false;
@@ -411,7 +522,25 @@
     },
   };
 
+  // Serialize the same customer's submissions across tabs where Web Locks are available.
+  // The server still checks the cart version and idempotency key on every request.
   UL.forms.checkout = async (form) => {
+    if (submitting || form.dataset.locking || !form.isConnected) return;
+    if (!navigator.locks?.request) return placeOrder(form);
+    form.dataset.locking = '1';
+    try {
+      await navigator.locks.request('ul_checkout_' + form.dataset.customer, { ifAvailable: true }, lock => {
+        if (lock) return placeOrder(form);
+        if (!form.isConnected) return;
+        formError(form, 'Checkout is already open in another tab. Check your order history before trying again.');
+        form.querySelector('[data-check-orders]').hidden = false;
+      });
+    } finally {
+      delete form.dataset.locking;
+    }
+  };
+
+  async function placeOrder(form) {
     const button = form.querySelector('[type=submit]');
     const customer = UL.auth.user()?.id;
     if (submitting || form.hidden || button.disabled || !customer || form.dataset.customer !== customer || !form.isConnected) return;
@@ -431,10 +560,7 @@
     catch { formError(form, 'Please return to your cart and review your total.'); return; }
     const key = idemKey || newKey();
     rememberAttempt(customer, key);
-    const body = {
-      idempotencyKey: key, name: f.fullName, phone: f.phone, reviewedQuote,
-      address: { line1: f.line1, line2: f.line2, city: f.city, state: f.state, pincode: f.pin },
-    };
+    const body = { idempotencyKey: key, ...recipientOf(f), reviewedQuote };
     const history = form.querySelector('[data-check-orders]');
     history.hidden = true;
     submitting = true;
@@ -449,7 +575,7 @@
         rememberAttempt(customer, null);
         blocked = true;
         if (form.isConnected) {
-          UL.toast('Order created. Check your order page for its current status.', 'info');
+          UL.toast(r.status === 200 ? 'Opening your existing order.' : 'Order saved. Check payment status below.', 'info');
           location.hash = '#/order/' + encodeURIComponent(r.data.order.id);
         }
         await UL.cart.load();
@@ -499,7 +625,7 @@
         form.querySelector('[data-form-error]').scrollIntoView({ block: 'nearest' });
       }
     }
-  };
+  }
 
   /* ---------- pay an order: Razorpay Checkout, TEST MODE ONLY ---------- */
   let rzpLoading = null;

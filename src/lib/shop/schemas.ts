@@ -26,16 +26,16 @@ export function normalisePhone(raw: string): string {
 const phone = z.string('must be text').transform(normalisePhone).refine((v) => /^[6-9]\d{9}$/.test(v), 'must be a valid 10-digit Indian mobile number');
 
 export const addressSchema = z.object({
-  line1: text('line1', 5, 120),
+  line1: text('line1', 5, 120).regex(/\p{L}/u, 'include a street, village or area name'),
   line2: text('line2', 0, 120).optional().default(''),
-  city: text('city', 2, 60),
+  city: text('city', 2, 60).regex(/\p{L}/u, 'include letters in the city or town'),
   state: z.enum(INDIAN_STATES, 'must be a valid Indian state or union territory'),
   pincode: z.string('must be text').trim().regex(/^[1-9]\d{5}$/, 'must be a valid 6-digit PIN code'),
 }).strict();
 
 export const checkoutSchema = z.object({
   idempotencyKey: z.string('must be text').regex(IDEMPOTENCY_KEY_RE, 'must be 16-64 letters, numbers, "-" or "_"'),
-  name: text('name', 2, 80),
+  name: text('name', 2, 80).regex(/\p{L}/u, 'include letters in the recipient name'),
   phone,
   address: addressSchema,
   reviewedQuote: z.unknown().optional(),
