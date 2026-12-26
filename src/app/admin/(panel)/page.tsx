@@ -1,5 +1,6 @@
 import { formatPaise } from '@/lib/admin/rupees';
-import { recentSales } from '../_components/orderRead';
+import { SalesTrend } from '../_components/SalesTrend';
+import { ownerInsights } from '../_components/orderRead';
 import Link from 'next/link';
 import { LOW_STOCK_THRESHOLD } from '@/lib/catalogue/constants';
 import { getDashboard } from '@/lib/admin/service';
@@ -16,10 +17,11 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
 
   const period = (await searchParams).days;
   const days = period === '7' ? 7 : period === '90' ? 90 : 30;
-  const [res, sales] = await Promise.all([
+  const [res, insights] = await Promise.all([
     getDashboard(g.deps.repo).catch(() => null),
-    recentSales(days),
+    ownerInsights(days),
   ]);
+  const { sales, customers, queues, restock } = insights ?? {};
   const change = sales ? sales.salesPaise - sales.previousPaise : 0;
   const cloud = cloudinaryStatus();
   const c = res?.ok ? res.data.counts : null;
@@ -38,6 +40,11 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
         <input type="search" name="q" aria-label="Product name or SKU" placeholder="Name or SKU" maxLength={80} />
         <button className="adm-btn adm-btn--primary" type="submit">Search</button>
       </form>
+      {sales && <section className="adm-calendar" aria-label="Calendar product sales">
+        <div><span>Sales today</span><strong>{formatPaise(sales.calendar.today)}</strong></div>
+        <div><span>Since Monday</span><strong>{formatPaise(sales.calendar.week)}</strong></div>
+        <div><span>This month</span><strong>{formatPaise(sales.calendar.month)}</strong></div>
+      </section>}
       <section className="adm-card adm-sales" aria-labelledby="paid-sales">
         <div className="adm-section-title">
           <h2 id="paid-sales">Paid sales · Last {days} days</h2>
@@ -61,10 +68,31 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
                 {change === 0 ? 'unchanged' : `${change > 0 ? 'up' : 'down'} ${formatPaise(Math.abs(change))}`}
               </strong>.</span>
             </div>
-            <p className="adm-hint">By order date. Excludes cancellations and pending or completed refunds. Shipping is shown separately.</p>
+            <div className="adm-insight-grid">
+              <SalesTrend key={days} points={sales.trend} />
+              <section className="adm-leaders" aria-label="Best sellers">
+                <h3>Best sellers by units</h3>
+                {sales.leaders.length ? <ol>{sales.leaders.map((p, i) => (
+                  <li key={i}><span><strong>{p.name}</strong><small>{p.sku}</small></span>
+                    <span><strong>{p.units} {p.units === 1 ? 'unit' : 'units'}</strong><small>{formatPaise(p.salesPaise)}</small></span>
+                  </li>
+                ))}</ol> : <p className="adm-muted">No paid items yet.</p>}
+              </section>
+            </div>
+            <p className="adm-hint">Product sales use order dates and exclude shipping, cancellations and pending or completed refunds.
+              Today is included. Comparisons end at the same time of day.</p>
           </>
         ) : <ErrorState text="Sales totals are unavailable. Try reloading the dashboard." />}
       </section>
+      <section className="adm-card adm-signups" aria-label="Customer growth">
+        <h2>New customer accounts · {days} days</h2>
+        {customers ? <div>
+          <strong>{customers.current}</strong>
+          <span>{customers.current === customers.previous ? 'No change' :
+            Math.abs(customers.current - customers.previous) + (customers.current > customers.previous ? ' more' : ' fewer')} compared with {customers.previous} in the previous period</span>
+        </div> : <ErrorState text="Customer counts are unavailable." />}
+      </section>
+      {insights && <p className="adm-muted adm-small">Updated {insights.asOf} IST · All reporting dates use India time.</p>}
       <div className="adm-overview">
         <section className="adm-card">
           <div className="adm-section-title"><h2>Stock alerts</h2><Link href="/admin/inventory">Inventory →</Link></div>
@@ -78,6 +106,12 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
                   <strong className="adm-stat__value">{c.lowStock}</strong>Low stock
                 </Link>
               </div>
+              {restock && restock.length > 0 && <ul className="adm-stock-watch" aria-label="Lowest stock">
+                {restock.map(p => <li key={p.id}>
+                  <Link href={`/admin/inventory?status=active&stock=restock&q=${encodeURIComponent(p.sku)}`} prefetch={false}>{p.name}</Link>
+                  <strong>{p.stock === 0 ? 'Sold out' : p.stock + ' left'}</strong>
+                </li>)}
+              </ul>}
               <Link className="adm-btn adm-btn--ghost adm-restock" href="/admin/inventory?status=active&stock=restock">
                 View restock list ({c.outOfStock + c.lowStock})
               </Link>
@@ -87,12 +121,14 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
         </section>
         <section className="adm-card">
           <div className="adm-section-title"><h2>Orders</h2><Link href="/admin/orders">View all →</Link></div>
+          <p className="adm-muted adm-small">{queues ? 'Current order counts across all dates' : 'Counts unavailable. Open a queue to check orders.'}</p>
           <div className="adm-queue">
-            <Link href="/admin/orders?status=confirmed">Confirmed</Link>
-            <Link href="/admin/orders?status=processing">Processing</Link>
-            <Link href="/admin/orders?status=shipped">Shipped</Link>
-            <Link href="/admin/orders?status=delivered">Delivered</Link>
-            <Link href="/admin/orders?status=pending_payment">Awaiting payment</Link>
+            {([['confirmed', 'Confirmed'], ['processing', 'Processing'], ['shipped', 'Shipped'],
+              ['delivered', 'Delivered'], ['pending_payment', 'Awaiting payment']] as const).map(([status, label]) => (
+              <Link key={status} href={`/admin/orders?status=${status}`} prefetch={false}>
+                <span>{label}</span>{queues && <strong>{queues[status] ?? 0}</strong>}
+              </Link>
+            ))}
             <Link href="/admin/orders?refundRequired=true">Refunds due</Link>
             <Link className="adm-restock-link" href="/admin/orders?restockStatus=pending_approval">Restock approvals</Link>
           </div>

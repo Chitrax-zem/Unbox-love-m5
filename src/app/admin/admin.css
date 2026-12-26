@@ -285,3 +285,71 @@ fieldset.adm-catfields { border: 0; min-width: 0; margin: 0; padding: 0; }
   .adm-image { grid-template-columns: minmax(0, 1fr); }
   .adm-image__actions button { flex: 1 1 auto; }
 }
+
+/* Owner insights */
+.adm-calendar, .adm-insight-grid, .adm-axis, .adm-cursor { display: grid; min-width: 0; }
+.adm-calendar {
+  grid-template-columns: repeat(3,minmax(0,1fr)); margin-bottom: 1rem; padding: 1.1rem 0;
+  background: linear-gradient(105deg,var(--maroon),#72233f); color: white; border-radius: var(--radius);
+}
+.adm-calendar > div { padding: 0 1.3rem; }
+.adm-calendar > div + div { border-left: 1px solid #ffffff4d; }
+.adm-calendar span { font-size: .9rem; color: #ffe7ed; }
+.adm-calendar strong { display: block; font-size: clamp(1rem,2.4vw,1.7rem); font-variant-numeric: tabular-nums; }
+.adm-insight-grid { grid-template-columns: minmax(0,1.4fr) minmax(0,1fr); gap: 1.5rem; margin-top: 1rem; border-top: 1px solid var(--line); padding-top: 1rem; }
+.adm-insight-grid h3 { font-size: 1rem; margin: 0; color: var(--ink); }
+.adm-switch { display: inline-flex; border: 1px solid var(--line); border-radius: 3rem; }
+.adm-switch button, .adm-cursor button, .adm-bars button {
+  padding: 0; color: var(--maroon); background: transparent; font: inherit; border: 0; cursor: pointer;
+}
+.adm-switch button { min-height: 44px; padding: .4rem .8rem; border-radius: 3rem; font-size: .87rem; font-weight: 650; }
+.adm-switch button[aria-pressed="true"] { background: var(--maroon); color: white; }
+.adm-axis { grid-template-columns: minmax(2.5rem, max-content) minmax(0,1fr); grid-template-rows: 1fr 1fr; height: 144px; gap: 0 .6rem; margin: 1.1rem 0 .4rem; }
+.adm-axis > span, .adm-endpoints, .adm-leaders small { font-size: .8rem; color: var(--muted); }
+.adm-axis > span { max-width: 6rem; }
+.adm-axis > span + span { align-self: end; }
+.adm-bars {
+  grid-area: 1 / 2 / 3 / 3; display: flex; align-items: stretch; border-block: 1px solid var(--line);
+  background: linear-gradient(to bottom, transparent calc(50% - .5px), var(--line) 50%, transparent calc(50% + .5px));
+}
+.adm-bars button { flex: 1; min-width: 0; display: flex; align-items: end; justify-content: center; }
+.adm-bars button:hover, .adm-bars .is-selected { background: #fce7ea99; }
+.adm-bars span { width: 68%; max-width: 36px; background: var(--rose); border-radius: .35rem .35rem 0 0; }
+.adm-bars .is-selected span { background: var(--maroon); }
+.adm-endpoints, .adm-leaders li, .adm-stock-watch li, .adm-signups, .adm-signups > div {
+  display: flex; align-items: center; gap: .8rem; justify-content: space-between;
+}
+.adm-endpoints { margin-left: 3rem; }
+.adm-endpoints span:last-child, .adm-leaders li > span:last-child { text-align: right; }
+.adm-cursor { grid-template-columns: 44px 1fr 44px; background: var(--cream); border-radius: var(--radius-sm); padding: .4rem; margin-top: .7rem; align-items: center; }
+.adm-cursor output { display: grid; text-align: center; font-size: .88rem; }
+.adm-cursor button { font-size: 1.7rem; min-height: 44px; border: 1px solid var(--line); background: white; border-radius: 50%; }
+.adm-cursor button:disabled { opacity: .45; cursor: default; }
+.adm-leaders ol, .adm-stock-watch { margin: .35rem 0; padding: 0; list-style: none; }
+.adm-leaders li, .adm-stock-watch li { font-size: .88rem; padding: .6rem 0; }
+.adm-leaders li + li, .adm-stock-watch li + li { border-top: 1px solid var(--line); }
+.adm-leaders small { display: block; }
+.adm-leaders li > span:last-child { flex-shrink: 0; max-width: 46%; }
+.adm-stock-watch a { display: flex; align-items: center; min-height: 44px; font-weight: 600; }
+.adm-stock-watch strong { color: var(--warn); white-space: nowrap; }
+.adm-stock-watch li { padding: .1rem 0; }
+.adm-queue a { gap: .6rem; flex-wrap: wrap; text-align: center; }
+.adm-queue strong { padding: .1rem .5rem; border-radius: 1rem; background: var(--blush); }
+.adm-signups { flex-wrap: wrap; }
+.adm-signups h2 { margin: 0; }
+.adm-signups > div { color: var(--muted); font-size: .9rem; }
+.adm-signups strong { flex-shrink: 0; font-size: 1.45rem; color: var(--maroon); }
+@media (max-width: 1080px) {
+  .adm-insight-grid { grid-template-columns: minmax(0,1fr); }
+}
+@media (max-width: 600px) {
+  .adm-calendar { grid-template-columns: minmax(0,1fr); padding: .5rem 1rem; }
+  .adm-calendar > div { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .4rem 0; }
+  .adm-calendar > div + div { border-left: 0; border-top: 1px solid #ffffff40; }
+  .adm-calendar span { flex-shrink: 0; }
+  .adm-queue a:has(strong) { flex-direction: column; gap: .25rem; }
+  .adm-calendar strong { text-align: right; }
+  .adm-axis > span { max-width: 4rem; }
+  .adm-endpoints { margin-left: 0; }
+  .adm-cursor output { font-size: .82rem; }
+}

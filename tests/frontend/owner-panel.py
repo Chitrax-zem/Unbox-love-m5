@@ -58,19 +58,39 @@ def check(browser, bundle, width, height):
     expect(p.locator('.adm-table')).to_have_count(0)
     if width == 390:
         visit('?denied')
-        assert not p.evaluate('!!window.salesQuery')
+        assert not p.evaluate('!!(window.salesQuery || window.queueQuery || window.signupQuery || window.stockQuery)')
+        visit('?partial')
+        expect(p.locator('.adm-signups')).to_contain_text('unavailable')
+        expect(p.locator('.adm-queue strong')).to_have_count(0)
+        expect(p.locator('.adm-sales dd').first).to_have_text('₹4,398')
         visit('?nosales')
         expect(p.locator('.adm-sales')).to_contain_text('unavailable')
         visit('?empty')
         expect(p.locator('.adm-sales dd').first).to_have_text('₹0')
+        expect(p.locator('.adm-trend')).to_contain_text('No product sales')
+        expect(p.locator('.adm-leaders')).to_contain_text('No paid items')
+        expect(p.locator('.adm-signups strong')).to_have_text('0')
         expect(p.locator('.adm-comparison')).to_contain_text('unchanged')
         expect(p.locator('.adm-comparison')).to_contain_text('—')
         visit('?days=999')
         expect(p.locator('#paid-sales')).to_contain_text('30 days')
         p.get_by_text('90 days', exact=True).click()
         expect(p.locator('#paid-sales')).to_contain_text('90 days')
+        expect(p.locator('.adm-bars button')).to_have_count(13)
+        fits()
     visit('')
     expect(p.locator('.adm-sales dd')).to_have_text(['₹4,398', '2', '4', '₹50'])
+    expect(p.locator('.adm-calendar strong')).to_have_text(['₹2,199', '₹4,398', '₹4,398'])
+    expect(p.locator('.adm-bars button')).to_have_count(30)
+    expect(p.locator('.adm-signups')).to_contain_text('3 more')
+    assert p.locator('.adm-signups strong').evaluate("el => el.clientHeight <= Math.ceil(parseFloat(getComputedStyle(el).lineHeight))")
+    expect(p.locator('.adm-leaders')).to_contain_text('4 units')
+    expect(p.locator('.adm-stock-watch')).to_contain_text('2 left')
+    expect(p.locator('.adm-queue a[href*="pending_payment"] strong')).to_have_text('4')
+    expect(p.locator('.adm-queue a[href*="confirmed"] strong')).to_have_text('13')
+    expect(p.locator('.adm-queue a[href*="processing"] strong')).to_have_text('0')
+    assert p.evaluate('window.signupQuery[0].$match.role') == 'customer'
+    assert p.evaluate('window.stockQuery.status.$ne') == 'archived'
     match = p.evaluate('window.salesQuery[0].$match')
     assert match['paymentStatus'] == 'paid' and 'cancelled' not in match['status']['$in']
     assert match['refundRequired'] == {'$ne': True} and 'refunded' in match['refundStatus']['$nin']
@@ -80,12 +100,22 @@ def check(browser, bundle, width, height):
     expect(p.locator('.adm-sales [aria-current]')).to_have_text('7 days')
     expect(p.locator('.adm-comparison')).to_contain_text('down ₹502')
     assert p.evaluate("""() => {
-        const [match, group] = window.salesQuery
-        const date = match.$match.createdAt
-        const [field, boundary] = group.$group._id.$gte
+        const now = window.salesQuery[0].$match.createdAt.$lte
+        const facet = window.salesQuery.find(stage => stage.$facet).$facet
+        const start = facet.daily[0].$match.createdAt.$gte
+        const previous = facet.previous[0].$match.createdAt
         const week = 7 * 86400000
-        return field === '$createdAt' && date.$lte - boundary === week && boundary - date.$gte === week
+        return (start.getTime() + 19800000) % 86400000 === 0 &&
+            start - previous.$gte === week && now - previous.$lte === week &&
+            facet.leaders.some(stage => stage.$limit === 5)
     }""")
+    expect(p.locator('.adm-bars button')).to_have_count(7)
+    p.locator('.adm-switch button').last.click()
+    expect(p.locator('.adm-axis > span').first).to_have_text('1')
+    p.get_by_role('button', name='Previous interval').click()
+    expect(p.locator('.adm-cursor output')).to_contain_text('0 paid orders')
+    p.locator('.adm-bars button').nth(4).click()
+    expect(p.locator('.adm-cursor output')).to_contain_text('₹2,199')
     fits()
     p.get_by_text('Restock approvals').click()
     expect(p.locator('select[name=restockStatus]')).to_have_value('pending_approval')

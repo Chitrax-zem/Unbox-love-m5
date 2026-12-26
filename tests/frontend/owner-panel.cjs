@@ -53,15 +53,44 @@ export const listAllOrders = async (_, filters) => {
   window.orderSearch = filters.get('q');
   return result({items:[order],pagination});
 };
+export const Product = {
+  find(query) {
+    window.stockQuery = query;
+    return {
+      select(){return this}, sort(){return this}, limit(){return this}, maxTimeMS(){return this},
+      lean:async () => [{...product,_id:'one'}],
+    };
+  }
+};
+export const User = {
+  aggregate(pipeline) {
+    window.signupQuery = pipeline;
+    return {option:async () => {
+      if (params.has('partial')) throw Error('Unavailable');
+      return params.has('empty') ? [] : [{current:11,previous:8}];
+    }};
+  }
+};
 export const Order = {
   aggregate(pipeline) {
+    const match = pipeline[0].$match;
+    if (!match.createdAt) {
+      window.queueQuery = pipeline;
+      return {option:async () => {
+        if (params.has('partial')) throw Error('Unavailable');
+        return [{_id:'confirmed',count:13},{_id:'pending_payment',count:4}];
+      }};
+    }
     window.salesQuery = pipeline;
     return {option:async () => {
       if (params.has('nosales')) throw Error('Unavailable');
-      return params.has('empty') ? [] : [
-        {_id:false,orders:1,units:3,salesPaise:params.get('days')==='7'?490000:350000,shippingPaise:0},
-        {_id:true,orders:2,units:4,salesPaise:439800,shippingPaise:5000}
-      ];
+      const day = offset => new Date(match.createdAt.$lte.getTime() + 19800000 - offset * 86400000).toISOString().slice(0,10);
+      return params.has('empty') ? [] : [{
+        previous: [{salesPaise:params.get('days')==='7'?490000:350000}],
+        daily: [0,2].map(i=>({_id:day(i),orders:1,units:2,salesPaise:219900,shippingPaise:2500})),
+        leaders: [{name:product.name,sku:product.sku,units:4,salesPaise:439800}],
+        calendar: [{today:219900,week:439800,month:439800}],
+      }];
     }};
   },
   find(query) {
