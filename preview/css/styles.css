@@ -1034,3 +1034,53 @@ html[data-gift] #splash { display: none; }
 .ul-note-card > span { color: #a84363; }
 .ul-note-card p { white-space: pre-wrap; margin: 0; color: #4a2330; }
 .ul-note-card small { font: 600 .65rem/1.4 system-ui,sans-serif; letter-spacing: .17em; text-transform: uppercase; }
+
+/* Gift finder */
+.finder-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .4rem 1rem; }
+.finder-link { display: inline-flex; align-items: center; gap: .35rem; min-height: 44px; font-weight: 650; }
+.gf-form, .gf-results { padding-block: clamp(1.25rem, 4vw, 3rem) 4rem; }
+.gf-form { max-width: 790px; }
+.gf-form h1, .gf-results h1 { font-size: clamp(2rem, 5vw, 3.1rem); margin-bottom: .25em; }
+.gf-form .eyebrow, .gf-results .eyebrow { color: var(--maroon); }
+.gf-form .icon, .gf-results .icon { vertical-align: -.2em; }
+#gift-finder { background: white; padding: clamp(1rem, 4vw, 2rem); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
+#gift-finder fieldset { border: 0; margin: 0; min-width: 0; padding: 0 0 1.3rem; }
+#gift-finder legend { font-size: 1.05rem; font-weight: 650; padding: 0; margin-bottom: .5rem; }
+#gift-finder small { font-weight: 400; color: var(--muted); display: inline-block; }
+.gf-options { display: flex; gap: .5rem; flex-wrap: wrap; }
+.gf-options label { position: relative; }
+.gf-options input:not([type=text]) { position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; cursor: pointer; opacity: 0; }
+.gf-options label:not(.gf-max) span, .gf-options button, .gf-max {
+  display: inline-flex; align-items: center; min-height: 44px; padding: .45rem .85rem;
+  border-radius: 2rem; border: 1px solid var(--pink); color: var(--maroon); background: var(--cream); font-size: .91rem;
+}
+.gf-options input:focus-visible + span, .gf-max:focus-within { outline: 3px solid var(--rose); outline-offset: 2px; }
+.gf-options label input:checked + span, .gf-options button[aria-pressed=true] { background: var(--maroon); border-color: var(--maroon); color: white; }
+.gf-options input + span::before { content: '✓'; visibility: hidden; margin-right: .3em; margin-left: -.3em; }
+.gf-options input:checked + span::before { visibility: visible; }
+.gf-max { gap: .45rem; border-radius: var(--radius-sm); background: white; min-width: 0; }
+.gf-max input { width: 8rem; max-width: 100%; font-size: 1rem; border: none; background: transparent; outline: none; }
+#gf-error { margin: .5rem 0 0; color: var(--bad); font-size: .9rem; }
+#gf-error:empty { margin: 0; }
+#gift-finder .finder-row { border-top: 1px solid var(--line); padding-top: 1rem; }
+#gf-reset, .gf-results .btn-ghost { min-height: 44px; }
+.gf-results > .muted { background: var(--blush); border-radius: var(--radius-sm); padding: .65rem 1rem; margin-top: .7rem; color: var(--ink); }
+.gf-picks { margin-top: 1.8rem; }
+.gf-picks h2 { font-size: clamp(1.45rem, 3vw, 1.9rem); }
+.gf-pick { min-width: 0; display: flex; flex-direction: column; }
+.gf-pick .card { flex: 1; }
+.gf-reason { color: var(--maroon); font-size: .85rem; font-weight: 650; margin: 0 0 .55rem; }
+@supports (grid-template-rows: subgrid) {
+  .gf-pick { display: grid; grid-row: span 2; grid-template-rows: subgrid; row-gap: 0; }
+  .gf-pick .card { grid-row: 2; }
+}
+.gf-browse { margin-top: 2rem; }
+@media (max-width: 540px) {
+  .shop-head .finder-link { font-size: .86rem; }
+  .shop-head .finder-row { gap: .1rem .45rem; }
+  .gf-options label:not(.gf-max) span, .gf-options button { padding-inline: .65rem; }
+  .gf-max { width: 100%; }
+  .gf-max input { flex: 1; min-width: 0; }
+  #gift-finder .btn { padding-inline: 1rem; }
+  .gf-reason { font-size: .79rem; }
+}

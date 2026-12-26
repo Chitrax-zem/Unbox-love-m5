@@ -209,6 +209,7 @@
             <div class="hero-cta">
               <a class="btn btn-primary" href="#/shop">Shop gifts</a>
               <a class="btn btn-ghost" href="#/customize">Customise a hamper</a>
+              <a class="finder-link" href="#/finder">${UL.icon('sparkle')} Gift finder</a>
             </div>
             <ul class="trust"><li>📦 ${e(UL.config.shipping.coverage)} delivery</li><li>🎁 Hampers made with love</li><li>💌 Customised on request</li></ul>
           </div>
@@ -445,6 +446,12 @@
     };
   };
 
+  // Load the quiz only when requested so it doesn't delay storefront startup.
+  V.finder = async ctx => {
+    await import('./finder.js');
+    return UL.finder.view(ctx);
+  };
+
   V.shop = (ctx) => {
     const st = UL.shopFilters(ctx.query);
     const cats = UL.db.categories.filter((c) => c.visible).sort((a, b) => a.order - b.order);
@@ -462,7 +469,8 @@
       html: `
       <div class="page-head shop-head"><div class="container">
         <nav class="crumbs" aria-label="Breadcrumb"><a href="#/">Home</a> / <span>Shop</span></nav>
-        <h1 id="shop-title">Shop gifts</h1>
+        <div class="finder-row"><h1 id="shop-title">Shop gifts</h1>
+          <a class="finder-link" href="#/finder">${UL.icon('sparkle')} Gift finder</a></div>
         <p id="shop-sub">Cute, thoughtful and ready to be unboxed.</p>
       </div></div>
       <div class="container">

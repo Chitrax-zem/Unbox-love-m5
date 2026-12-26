@@ -15,7 +15,7 @@
     ['/', 'home'], ['/shop', 'shop'], ['/product/:slug', 'product'], ['/cart', 'cart'], ['/checkout', 'checkout'],
     ['/login', 'login'], ['/register', 'register'], ['/forgot-password', 'forgot'], ['/account', 'account'], ['/favourites', 'favourites'],
     ['/track', 'track'], ['/customize', 'customize'], ['/about', 'about'], ['/contact', 'contact'], ['/policy/:slug', 'policy'],
-    ['/order/:id', 'order'],
+    ['/order/:id', 'order'], ['/finder', 'finder'],
   ].map(([pattern, view]) => {
     const keys = [];
     const re = new RegExp('^' + pattern.replace(/:([a-z]+)/g, (_, k) => { keys.push(k); return '([^/]+)'; }) + '/?$');
@@ -113,10 +113,11 @@
     firstRender = false;
   }
 
-  const catalogueViews = new Set(['home', 'shop', 'product', 'favourites']);
+  const catalogueViews = new Set(['home', 'shop', 'product', 'favourites', 'finder']);
   let availabilityRefresh = null;
   async function refreshAvailability(force = false) {
     if (!current || !catalogueViews.has(current.viewName)) return false;
+    if (current.viewName === 'finder' && current.query.show !== 'ideas') return false;
     if (!force && (document.hidden || UL.modal.isOpen() || UL.drawer.isOpen() ||
         document.activeElement?.matches('input, textarea, select, [contenteditable="true"]'))) return false;
     if (availabilityRefresh) return availabilityRefresh;
@@ -182,7 +183,7 @@
     document.querySelectorAll('.nav a').forEach((a) => a.removeAttribute('aria-current'));
     let key = '';
     if (path === '/shop') key = query.cat === 'gift-hampers' ? 'hampers' : query.cat === 'jewellery' ? 'jewellery' : 'shop';
-    else if (path.startsWith('/product')) key = 'shop';
+    else if (path === '/finder' || path.startsWith('/product')) key = 'shop';
     else if (path === '/customize') key = 'customize';
     else if (path === '/about') key = 'about';
     else if (path === '/contact') key = 'contact';
@@ -566,7 +567,8 @@
     if (booting) return; // boot renders the latest hash when its reads finish
     let earlyRead, catalogueReady;
     try {
-      if (path === '/' || path === '/shop' || path === '/favourites' || path.startsWith('/product/')) {
+      if (path === '/' || path === '/shop' || path === '/favourites' || path.startsWith('/product/') ||
+          (path === '/finder' && parseHash().query.show === 'ideas')) {
         // The product endpoint always checks this item's price and stock. Only
         // recommendations need the full catalogue, which can span many pages.
         const product = path.startsWith('/product/');
