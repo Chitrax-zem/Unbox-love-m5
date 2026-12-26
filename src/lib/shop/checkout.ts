@@ -14,6 +14,7 @@ import { isPayable, toCustomerOrder, type CustomerOrder } from './orders';
 import { priceLines, toOrderItem, totalsOf } from './pricing';
 import { createRazorpayOrder, RazorpayError, type FetchLike } from './razorpay';
 import { expiryReconciler, reconcileRazorpayOrder } from './reconcile';
+import { couponFields, type AppliedCoupon } from './coupons';
 import { conflict, done, invalid, unavailable, upstream, type Result } from './result';
 import { parseCheckoutInput } from './schemas';
 import { matchesCheckoutQuote } from './checkout-quote';
@@ -130,7 +131,7 @@ export async function checkout(ctx: CheckoutCtx, user: { id: string; name: strin
 
   const existing = await ctx.repo.findOrderByIdempotency(user.id, idempotencyKey);
   if (existing) {
-    if (!matchesCheckout(existing, name, phone, address)) {
+    if (existing.coupon?.code !== p.value.couponCode || !matchesCheckout(existing, name, phone, address)) {
       return conflict('idempotency_conflict', 'This checkout attempt belongs to an order with different details. Review your existing order before trying again.');
     }
     return resume(ctx, cfg, existing);
@@ -168,9 +169,17 @@ export async function checkout(ctx: CheckoutCtx, user: { id: string; name: strin
     const problems: Problem[] = bad.map((l) => ({ field: l.productId, reason: l.issue === 'unavailable' ? 'is no longer available' : l.issue === 'quantity_limit' ? 'quantity is above the per-order limit' : `only ${l.stock} in stock` }));
     return conflict('cart_has_issues', 'Some items in your cart are no longer available in the quantity you chose. Please review your cart.', problems);
   }
-  const totals = totalsOf(lines, ctx.shippingFeePaise);
+  let totals = totalsOf(lines, ctx.shippingFeePaise);
+  let coupon: AppliedCoupon | undefined;
+  if (p.value.couponCode) {
+    const offer = await ctx.repo.coupons?.quote(user.id, p.value.couponCode, totals, ctx.now());
+    if (!offer?.ok) return conflict('coupon_changed', offer?.message ?? 'Coupons are temporarily unavailable.');
+    coupon = offer.coupon;
+    totals = offer.totals;
+  }
 
   if (!matchesCheckoutQuote(p.value.reviewedQuote, {
+        ...(coupon && couponFields(coupon)),
         items: lines.map(l => ({
           productId: l.productId,
           quantity: l.quantity,
@@ -188,13 +197,14 @@ export async function checkout(ctx: CheckoutCtx, user: { id: string; name: strin
 
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const r = await ctx.repo.reserveAndCreateOrder({
-      userId: user.id, orderNumber: ctx.newOrderNumber(), idempotencyKey, items: lines.map(toOrderItem), ...totals,
+      userId: user.id, orderNumber: ctx.newOrderNumber(), idempotencyKey, items: lines.map(toOrderItem), ...totals, ...(coupon && { coupon }),
       customer: { name, phone, email: user.email }, address, cartVersion: cart.version,
       reservationExpiresAt: new Date(now.getTime() + RESERVATION_MS), now,
     });
+    if (r.kind === 'coupon_changed') return conflict('coupon_changed', 'This offer changed. Remove the code and review the new total.');
     if (r.kind === 'number_taken') continue;
     if (r.kind === 'existing') {
-      if (!matchesCheckout(r.order, name, phone, address)) {
+      if (r.order.coupon?.code !== p.value.couponCode || !matchesCheckout(r.order, name, phone, address)) {
         return conflict('idempotency_conflict', 'This checkout attempt belongs to an order with different details. Review your existing order before trying again.');
       }
       return resume(ctx, cfg, r.order);

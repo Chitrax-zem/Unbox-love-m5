@@ -17,6 +17,7 @@ export type CustomerOrder = {
   shipment?: ReturnType<typeof shipmentInfo>;
   refund: CustomerRefund;
   id: string; orderNumber: string; status: OrderStatus; paymentStatus: OrderRecord['paymentStatus'];
+  coupon?: OrderRecord['coupon'];
   items: OrderItem[]; subtotalPaise: number; shippingPaise: number; totalPaise: number;
   customer: { name: string; phone: string }; address: OrderRecord['address'];
   history: { status: OrderStatus; at: string }[]; createdAt: string; paidAt: string | null;
@@ -94,7 +95,7 @@ export function toCustomerOrder(o: OrderRecord, now: Date): CustomerOrder {
   return {
     ...(o.status === 'shipped' || o.status === 'delivered' ? { shipment: shipmentInfo(o.shipment) } : {}),
     refund: customerRefund(o), id: o.id, orderNumber: o.orderNumber, status: o.status, paymentStatus: o.paymentStatus, items: o.items,
-    subtotalPaise: o.subtotalPaise, shippingPaise: o.shippingPaise, totalPaise: o.totalPaise,
+    ...(o.coupon && { coupon: o.coupon }), subtotalPaise: o.subtotalPaise, shippingPaise: o.shippingPaise, totalPaise: o.totalPaise,
     customer: { name: o.customer.name, phone: o.customer.phone }, address: o.address,
     history: o.history.map((h) => ({ status: h.status, at: h.at.toISOString() })), createdAt: o.createdAt.toISOString(), paidAt: iso(o.paidAt),
     reservationExpiresAt: o.status === 'pending_payment' ? o.reservationExpiresAt.toISOString() : null, canPay: isPayable(o, now), canResumePayment: canResumePayment(o, now),

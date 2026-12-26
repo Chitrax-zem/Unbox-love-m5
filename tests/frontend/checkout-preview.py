@@ -54,6 +54,15 @@ def check(browser, width, height):
             line.update(lineTotalPaise=line['quantity'] * line['unitPricePaise'])
             cart.update(subtotalPaise=line['lineTotalPaise'], totalPaise=line['lineTotalPaise'] + cart['shippingPaise'])
             return route.fulfill(json=cart)
+        if url.path == '/api/checkout/coupon' and req.method == 'POST':
+            data = req.post_data_json
+            assert data['reviewedQuote']['totalPaise'] == cart['totalPaise']
+            if data['code'] == 'BAD':
+                return route.fulfill(status=409, json={"error": {"message": "Expired code"}})
+            free = data['code'] == 'FREE'
+            return route.fulfill(json=dict(items=data['reviewedQuote']['items'], couponCode=data['code'],
+                productOffPaise=0 if free else 10000, shippingOffPaise=5000 if free else 0,
+                shippingPaise=0 if free else 5000, totalPaise=cart['totalPaise'] - (5000 if free else 10000)))
         if url.path == '/api/checkout' and req.method == 'POST':
             posts.append(req.post_data_json)
             if len(posts) == 1:
@@ -110,6 +119,20 @@ def check(browser, width, height):
     page.click('.drawer a[href="#/checkout"]')
     submit = page.locator('[data-form=checkout] [type=submit]')
     assert not requests
+    code = page.locator('#checkout-code')
+    apply = page.locator('[data-apply-code]')
+    code.fill('BAD')
+    code.press('Enter')
+    expect(page.locator('#coupon-note')).to_contain_text('Expired')
+    expect(submit).to_contain_text('1,349')
+    code.fill('SAVE')
+    apply.click()
+    expect(submit).to_contain_text('1,249')
+    expect(page.locator('[data-coupon-row]')).to_contain_text('SAVE')
+    expect(page.locator('.checkout-layout summary strong')).to_contain_text('1,249')
+    apply.click()
+    expect(submit).to_contain_text('1,349')
+    assert not posts
     page.click('[data-address-toggle]')
     expect(page.locator('[data-book-note]')).to_contain_text('manual entry')
     page.fill('#f-phone', '5555')
@@ -173,6 +196,12 @@ def check(browser, width, height):
     expect(page.locator('.mini-line')).to_contain_text('₹1,299 × 2')
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.check('#f-ack')
+    code.fill('FREE')
+    apply.click()
+    expect(submit).to_contain_text('2,598')
+    expect(page.locator('#f-ack')).not_to_be_checked()
+    expect(page.locator('.checkout-layout [data-shipping]')).to_contain_text('Free')
+    page.check('#f-ack')
     other = page.context.new_page()
     other.route("**/*", fixture)
     other.goto("https://local.test/index.html?nosplash#/checkout")
@@ -191,7 +220,7 @@ def check(browser, width, height):
     expect(page.locator('[data-check-orders]')).to_be_visible()
     assert len(posts) == 1 and posts[0]['phone'] == '9876543210'
     assert posts[0]['address']['pincode'] == '226001'
-    assert posts[0]['reviewedQuote']['totalPaise'] == 264800
+    assert posts[0]['reviewedQuote']['totalPaise'] == 259800
     page.reload()
     expect(page.locator('[data-check-orders]')).to_be_visible()
     expect(page.locator('#f-ack')).not_to_be_checked()
@@ -200,6 +229,9 @@ def check(browser, width, height):
                          ('line2', 'Near the park'), ('city', 'Lucknow')]:
         page.fill('#f-' + field, value)
     page.select_option('#f-state', 'Uttar Pradesh')
+    code.fill('FREE')
+    apply.click()
+    expect(submit).to_contain_text('2,598')
     page.check('#f-ack')
     expect(review).to_contain_text('226001')
     submit.click()
@@ -210,6 +242,8 @@ def check(browser, width, height):
     retry.click()
     expect(submit).to_contain_text('2,598')
     assert posts[0] == posts[1]
+    assert posts[0]['couponCode'] == 'FREE' and posts[0]['reviewedQuote']['totalPaise'] == 259800
+    expect(code).to_have_value('')
     expect(page.locator('.review-change')).to_be_visible()
     expect(page.locator('.price-rows')).to_contain_text('Free')
     expect(page.locator('.review-total')).to_contain_text('free delivery')

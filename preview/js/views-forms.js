@@ -309,6 +309,7 @@
         </div>
         <aside class="summary" aria-label="Order summary"><h2>Summary</h2>
           <div class="sum-row"><span>Subtotal</span><strong>${UL.formatINR(o.subtotalPaise)}</strong></div>
+          ${o.coupon ? `<div class="sum-row"><span>Coupon · ${e(o.coupon.code)}</span><strong>${o.coupon.productOffPaise ? '−' + UL.formatINR(o.coupon.productOffPaise) : UL.formatINR(o.coupon.shippingOffPaise) + ' delivery saved'}</strong></div>` : ''}
           <div class="sum-row"><span>Shipping</span><strong>${o.shippingPaise === 0 ? 'Free' : UL.formatINR(o.shippingPaise)}</strong></div>
           <div class="sum-row total"><span>Total</span><span>${UL.formatINR(o.totalPaise)}</span></div>
           <p class="hint">${e(PAY[o.paymentStatus] || o.paymentStatus)}</p>

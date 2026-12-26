@@ -3,6 +3,7 @@ const { build } = require('esbuild');
 const pages = `
 import { createRoot } from 'react-dom/client';
 import layout from '@/app/admin/(panel)/layout';
+import coupons from '@/app/admin/(panel)/coupons/page';
 import overview from '@/app/admin/(panel)/page';
 import products from '@/app/admin/(panel)/products/page';
 import newProduct from '@/app/admin/(panel)/products/new/page';
@@ -11,7 +12,7 @@ import orders from '@/app/admin/(panel)/orders/page';
 import detail from '@/app/admin/(panel)/orders/[id]/page';
 
 const params = Object.fromEntries(new URLSearchParams(location.search));
-const page = { '/admin': overview, '/admin/products': products, '/admin/products/new': newProduct, '/admin/inventory': inventory,
+const page = { '/admin': overview, '/admin/coupons': coupons, '/admin/products': products, '/admin/products/new': newProduct, '/admin/inventory': inventory,
   '/admin/orders': orders, '/admin/orders/one': detail }[location.pathname];
 (async () => {
   const children = await page({ searchParams: Promise.resolve(params), params: Promise.resolve({ id: 'one' }) });
@@ -25,6 +26,8 @@ export const usePathname = () => location.pathname;
 export const useRouter = () => ({ refresh: () => window.refreshed = true });
 export const notFound = () => { throw Error('unknown page'); };
 const params = new URLSearchParams(location.search);
+export const performanceRows = async () => [{ code:'SAMPLE', kind:'percent', value:10, active:true,
+  minimumPaise:0, through:'2099-01-01', firstOnly:false, limit:2, orders:3, paidPaise:270000, savingsPaise:30000 }];
 export async function requireOwnerPage() {
   return params.has('denied') ? {ok:false, denied:'forbidden'} :
     {ok:true, deps:{repo:{allCategories:async()=>[{id:'c', name:'Gift baskets'}]}}, csrfToken:'test-only', user:{name:'Sample owner'}};

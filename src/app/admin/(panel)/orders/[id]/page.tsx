@@ -52,6 +52,7 @@ export default async function AdminOrderPage({ params }: { params: Promise<{ id:
           <thead><tr><th scope="col">Product (snapshot)</th><th scope="col">SKU</th><th scope="col" className="num">Unit</th><th scope="col" className="num">Qty</th><th scope="col" className="num">Line</th></tr></thead>
           <tbody>{o.items.map((i) => <tr key={i.productId + i.sku}><td data-label="Product">{i.name}</td><td data-label="SKU"><code>{i.sku}</code></td><td data-label="Unit" className="num">{formatPaise(i.unitPricePaise)}</td><td data-label="Qty" className="num">{i.quantity}</td><td data-label="Line" className="num">{formatPaise(i.lineTotalPaise)}</td></tr>)}</tbody>
         </table></div>
+        {o.coupon && <p>Coupon · {o.coupon.code} · {formatPaise(o.coupon.productOffPaise + o.coupon.shippingOffPaise)} saved on {o.coupon.shippingOffPaise ? 'delivery' : 'items'}</p>}
         <p>Subtotal {formatPaise(o.subtotalPaise)} · Shipping {formatPaise(o.shippingPaise)} · <strong>Total {formatPaise(o.totalPaise)}</strong></p>
         <p className="adm-muted adm-small">Deliver to: {o.address.line1}{o.address.line2 ? `, ${o.address.line2}` : ''}, {o.address.city}, {o.address.state} {o.address.pincode}</p>
       </div>

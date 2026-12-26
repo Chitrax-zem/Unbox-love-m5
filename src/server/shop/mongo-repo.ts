@@ -1,3 +1,4 @@
+import { coupons, reserveCoupon, stillEligible } from './coupons';
 import { MAX_UNPAID_RESERVATIONS } from '../../lib/shop/constants';
 /**
  * MongoDB implementation of ShopRepo.
@@ -125,7 +126,7 @@ function toOrder(d: Lean): OrderRecord {
 
     })),
 
-    subtotalPaise: d.subtotalPaise, shippingPaise: d.shippingPaise, totalPaise: d.totalPaise,
+    ...(d.coupon && { coupon: d.coupon }), subtotalPaise: d.subtotalPaise, shippingPaise: d.shippingPaise, totalPaise: d.totalPaise,
 
     shipment: d.shipment ?? null,
     customer: { name: d.customer?.name ?? '', phone: d.customer?.phone ?? '', email: d.customer?.email ?? '' },
@@ -171,6 +172,7 @@ const toIssue = (d: Lean): PaymentIssueRecord => ({
 const entry = (status: OrderStatus, at: Date, by: HistoryEntry['by'], note: string): HistoryEntry => ({ status, at, by, note });
 
 export const mongoShopRepo: ShopRepo = {
+  coupons,
 
   // ------------------------------------------------------------------ cart
 
@@ -331,6 +333,8 @@ export const mongoShopRepo: ShopRepo = {
 
         if (!cart || (cart.version ?? 0) !== d.cartVersion) throw new Rollback<ReserveResult>({ kind: 'cart_changed' });
 
+        if (d.coupon && !(await reserveCoupon(d, session))) throw new Rollback<ReserveResult>({ kind: 'coupon_changed' });
+
         // Successful reservations also update the same
         // customer cart inside this transaction.
         const held = await Order.countDocuments({
@@ -383,7 +387,7 @@ export const mongoShopRepo: ShopRepo = {
 
           items: d.items.map((i) => ({ ...i, productId: oid(i.productId) })),
 
-          subtotalPaise: d.subtotalPaise, shippingPaise: d.shippingPaise, totalPaise: d.totalPaise,
+          ...(d.coupon && { coupon: d.coupon }), subtotalPaise: d.subtotalPaise, shippingPaise: d.shippingPaise, totalPaise: d.totalPaise,
 
           customer: d.customer, address: d.address, status: 'pending_payment', paymentStatus: 'pending', stockState: 'reserved',
 
@@ -595,6 +599,13 @@ export const mongoShopRepo: ShopRepo = {
 
       const revived = await inTransaction<Lean | null>(async (session) => {
 
+        if (current.coupon) {
+          // Serialize a late revival with checkout, and never silently exceed a customer's limit.
+          const cart = await Cart.updateOne({ userId: current.userId }, { $inc: { version: 1 } }, { session });
+          if (!cart.matchedCount || !(await stillEligible(String(current.userId), current.coupon, session))) {
+            throw new Rollback<Lean | null>(null);
+          }
+        }
         const claimed = (await Order.findOneAndUpdate(
 
           { _id: id, ...association, status: 'expired', stockState: 'released', paymentStatus: { $ne: 'paid' } },

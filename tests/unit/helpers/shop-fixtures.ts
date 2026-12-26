@@ -115,7 +115,7 @@ export function memoryShopRepo(opts: { jitter?: boolean } = {}) {
       seq += 1;
       const o: OrderRecord = {
         id: hex24(0xb000 + seq), orderNumber: d.orderNumber, userId: d.userId, idempotencyKey: d.idempotencyKey, items: clone(d.items),
-        subtotalPaise: d.subtotalPaise, shippingPaise: d.shippingPaise, totalPaise: d.totalPaise, customer: { ...d.customer }, address: { ...d.address },
+        ...(d.coupon && { coupon: d.coupon }), subtotalPaise: d.subtotalPaise, shippingPaise: d.shippingPaise, totalPaise: d.totalPaise, customer: { ...d.customer }, address: { ...d.address },
         status: 'pending_payment', paymentStatus: 'pending', stockState: 'reserved', reservationExpiresAt: d.reservationExpiresAt,
         razorpayOrderId: null, razorpayPaymentId: null, paymentInitAt: d.now, paymentInitAmbiguous: false, paidAt: null, refundRequired: false, restockStatus: 'not_required', refundStatus: 'not_required',
         restockApprovedAt: null, restockApprovedBy: null, restockNote: '', refundRecordedAt: null, refundRecordedBy: null, refundReference: null, refundNote: '',

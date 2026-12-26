@@ -1,3 +1,4 @@
+import type { CouponRepo, AppliedCoupon } from './coupons';
 /** Records, the repository contract and the dependency bundle for cart / checkout / orders / payments. */
 import type { Shipment } from './shipment';
 import type { AuthDeps } from '../auth/types';
@@ -27,6 +28,7 @@ export type OrderRecord = {
   userId: string;
   idempotencyKey: string;
   items: OrderItem[];
+  coupon?: AppliedCoupon;
   subtotalPaise: number;
   shippingPaise: number;
   totalPaise: number;
@@ -68,6 +70,7 @@ export type OrderDraft = {
   orderNumber: string;
   idempotencyKey: string;
   items: OrderItem[];
+  coupon?: AppliedCoupon;
   subtotalPaise: number;
   shippingPaise: number;
   totalPaise: number;
@@ -80,6 +83,7 @@ export type OrderDraft = {
 };
 
 export type ReserveResult =
+  | { kind: 'coupon_changed' }
   | { kind: 'created'; order: OrderRecord }
   | { kind: 'existing'; order: OrderRecord }
   | { kind: 'insufficient'; productId: string }
@@ -123,6 +127,7 @@ export type EventClaim = { kind: 'claimed'; token: string } | { kind: 'processed
 export type OrderQuery = { userId?: string; orderNumber?: string; status?: OrderStatus; paymentStatus?: PaymentStatus; refundRequired?: boolean; restockStatus?: 'pending_approval' | 'restocked'; search?: string; skip: number; limit: number };
 
 export interface ShopRepo {
+  coupons?: CouponRepo;
   // ---- cart
   getCart(userId: string): Promise<CartRecord | null>;
   /** quantity 0 removes the line. Creates the cart if needed and bumps `version`. */

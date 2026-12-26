@@ -18,6 +18,10 @@ def check(browser, bundle, width, height):
         req = r.request
         assert req.url.startswith('https://owner.test/')
         path = req.url.split('owner.test')[1]
+        if path == '/api/admin/coupons':
+            assert req.method == 'POST' and req.headers['x-csrf-token'] == 'test-only'
+            writes.append((path, req.post_data_json))
+            return r.fulfill(json={'code': req.post_data_json['code']})
         if path == '/api/admin/uploads':
             assert req.method == 'POST' and req.headers['x-csrf-token'] == 'test-only'
             uploads.append(path)
@@ -243,6 +247,23 @@ def check(browser, bundle, width, height):
     p.wait_for_function('window.refreshed')
     assert len(writes) == 4 and writes[-1] == ('/api/admin/orders/one', {
         'status': 'shipped', 'note': '', 'shipment': {'carrier': 'Delhivery', 'waybill': '1234567890'}})
+    assert not errors, errors
+    visit('/coupons')
+    expect(p.locator('article')).to_contain_text('₹2,700')
+    p.get_by_text('Pause', exact=True).click()
+    expect(p.locator('.adm-offers [role=status]')).to_contain_text('paused')
+    assert writes[-1][1] == dict(action='toggle', code='SAMPLE', active=False)
+    p.fill('[name=code]', 'DEMO-10')
+    p.select_option('.adm-offers select', 'fixed')
+    p.fill('[name=amount]', '25.50')
+    p.fill('[name=minimum]', '499')
+    p.fill('[name=through]', '2099-01-01')
+    p.check('.adm-offers [type=checkbox]')
+    p.get_by_text('Create coupon', exact=True).click()
+    expect(p.locator('.adm-offers [role=status]')).to_contain_text('created')
+    assert writes[-1][1] == dict(action='create', code='DEMO-10', kind='fixed', value=2550, minimumPaise=49900,
+                                 firstOnly=True, limit=1, through='2099-01-01')
+    fits()
     assert not errors, errors
     p.close()
     print(f'PASS owner dashboard {width}x{height}', flush=True)

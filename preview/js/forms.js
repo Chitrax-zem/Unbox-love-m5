@@ -454,10 +454,69 @@
     });
   }
 
+  function bindCoupon(form) {
+    const input = form.querySelector('#checkout-code');
+    if (!input) return;
+    const apply = form.querySelector('[data-apply-code]');
+    const note = form.querySelector('#coupon-note');
+    const submit = form.querySelector('[type=submit]');
+    const base = JSON.parse(form.elements.reviewedQuote.value);
+    const summary = form.closest('.checkout-layout').querySelector('aside');
+    const money = UL.formatINR;
+    function display(q) {
+      const savings = (q.productOffPaise || 0) + (q.shippingOffPaise || 0);
+      summary.querySelector('[data-coupon-row]')?.remove();
+      if (q.couponCode) {
+        const row = document.createElement('div');
+        row.className = 'sum-row';
+        row.dataset.couponRow = '';
+        row.innerHTML = '<span></span><strong></strong>';
+        row.querySelector('span').textContent = q.couponCode;
+        row.querySelector('strong').textContent = q.shippingOffPaise ? 'Delivery waived' : '−' + money(savings);
+        summary.querySelector('.total').before(row);
+      }
+      summary.querySelector('[data-shipping]').textContent = q.shippingPaise ? money(q.shippingPaise) : 'Free';
+      summary.querySelectorAll('summary strong, .total strong').forEach(el => { el.textContent = money(q.totalPaise); });
+      form.querySelector('.review-total span').textContent = money(q.totalPaise - q.shippingPaise) + ' + ' +
+        (q.shippingPaise ? money(q.shippingPaise) + ' delivery' : 'free delivery');
+      submit.textContent = 'Place order — ' + money(q.totalPaise);
+      form.elements.reviewedQuote.value = JSON.stringify(q);
+      form.elements.ack.checked = false;
+      input.value = q.couponCode || '';
+      input.readOnly = !!q.couponCode;
+      apply.textContent = q.couponCode ? 'Remove' : 'Apply';
+      note.toggleAttribute('data-applied', !!q.couponCode);
+      note.textContent = q.couponCode ? 'You save ' + money(savings) + (q.shippingOffPaise ? ' on delivery.' : '.') : 'Coupon removed.';
+    }
+    input.addEventListener('keydown', event => {
+      if (event.key === 'Enter') { event.preventDefault(); if (!input.readOnly) apply.click(); }
+    });
+    apply.addEventListener('click', async () => {
+      if (submitting || submit.disabled || form.dataset.locking || UL.cart.readFailed()) return;
+      if (input.readOnly) { display(base); input.focus(); return; }
+      const code = input.value.trim();
+      if (!code) { note.textContent = 'Enter a code first.'; input.focus(); return; }
+      apply.disabled = submit.disabled = input.disabled = true;
+      note.textContent = 'Checking your code…';
+      try {
+        const r = await UL.net.post('/api/checkout/coupon', { code, reviewedQuote: base });
+        if (!form.isConnected || form.dataset.customer !== UL.auth.user()?.id) return;
+        if (r.ok && r.data?.couponCode) display(r.data);
+        else note.textContent = r.error?.message || 'Could not apply this code. Try again.';
+      } catch {
+        note.textContent = 'Could not check the code. Check your connection.';
+      } finally {
+        apply.disabled = input.disabled = false;
+        submit.disabled = UL.cart.readFailed() || !UL.cart.totals().canCheckout;
+      }
+    });
+  }
+
   UL.checkout = {
     mount(form) {
       form.dataset.customer = UL.auth.user()?.id;
       bindAddressBook(form);
+      bindCoupon(form);
       restoreAttempt(UL.auth.user()?.id);
       if (idemKey) {
         form.querySelector('[data-check-orders]').hidden = false;
@@ -561,6 +620,7 @@
     const key = idemKey || newKey();
     rememberAttempt(customer, key);
     const body = { idempotencyKey: key, ...recipientOf(f), reviewedQuote };
+    if (reviewedQuote.couponCode) body.couponCode = reviewedQuote.couponCode;
     const history = form.querySelector('[data-check-orders]');
     history.hidden = true;
     submitting = true;
@@ -602,7 +662,7 @@
           'We couldn’t confirm your order. Check your order history first. If it’s missing, retry here with the same details.');
         history.hidden = false;
       } else {
-        if (code === 'invalid_input') rememberAttempt(customer, null);
+        if (code === 'invalid_input' || code === 'coupon_changed') rememberAttempt(customer, null);
         const map = { name: ['fullName', 'Name'], phone: ['phone', 'Mobile number'], 'address.line1': ['line1', 'Address'], 'address.line2': ['line2', 'Address line 2'], 'address.city': ['city', 'City'], 'address.state': ['state', 'State'], 'address.pincode': ['pin', 'PIN code'] };
         const fieldErrs = UL.problemsToErrors(r.error, map);
         if (Object.keys(fieldErrs).length) {

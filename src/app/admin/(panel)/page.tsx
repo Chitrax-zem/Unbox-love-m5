@@ -35,7 +35,8 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
   return (
     <>
       <PageHeader title="Overview" subtitle={`Welcome back, ${g.user.name}.`}
-        action={<Link className="adm-btn adm-btn--primary" href="/admin/products/new">+ Add product</Link>} />
+        action={<div className="adm-actions"><Link className="adm-btn" href="/admin/coupons">Coupons</Link>
+          <Link className="adm-btn adm-btn--primary" href="/admin/products/new">+ Add product</Link></div>} />
       <form className="adm-find" action="/admin/products" method="get" role="search">
         <input type="search" name="q" aria-label="Product name or SKU" placeholder="Name or SKU" maxLength={80} />
         <button className="adm-btn adm-btn--primary" type="submit">Search</button>
@@ -79,7 +80,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
                 ))}</ol> : <p className="adm-muted">No paid items yet.</p>}
               </section>
             </div>
-            <p className="adm-hint">Product sales use order dates and exclude shipping, cancellations and pending or completed refunds.
+            <p className="adm-hint">Product rankings show pre-discount amounts. Product sales deduct coupons, use order dates and exclude shipping, cancellations and pending or completed refunds.
               Today is included. Comparisons end at the same time of day.</p>
           </>
         ) : <ErrorState text="Sales totals are unavailable. Try reloading the dashboard." />}

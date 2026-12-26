@@ -962,3 +962,13 @@ html[data-gift] #splash { display: none; }
 .shipment-id { display: flex; align-items: center; gap: .3rem 1rem; flex-wrap: wrap; }
 .shipment-id strong { font-variant-numeric: tabular-nums; letter-spacing: .05em; min-width: 0; user-select: all; }
 .shipment-id button, .shipment-card .btn { min-height: 44px; }
+
+.checkout-code { margin: 1.1rem 0; padding: .9rem; border: 1px dashed #ae536c; border-radius: 14px; }
+.checkout-code label { font-weight: 600; }
+.checkout-code small { font-weight: 400; }
+.checkout-code > div { display: flex; gap: .5rem; margin-top: .4rem; }
+.checkout-code input { min-width: 0; flex: 1; border: 1px solid #d7bac2; border-radius: 12px; padding: .6rem; font-size: 16px; text-transform: uppercase; }
+.checkout-code button { padding: .6rem 1rem; min-height: 44px; }
+.checkout-code p { margin: .4rem 0 0; color: #7a1f31; font-size: .92rem; }
+.checkout-code p:empty { display:none; }
+.checkout-code p[data-applied], [data-coupon-row] { color: #17623e; }

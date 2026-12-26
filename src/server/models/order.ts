@@ -35,6 +35,12 @@ const orderSchema = new Schema(
       }, { _id: false })],
       validate: { validator: (v: unknown[]) => Array.isArray(v) && v.length > 0, message: 'an order needs at least one item' },
     },
+    coupon: { type: new Schema({
+      code: { type: String, required: true }, firstOnly: { type: Boolean, required: true },
+      limit: { type: Number, required: true, min: 1, validate: whole },
+      productOffPaise: { type: Number, required: true, min: 0, validate: whole },
+      shippingOffPaise: { type: Number, required: true, min: 0, validate: whole },
+    }, { _id: false }), default: undefined },
     subtotalPaise: { type: Number, required: true, min: 0, validate: whole },
     shippingPaise: { type: Number, required: true, min: 0, validate: whole },
     totalPaise: { type: Number, required: true, min: 0, validate: whole },

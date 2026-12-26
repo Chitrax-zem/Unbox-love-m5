@@ -96,7 +96,7 @@
     return `<div class="price-rows">
       ${lines.some(l => l.issue) ? '<p class="line-warn">Totals exclude items that need attention.</p>' : ''}
       <div class="sum-row"><span>Subtotal (${count} ${count === 1 ? 'item' : 'items'})</span><strong>${UL.formatINR(t.subtotalPaise)}</strong></div>
-      <div class="sum-row"><span>Shipping</span><strong>${shipping}</strong></div>
+      <div class="sum-row"><span>Shipping</span><strong data-shipping>${shipping}</strong></div>
       <div class="sum-row total" aria-live="polite"><span>Total</span><strong>${UL.formatINR(t.totalPaise)}</strong></div>
     </div>`;
   }
@@ -803,6 +803,12 @@
             <p></p>
             ${book ? '<button type="button" class="link-btn" data-save-address>Save recipient and address to my account</button><small role="status" data-save-note></small>' : ''}
           </section>
+          ${!unavailable && t.canCheckout ? `<div class="checkout-code">
+            <label for="checkout-code">Coupon code <small>(optional)</small></label>
+            <div><input id="checkout-code" autocapitalize="characters" autocomplete="off" maxlength="24" aria-describedby="coupon-note">
+              <button type="button" class="btn btn-ghost" data-apply-code>Apply</button></div>
+            <p role="status" id="coupon-note"></p>
+          </div>` : ''}
           <div class="note-box policy"><strong>Cancellation, returns &amp; refunds.</strong> Change-of-mind cancellations, returns and refunds aren’t offered after purchase. This does not affect your rights under applicable Indian consumer law; damaged, defective, incorrect, misdescribed or late orders are reviewed. <a href="#/policy/refunds" target="_blank" rel="noopener">Read the full policy</a> <em>(draft)</em>.</div>
           <label class="check" data-field="ack"><input type="checkbox" name="ack" id="f-ack" required aria-describedby="f-ack-err"><span>I have read and accept the cancellation, return &amp; refund policy (version <code>${e(UL.config.policyVersion)}</code>).</span></label>
           <p class="field-error" id="f-ack-err" role="alert"></p>

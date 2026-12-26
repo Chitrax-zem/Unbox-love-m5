@@ -2,6 +2,7 @@
 import { useRouter } from 'next/navigation';
 import { useRef, useState, type FormEvent } from 'react';
 import { formatPaise } from '@/lib/admin/rupees';
+import type { CheckoutQuote } from '@/lib/shop/checkout-quote';
 import type { CartView } from '@/lib/shop/cart';
 import { INDIAN_STATES } from '@/lib/shop/constants';
 import { api, pay, problemMap, type PaymentParams } from '../_components/client';
@@ -16,6 +17,28 @@ export function CheckoutForm({ csrf, cart, email, paymentsEnabled }: { csrf: str
   const [error, setError] = useState('');
   const [fields, setFields] = useState<Record<string, string>>({});
 
+  const [code, setCode] = useState('');
+  const [offer, setOffer] = useState<CheckoutQuote | null>(null);
+  const [note, setNote] = useState('');
+  const base = {
+    items: cart.lines.map(({ productId, quantity, unitPricePaise }) => ({ productId, quantity, unitPricePaise })),
+    shippingPaise: cart.shippingPaise, totalPaise: cart.totalPaise,
+  };
+  const due = offer ?? base;
+  async function apply(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (busy) return;
+    if (offer) { setOffer(null); setNote('Coupon removed.'); setCode(''); return; }
+    setBusy(true);
+    setNote('Checking your code…');
+    const r = await api<CheckoutQuote>('POST', '/api/checkout/coupon', csrf, { code, reviewedQuote: base });
+    setBusy(false);
+    if (!r.ok) { setNote(r.message); return; }
+    setOffer(r.data);
+    setCode(r.data.couponCode ?? code);
+    setNote('You save ' + formatPaise(base.totalPaise - r.data.totalPaise) + '.');
+  }
+
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (busy) return;
@@ -24,15 +47,7 @@ export function CheckoutForm({ csrf, cart, email, paymentsEnabled }: { csrf: str
     setBusy(true); setError(''); setFields({});
     const r = await api<Out>('POST', '/api/checkout', csrf, {
       idempotencyKey: key.current, name: v('name'), phone: v('phone'),
-      reviewedQuote: {
-        items: cart.lines.map(l => ({
-          productId: l.productId,
-          quantity: l.quantity,
-          unitPricePaise: l.unitPricePaise,
-        })),
-        shippingPaise: cart.shippingPaise,
-        totalPaise: cart.totalPaise,
-      },
+      reviewedQuote: due, ...(offer && { couponCode: offer.couponCode }),
       address: { line1: v('line1'), line2: v('line2'), city: v('city'), state: v('state'), pincode: v('pincode') },
     });
     if (!r.ok) { setBusy(false); setFields(problemMap(r.problems)); setError(r.status === 429 ? 'Too many attempts. Please wait a few minutes.' : r.message); return; }
@@ -45,8 +60,13 @@ export function CheckoutForm({ csrf, cart, email, paymentsEnabled }: { csrf: str
   const err = (n: string) => (fields[n] ? <small>{fields[n]}</small> : null);
   return (
     <div className="sh-card">
-      <p className="sh-muted">{cart.lines.length} item{cart.lines.length === 1 ? '' : 's'} · <strong>{formatPaise(cart.totalPaise)}</strong> (incl. shipping {cart.shippingPaise ? formatPaise(cart.shippingPaise) : 'free'}). Stock is held for 30 minutes once you continue.</p>
+      <p className="sh-muted">{cart.lines.length} item{cart.lines.length === 1 ? '' : 's'} · <strong>{formatPaise(due.totalPaise)}</strong> (incl. shipping {due.shippingPaise ? formatPaise(due.shippingPaise) : 'free'}). Stock is held for 30 minutes once you continue.</p>
       {!paymentsEnabled ? <p className="sh-alert sh-alert--warn" role="status">Online payment is not available right now.</p> : null}
+      <form className="sh-form" onSubmit={apply}>
+        <label>Coupon code (optional)<input value={code} maxLength={24} disabled={busy} readOnly={!!offer} onChange={e => setCode(e.target.value)} /></label>
+        <button className="sh-btn" disabled={busy || !code.trim()}>{offer ? 'Remove coupon' : 'Apply coupon'}</button>
+        <span role="status">{note}</span>
+      </form>
       <form className="sh-form" onSubmit={submit} noValidate>
         <label className="sh-field"><span>Full name</span><input name="name" autoComplete="name" required maxLength={80} />{err('name')}</label>
         <label className="sh-field"><span>Mobile number</span><input name="phone" type="tel" inputMode="tel" autoComplete="tel" required placeholder="98765 43210" />{err('phone')}</label>
@@ -58,7 +78,7 @@ export function CheckoutForm({ csrf, cart, email, paymentsEnabled }: { csrf: str
         </div>
         <label className="sh-field"><span>State</span><select name="state" required defaultValue=""><option value="" disabled>Select…</option>{INDIAN_STATES.map((s) => <option key={s}>{s}</option>)}</select>{err('address.state')}</label>
         {error ? <p className="sh-alert sh-alert--error" role="alert">{error}</p> : null}
-        <button className="sh-btn sh-btn--block" type="submit" disabled={busy || !paymentsEnabled}>{busy ? 'Please wait…' : `Pay ${formatPaise(cart.totalPaise)}`}</button>
+        <button className="sh-btn sh-btn--block" type="submit" disabled={busy || !paymentsEnabled}>{busy ? 'Please wait…' : `Pay ${formatPaise(due.totalPaise)}`}</button>
       </form>
     </div>
   );

@@ -48,6 +48,7 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
         </ul>
         <div className="sh-totals">
           <div><span>Subtotal</span><span>{formatPaise(o.subtotalPaise)}</span></div>
+          {o.coupon && <div><span>Coupon · {o.coupon.code}</span><span>{o.coupon.shippingOffPaise ? formatPaise(o.coupon.shippingOffPaise) + ' delivery saved' : '−' + formatPaise(o.coupon.productOffPaise)}</span></div>}
           <div><span>Shipping</span><span>{o.shippingPaise ? formatPaise(o.shippingPaise) : 'Free'}</span></div>
           <div className="sh-grand"><span>Total</span><span>{formatPaise(o.totalPaise)}</span></div>
         </div>

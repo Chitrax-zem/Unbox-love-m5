@@ -21,7 +21,8 @@ async function paidSales(w: WindowDates) {
       refundRequired: { $ne: true }, refundStatus: { $nin: ['pending', 'refunded'] },
     } },
     { $sort: { createdAt: -1 } },
-    { $project: { createdAt: 1, subtotalPaise: 1, shippingPaise: 1,
+    { $project: { createdAt: 1, shippingPaise: 1,
+      subtotalPaise: { $subtract: ['$subtotalPaise', { $ifNull: ['$coupon.productOffPaise', 0] }] },
       'items.quantity': 1, 'items.productId': 1, 'items.sku': 1, 'items.name': 1, 'items.lineTotalPaise': 1 } },
     { $facet: {
       daily: [current, { $group: {

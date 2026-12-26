@@ -1,4 +1,5 @@
 /** Zod input schemas for the shop. All strict: unknown keys (a client-sent price, total, status...) are rejected, never ignored. */
+import { couponCode } from './coupons';
 import { carriers, waybillPattern } from './shipment';
 import { z } from 'zod/v4';
 import { isObjectIdString, problemsFrom, type Problem } from '../catalogue/schemas';
@@ -38,6 +39,7 @@ export const checkoutSchema = z.object({
   name: text('name', 2, 80).regex(/\p{L}/u, 'include letters in the recipient name'),
   phone,
   address: addressSchema,
+  couponCode: couponCode.optional(),
   reviewedQuote: z.unknown().optional(),
 }).strict();
 export type CheckoutInput = z.infer<typeof checkoutSchema>;
