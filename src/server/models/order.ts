@@ -35,6 +35,14 @@ const orderSchema = new Schema(
       }, { _id: false })],
       validate: { validator: (v: unknown[]) => Array.isArray(v) && v.length > 0, message: 'an order needs at least one item' },
     },
+    gift: { type: new Schema({
+      recipient: { type: String, required: true, maxlength: 60 },
+      sender: { type: String, default: '', maxlength: 60 },
+      message: { type: String, default: '', maxlength: 240 },
+      wrap: { type: String, enum: ['standard', 'ribbon', 'kraft'], required: true },
+      surprise: { type: Boolean, required: true },
+      hidePrices: { type: Boolean, required: true },
+    }, { _id: false, strict: 'throw' }), default: undefined, immutable: true },
     coupon: { type: new Schema({
       code: { type: String, required: true }, firstOnly: { type: Boolean, required: true },
       limit: { type: Number, required: true, min: 1, validate: whole },

@@ -296,6 +296,7 @@
           ${progress(o)}
           <h2>Gifts in this order</h2>
           <div class="cart-lines">${o.items.map((i) => `<div class="line"><div class="line-img">${UL.artFor({ images: [i.image], name: i.name }, null, 'thumb')}</div><div><h3>${e(i.name)}</h3><div class="meta">${UL.formatINR(i.unitPricePaise)} × ${i.quantity}</div></div><div class="line-side"><div class="line-total">${UL.formatINR(i.lineTotalPaise)}</div></div></div>`).join('')}</div>
+          ${o.gift ? P.giftSummary(o.gift) : ''}
           <h2>Delivery address</h2>
           <p>${e(o.customer.name)} · ${e(o.customer.phone)}<br>${e(a.line1)}${a.line2 ? ', ' + e(a.line2) : ''}<br>${e(a.city)}, ${e(a.state)} ${e(a.pincode)}</p>
           ${o.refund && o.refund.status !== 'not_required' ? `<section class="note-box" aria-label="Refund information">
@@ -397,7 +398,7 @@
     },
     privacy: {
       title: 'Privacy policy',
-      body: () => `<p>We collect only what we need to deliver your gifts: name, contact details, delivery address and order history. Payments will be processed by Razorpay — we never see or store your card details.</p>
+      body: () => `<p>We collect only what we need to deliver your gifts: name, contact details, delivery address, optional gift card details and order history. Payments will be processed by Razorpay — we never see or store your card details.</p>
         <p>[Owner/legal: add what is collected and why, data retention, third-party processors (hosting, payment, courier, email), your rights, and a grievance contact.]</p>`,
     },
     terms: {

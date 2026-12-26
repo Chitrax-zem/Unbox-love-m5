@@ -863,6 +863,36 @@
   };
 
   /* ---------- CHECKOUT (POST /api/checkout; payment is a separate step on the order page) ---------- */
+  const wraps = [['standard', 'Standard packaging'], ['ribbon', 'Ribbon wrap'], ['kraft', 'Kraft paper wrap']];
+  P.giftCard = g => `<div class="ul-note-card" dir="auto">
+    <span aria-hidden="true">— ♡ —</span>
+    <strong>Dear ${e(g.recipient || '…')},</strong>
+    <p>${e(g.message || 'A little something just for you.')}</p>
+    ${g.sender ? `<em>From ${e(g.sender)}</em>` : ''}
+    <small>Unbox Love</small>
+  </div>`;
+  P.giftSummary = g => `<section class="ul-gift"><h2>Your gift card</h2>
+    ${P.giftCard(g)}
+    <p>${e(wraps.find(([id]) => id === g.wrap)?.[1])}${g.surprise ? ' · Surprise parcel' : ''}${g.hidePrices ? ' · Leave prices out of the box' : ''}</p>
+  </section>`;
+  function giftOptions() {
+    return `<section class="ul-gift" aria-label="Gift options">
+      <label class="check"><input type="checkbox" name="sendGift" aria-controls="checkout-gift-fields">
+        <span><strong>Send as a gift</strong><small>Add a card and choose your wrapping</small></span></label>
+      <div id="checkout-gift-fields" hidden>
+        <div class="form-grid">
+          ${UL.field({ name: 'giftTo', label: 'To', required: true, placeholder: 'Name on the card', autocomplete: 'off', attrs: 'maxlength="60"' })}
+          ${UL.field({ name: 'giftFrom', label: 'From (optional)', placeholder: 'Your signature', autocomplete: 'off', attrs: 'maxlength="60"' })}
+        </div>
+        ${UL.field({ name: 'giftMessage', label: 'Personal message (optional)', rows: 3, placeholder: 'A little something just for you.', autocomplete: 'off', attrs: 'maxlength="240"', hint: '0 / 240 · Up to 8 lines' })}
+        <p class="eyebrow">Card preview</p>
+        <div data-card-preview></div>
+        ${UL.field({ name: 'giftWrap', label: 'Wrapping request', options: wraps, hint: 'No extra charge. Subject to availability.' })}
+        <label class="check"><input type="checkbox" name="surprise"><span>Keep it a surprise<small>Use a plain outer parcel. The courier may contact the recipient.</small></span></label>
+        <label class="check"><input type="checkbox" name="hidePrices" checked><span>Leave prices out of the box<small>Required for surprises. Your order summary still shows the total.</small></span></label>
+      </div>
+    </section>`;
+  }
   V.checkout = () => {
     const lines = UL.cart.lines();
     const user = UL.auth.user();
@@ -928,6 +958,7 @@
             <p></p>
             ${book ? '<button type="button" class="link-btn" data-save-address>Save recipient and address to my account</button><small role="status" data-save-note></small>' : ''}
           </section>
+          ${giftOptions()}
           ${!unavailable && t.canCheckout ? `<div class="checkout-code">
             <label for="checkout-code">Coupon code <small>(optional)</small></label>
             <div><input id="checkout-code" autocapitalize="characters" autocomplete="off" maxlength="24" aria-describedby="coupon-note">

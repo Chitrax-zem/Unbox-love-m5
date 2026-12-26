@@ -113,7 +113,8 @@ export async function listIssues() {
   return result({items:[]});
 }
 export const getAnyOrder = async () => result({order:params.has('packing')
-  ? {...order, status:'processing', allowedTransitions:['shipped','cancelled']} : order});
+  ? {...order, status:'processing', allowedTransitions:['shipped','cancelled'],
+     gift:{recipient:'Asha',sender:'Di',message:'Happy birthday!\\nढेर सारा प्यार 💕',wrap:'kraft',surprise:true,hidePrices:true}} : order});
 `;
 build({
   stdin: {contents: pages, resolveDir: process.cwd(), loader:'jsx'},

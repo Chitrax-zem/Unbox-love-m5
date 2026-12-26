@@ -112,7 +112,14 @@ function matchesCheckout(
   name: string,
   phone: string,
   address: OrderRecord['address'],
+  gift: OrderRecord['gift'],
 ): boolean {
+  const saved = order.gift;
+  if (saved || gift) {
+    if (!saved || !gift || saved.recipient !== gift.recipient || saved.sender !== gift.sender ||
+        saved.message !== gift.message || saved.wrap !== gift.wrap ||
+        saved.surprise !== gift.surprise || saved.hidePrices !== gift.hidePrices) return false;
+  }
   return order.customer.name === name &&
     order.customer.phone === phone &&
     order.address.line1 === address.line1 &&
@@ -127,11 +134,11 @@ export async function checkout(ctx: CheckoutCtx, user: { id: string; name: strin
   if (!cfg) return NOT_CONFIGURED;
   const p = parseCheckoutInput(input);
   if (!p.ok) return invalid(p.problems);
-  const { idempotencyKey, name, phone, address } = p.value;
+  const { idempotencyKey, name, phone, address, gift } = p.value;
 
   const existing = await ctx.repo.findOrderByIdempotency(user.id, idempotencyKey);
   if (existing) {
-    if (existing.coupon?.code !== p.value.couponCode || !matchesCheckout(existing, name, phone, address)) {
+    if (existing.coupon?.code !== p.value.couponCode || !matchesCheckout(existing, name, phone, address, gift)) {
       return conflict('idempotency_conflict', 'This checkout attempt belongs to an order with different details. Review your existing order before trying again.');
     }
     return resume(ctx, cfg, existing);
@@ -198,13 +205,13 @@ export async function checkout(ctx: CheckoutCtx, user: { id: string; name: strin
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const r = await ctx.repo.reserveAndCreateOrder({
       userId: user.id, orderNumber: ctx.newOrderNumber(), idempotencyKey, items: lines.map(toOrderItem), ...totals, ...(coupon && { coupon }),
-      customer: { name, phone, email: user.email }, address, cartVersion: cart.version,
+      customer: { name, phone, email: user.email }, address, ...(gift && { gift }), cartVersion: cart.version,
       reservationExpiresAt: new Date(now.getTime() + RESERVATION_MS), now,
     });
     if (r.kind === 'coupon_changed') return conflict('coupon_changed', 'This offer changed. Remove the code and review the new total.');
     if (r.kind === 'number_taken') continue;
     if (r.kind === 'existing') {
-      if (r.order.coupon?.code !== p.value.couponCode || !matchesCheckout(r.order, name, phone, address)) {
+      if (r.order.coupon?.code !== p.value.couponCode || !matchesCheckout(r.order, name, phone, address, gift)) {
         return conflict('idempotency_conflict', 'This checkout attempt belongs to an order with different details. Review your existing order before trying again.');
       }
       return resume(ctx, cfg, r.order);

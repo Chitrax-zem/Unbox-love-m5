@@ -1,4 +1,6 @@
 'use client';
+import { GiftCard, wrapping } from '@/app/_components/GiftCard';
+import type { Gift } from '@/lib/shop/types';
 import { useRouter } from 'next/navigation';
 import { useRef, useState, type FormEvent } from 'react';
 import { formatPaise } from '@/lib/admin/rupees';
@@ -17,6 +19,10 @@ export function CheckoutForm({ csrf, cart, email, paymentsEnabled }: { csrf: str
   const [error, setError] = useState('');
   const [fields, setFields] = useState<Record<string, string>>({});
 
+  const [asGift, setAsGift] = useState(false);
+  const [gift, setGift] = useState<Gift>({
+    recipient: '', sender: '', message: '', wrap: 'standard', surprise: false, hidePrices: true,
+  });
   const [code, setCode] = useState('');
   const [offer, setOffer] = useState<CheckoutQuote | null>(null);
   const [note, setNote] = useState('');
@@ -47,6 +53,7 @@ export function CheckoutForm({ csrf, cart, email, paymentsEnabled }: { csrf: str
     setBusy(true); setError(''); setFields({});
     const r = await api<Out>('POST', '/api/checkout', csrf, {
       idempotencyKey: key.current, name: v('name'), phone: v('phone'),
+      ...(asGift && { gift }),
       reviewedQuote: due, ...(offer && { couponCode: offer.couponCode }),
       address: { line1: v('line1'), line2: v('line2'), city: v('city'), state: v('state'), pincode: v('pincode') },
     });
@@ -77,6 +84,38 @@ export function CheckoutForm({ csrf, cart, email, paymentsEnabled }: { csrf: str
           <label className="sh-field"><span>PIN code</span><input name="pincode" inputMode="numeric" autoComplete="postal-code" required maxLength={6} />{err('address.pincode')}</label>
         </div>
         <label className="sh-field"><span>State</span><select name="state" required defaultValue=""><option value="" disabled>Select…</option>{INDIAN_STATES.map((s) => <option key={s}>{s}</option>)}</select>{err('address.state')}</label>
+        <fieldset className="sh-personalise" disabled={busy}>
+          <legend>Gift options</legend>
+          <label><input type="checkbox" checked={asGift} onChange={e => setAsGift(e.target.checked)} /> Send as a gift</label>
+          {asGift && <>
+            <div className="sh-row">
+              <label className="sh-field">To
+                <input autoComplete="off" required maxLength={60} value={gift.recipient} onChange={e => setGift({ ...gift, recipient: e.target.value })} />
+                {err('gift.recipient')}
+              </label>
+              <label className="sh-field">From (optional)
+                <input autoComplete="off" maxLength={60} value={gift.sender} onChange={e => setGift({ ...gift, sender: e.target.value })} />
+                {err('gift.sender')}
+              </label>
+            </div>
+            <label className="sh-field">Personal message (optional)
+              <textarea autoComplete="off" rows={3} maxLength={240} value={gift.message} onChange={e => setGift({ ...gift, message: e.target.value })} />
+              <span>{gift.message.length} / 240 · Up to 8 lines</span>{err('gift.message')}
+            </label>
+            <section aria-label="Card preview"><GiftCard gift={gift} /></section>
+            <label className="sh-field">Wrapping request
+              <select value={gift.wrap} onChange={e => setGift({ ...gift, wrap: e.target.value as Gift['wrap'] })}>
+                {Object.entries(wrapping).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
+              </select>
+              {err('gift.wrap')}
+            </label>
+            <small>No extra charge. Subject to availability.</small>
+            <label><input type="checkbox" checked={gift.surprise} onChange={e => setGift({ ...gift, surprise: e.target.checked, hidePrices: e.target.checked || gift.hidePrices })} /> Keep it a surprise with plain outer packaging</label>
+            <small>The courier may contact the recipient.</small>
+            <label><input type="checkbox" disabled={gift.surprise} checked={gift.hidePrices} onChange={e => setGift({ ...gift, hidePrices: e.target.checked })} /> Leave prices out of the box</label>
+            <small>Required for surprises. Your order summary still shows the total.</small>
+          </>}
+        </fieldset>
         {error ? <p className="sh-alert sh-alert--error" role="alert">{error}</p> : null}
         <button className="sh-btn sh-btn--block" type="submit" disabled={busy || !paymentsEnabled}>{busy ? 'Please wait…' : `Pay ${formatPaise(due.totalPaise)}`}</button>
       </form>

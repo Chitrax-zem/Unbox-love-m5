@@ -365,3 +365,5 @@ fieldset.adm-catfields { border: 0; min-width: 0; margin: 0; padding: 0; }
 .adm-offers dl { border-top:1px solid var(--line); padding-top:.7rem; }
 .adm-offers dd { margin:0; color:var(--maroon); font-size:1.15rem; font-weight:700; }
 .adm-offers [name=code] { text-transform:uppercase; }
+
+.adm-print-frame { position: fixed; right: 100%; bottom: 100%; width: 1px; height: 1px; border: 0; pointer-events: none; }

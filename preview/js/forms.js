@@ -512,11 +512,53 @@
     });
   }
 
+  const giftFields = ['sendGift', 'giftTo', 'giftFrom', 'giftMessage', 'giftWrap', 'surprise', 'hidePrices'];
+  function readGift(form) {
+    const f = form.elements;
+    if (!f.sendGift.checked) return undefined;
+    return {
+      recipient: f.giftTo.value.trim(), sender: f.giftFrom.value.trim(), message: f.giftMessage.value.trim(),
+      wrap: f.giftWrap.value, surprise: f.surprise.checked, hidePrices: f.surprise.checked || f.hidePrices.checked,
+    };
+  }
+  function giftErrors(gift) {
+    const errors = {};
+    if (!gift) return errors;
+    if (!gift.recipient) errors.giftTo = 'Enter the name to write on the card.';
+    for (const [key, value] of [['giftTo', gift.recipient], ['giftFrom', gift.sender], ['giftMessage', gift.message]]) {
+      if (/[\u0000-\u0009\u000b-\u001f\u007f<>\u202a-\u202e\u2066-\u2069]/.test(value)) errors[key] = 'Use plain text without angle brackets or control characters.';
+    }
+    if (gift.message.split('\n').length > 8) errors.giftMessage = 'Use up to 8 lines.';
+    return errors;
+  }
+  function updateGift(form) {
+    const gift = readGift(form);
+    const panel = form.querySelector('#checkout-gift-fields');
+    panel.hidden = !gift;
+    const f = form.elements;
+    f.giftTo.required = !!gift;
+    f.hidePrices.disabled = f.surprise.checked;
+    if (f.surprise.checked) f.hidePrices.checked = true;
+    if (!gift) {
+      panel.querySelector('[data-card-preview]').replaceChildren();
+      for (const key of ['giftTo', 'giftFrom', 'giftMessage']) showField(f[key], '');
+      return;
+    }
+    panel.querySelector('#f-giftMessage-hint').textContent = f.giftMessage.value.length + ' / 240 · Up to 8 lines';
+    panel.querySelector('[data-card-preview]').innerHTML = UL.parts.giftCard(gift);
+  }
+
   UL.checkout = {
     mount(form) {
       form.dataset.customer = UL.auth.user()?.id;
       bindAddressBook(form);
       bindCoupon(form);
+      updateGift(form);
+      form.addEventListener('input', ({ target }) => {
+        if (!giftFields.includes(target.name)) return;
+        updateGift(form);
+        if (target.hasAttribute('aria-invalid')) showField(target, giftErrors(readGift(form))[target.name]);
+      });
       restoreAttempt(UL.auth.user()?.id);
       if (idemKey) {
         form.querySelector('[data-check-orders]').hidden = false;
@@ -568,11 +610,15 @@
         if (!UL.drawer.isOpen()) aside.querySelector('button').focus();
         return;
       }
-      const fields = form && form.dataset.customer === customer && addressFields.map(key => [key, form.elements[key].value]);
+      const fields = form && form.dataset.customer === customer && [...addressFields, ...giftFields].map(key => {
+        const prop = form.elements[key].type === 'checkbox' ? 'checked' : 'value';
+        return [key, prop, form.elements[key][prop]];
+      });
       await UL.router.refresh();
       const next = root.querySelector('[data-form="checkout"]');
       if (!fields || !next || !customer || customer !== UL.auth.user()?.id) return;
-      for (const [key, value] of fields) next.elements[key].value = value;
+      for (const [key, prop, value] of fields) next.elements[key][prop] = value;
+      updateGift(next);
       updateReview(next);
       const details = root.querySelector('.checkout-layout details');
       details.open = true;
@@ -605,7 +651,8 @@
     if (submitting || form.hidden || button.disabled || !customer || form.dataset.customer !== customer || !form.isConnected) return;
     const f = delivery(form);
     const ack = form.elements.ack;
-    const ok = UL.showErrors(form, deliveryErrors(f));
+    const gift = readGift(form);
+    const ok = UL.showErrors(form, { ...deliveryErrors(f), ...giftErrors(gift) });
     showField(ack, ack.checked ? '' : 'Please confirm you’ve read the policy.');
     if (!ok || !ack.checked) { if (ok) ack.focus(); return; }
     if (UL.cart.readFailed() || !UL.cart.totals().canCheckout || UL.cart.lines().some(l => l.issue)) {
@@ -620,12 +667,13 @@
     const key = idemKey || newKey();
     rememberAttempt(customer, key);
     const body = { idempotencyKey: key, ...recipientOf(f), reviewedQuote };
+    if (gift) body.gift = gift;
     if (reviewedQuote.couponCode) body.couponCode = reviewedQuote.couponCode;
     const history = form.querySelector('[data-check-orders]');
     history.hidden = true;
     submitting = true;
     busy(form, true, 'Placing your order…');
-    const controls = [...form.querySelectorAll('input, select')];
+    const controls = [...form.querySelectorAll('input, select, textarea')].filter(control => !control.disabled);
     controls.forEach(control => { control.disabled = true; });
     let blocked = false;
     try {
@@ -664,6 +712,8 @@
       } else {
         if (code === 'invalid_input' || code === 'coupon_changed') rememberAttempt(customer, null);
         const map = { name: ['fullName', 'Name'], phone: ['phone', 'Mobile number'], 'address.line1': ['line1', 'Address'], 'address.line2': ['line2', 'Address line 2'], 'address.city': ['city', 'City'], 'address.state': ['state', 'State'], 'address.pincode': ['pin', 'PIN code'] };
+        Object.assign(map, { 'gift.recipient': ['giftTo', 'Card recipient'], 'gift.sender': ['giftFrom', 'Signature'],
+          'gift.message': ['giftMessage', 'Gift message'], 'gift.wrap': ['giftWrap', 'Wrapping'] });
         const fieldErrs = UL.problemsToErrors(r.error, map);
         if (Object.keys(fieldErrs).length) {
           controls.forEach(control => { control.disabled = false; });

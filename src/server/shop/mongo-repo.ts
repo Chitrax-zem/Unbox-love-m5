@@ -128,6 +128,10 @@ function toOrder(d: Lean): OrderRecord {
 
     ...(d.coupon && { coupon: d.coupon }), subtotalPaise: d.subtotalPaise, shippingPaise: d.shippingPaise, totalPaise: d.totalPaise,
 
+    ...(d.gift && { gift: {
+      recipient: d.gift.recipient, sender: d.gift.sender ?? '', message: d.gift.message ?? '',
+      wrap: d.gift.wrap, surprise: d.gift.surprise, hidePrices: d.gift.hidePrices,
+    } }),
     shipment: d.shipment ?? null,
     customer: { name: d.customer?.name ?? '', phone: d.customer?.phone ?? '', email: d.customer?.email ?? '' },
 
@@ -389,6 +393,7 @@ export const mongoShopRepo: ShopRepo = {
 
           ...(d.coupon && { coupon: d.coupon }), subtotalPaise: d.subtotalPaise, shippingPaise: d.shippingPaise, totalPaise: d.totalPaise,
 
+          ...(d.gift && { gift: d.gift }),
           customer: d.customer, address: d.address, status: 'pending_payment', paymentStatus: 'pending', stockState: 'reserved',
 
           reservationExpiresAt: d.reservationExpiresAt, paymentInitAt: d.now, paymentInitAmbiguous: false, refundRequired: false,

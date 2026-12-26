@@ -74,6 +74,8 @@ def check(browser, width, height):
             if len(posts) == 3:
                 return route.fulfill(status=422, json={"error": {
                     "code": "invalid_input", "problems": [{"field": "address.city", "reason": "needs correction"}]}})
+            assert 'gift' in posts[-1]
+            order.update(gift=posts[-1]['gift'])
             cart.update(lines=[], subtotalPaise=0, totalPaise=0, canCheckout=False)
             return route.fulfill(status=201, json={"order": {"id": "fixture"}})
         if url.path == '/api/orders/fixture/payment' and req.method == 'POST':
@@ -184,12 +186,48 @@ def check(browser, width, height):
     expect(page.locator('#f-ack')).to_be_focused()
     expect(page.locator('#f-ack')).not_to_be_checked()
     assert not posts
+    gift_toggle = page.locator('[name=sendGift]')
+    gift_note = page.locator('#f-giftMessage')
+    hide = page.locator('[name=hidePrices]')
+    card = page.locator('.ul-note-card')
+    expect(card).to_have_count(0)
+    gift_toggle.check()
+    submit.click()
+    expect(page.locator('#f-giftTo')).to_be_focused()
+    page.fill('#f-giftTo', 'Asha')
+    page.fill('#f-giftFrom', 'Di')
+    gift_note.fill('<b>Rose</b>')
+    expect(card.locator('b')).to_have_count(0)
+    submit.click()
+    expect(gift_note).to_be_focused()
+    gift_note.fill('x' * 240)
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    gift_note.fill('Happy birthday!\nढेर सारा प्यार 💕')
+    page.select_option('#f-giftWrap', 'kraft')
+    hide.uncheck()
+    page.check('[name=surprise]')
+    expect(hide).to_be_checked()
+    expect(hide).to_be_disabled()
+    expect(card).to_contain_text('Happy birthday!')
+    expect(card).not_to_contain_text('₹')
+    assert card.evaluate("e => e.getBoundingClientRect().bottom <= e.closest('.ul-gift').getBoundingClientRect().bottom")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    if os.getenv('CARD_SCREEN_DIR'):
+        page.locator('.ul-gift').screenshot(path=Path(os.environ['CARD_SCREEN_DIR']) / f'card-{width}.png')
+    gift_toggle.uncheck()
+    expect(card).to_have_count(0)
+    gift_toggle.check()
     page.check('#f-ack')
     expect(page.locator('#app [aria-invalid=true]')).to_have_count(0)
     page.click('#cart-btn')
     page.click('.drawer [data-action=qty-inc]')
     expect(submit).to_contain_text('2,648')
     page.keyboard.press('Escape')
+    expect(card).to_contain_text('Happy birthday!')
+    expect(hide).to_be_disabled()
+    expect(page.locator('#f-giftWrap')).to_have_value('kraft')
+    assert page.evaluate("!JSON.stringify([sessionStorage, localStorage]).includes('Happy birthday')")
+    gift_toggle.uncheck()
     expect(page.locator('#f-ack')).not_to_be_checked()
     expect(page.locator('#f-line1')).to_have_value('4 Garden Road')
     expect(review).to_contain_text('Near the park')
@@ -219,6 +257,7 @@ def check(browser, width, height):
     submit.evaluate("b => { b.form.requestSubmit(); b.form.requestSubmit(); }")
     expect(page.locator('[data-check-orders]')).to_be_visible()
     assert len(posts) == 1 and posts[0]['phone'] == '9876543210'
+    assert 'gift' not in posts[0]
     assert posts[0]['address']['pincode'] == '226001'
     assert posts[0]['reviewedQuote']['totalPaise'] == 259800
     page.reload()
@@ -254,15 +293,29 @@ def check(browser, width, height):
     submit.click()
     expect(page.locator('#f-ack')).to_be_focused()
     assert len(posts) == 2
+    gift_toggle.check()
+    page.fill('#f-giftTo', ' Asha ')
+    page.fill('#f-giftFrom', 'Di')
+    gift_note.fill('Happy birthday!\nढेर सारा प्यार 💕')
+    page.select_option('#f-giftWrap', 'ribbon')
+    page.check('[name=surprise]')
     page.check('#f-ack')
     submit.click()
     expect(page.locator('#f-city')).to_be_focused()
     expect(page.locator('#f-city-err')).to_contain_text('needs correction')
+    assert posts[2]['gift'] == dict(recipient='Asha', sender='Di', message='Happy birthday!\nढेर सारा प्यार 💕',
+                                    wrap='ribbon', surprise=True, hidePrices=True)
+    expect(hide).to_be_disabled()
     assert posts[2]['reviewedQuote']['shippingPaise'] == 0
     assert posts[2]['idempotencyKey'] != posts[1]['idempotencyKey']
     page.fill('#f-city', 'Lucknow City')
     submit.click()
     page.wait_for_url('**#/order/fixture')
+    expect(card).to_contain_text('Dear Asha')
+    expect(card).to_contain_text('From Di')
+    expect(card).to_contain_text('ढेर सारा प्यार')
+    expect(page.locator('.ul-gift')).to_contain_text('Ribbon wrap')
+    assert posts[3]['gift'] == posts[2]['gift']
     page.wait_for_function('UL.cart.count() === 0')
     assert page.evaluate("!sessionStorage.getItem('ul_checkout_attempt_fixture')")
     expect(page.locator('.order-receipt')).to_contain_text('Payment pending')

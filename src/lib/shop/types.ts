@@ -17,6 +17,10 @@ export type CartRecord = { userId: string; items: CartLineRecord[]; version: num
 
 /** Immutable snapshot of what was bought, taken at order time. Survives later product edits/archival. */
 export type OrderItem = { productId: string; name: string; sku: string; image: Image | null; quantity: number; unitPricePaise: number; lineTotalPaise: number };
+export type Gift = {
+  recipient: string; sender: string; message: string;
+  wrap: 'standard' | 'ribbon' | 'kraft'; surprise: boolean; hidePrices: boolean;
+};
 export type Address = { line1: string; line2: string; city: string; state: string; pincode: string };
 export type HistoryBy = 'customer' | 'system' | 'payment' | 'owner';
 export type HistoryEntry = { status: OrderStatus; at: Date; by: HistoryBy; note: string };
@@ -28,6 +32,7 @@ export type OrderRecord = {
   userId: string;
   idempotencyKey: string;
   items: OrderItem[];
+  gift?: Gift;
   coupon?: AppliedCoupon;
   subtotalPaise: number;
   shippingPaise: number;
@@ -70,6 +75,7 @@ export type OrderDraft = {
   orderNumber: string;
   idempotencyKey: string;
   items: OrderItem[];
+  gift?: Gift;
   coupon?: AppliedCoupon;
   subtotalPaise: number;
   shippingPaise: number;

@@ -232,7 +232,30 @@ def check(browser, bundle, width, height):
     p.get_by_text('Save status').click()
     p.wait_for_function('window.refreshed')
     assert len(writes) == 3 and writes[-1] == ('/api/admin/orders/one', {'status':'processing','note':'Packed'})
+    expect(p.get_by_text('Print gift card')).to_have_count(0)
     visit('/orders/one?packing')
+    packing = p.locator('[aria-label="Gift packing"]')
+    expect(packing).to_contain_text('Kraft paper wrap')
+    expect(packing).to_contain_text('plain outer packaging')
+    expect(packing).to_contain_text('Keep prices')
+    fits()
+    # Capture only the document handed to the browser's native print dialog.
+    p.evaluate("""() => {
+      const append = document.body.appendChild.bind(document.body);
+      document.body.appendChild = node => {
+        const result = append(node);
+        if (node.matches?.('iframe.adm-print-frame')) node.contentWindow.print = () => {
+          window.card = node.contentDocument.body.innerText;
+          node.contentWindow.dispatchEvent(new Event('afterprint'));
+        };
+        return result;
+      };
+    }""")
+    p.get_by_text('Print gift card').click()
+    printed = p.evaluate('window.card')
+    assert all(part in printed for part in ['Dear Asha', 'From Di', 'ढेर सारा प्यार'])
+    assert all(part not in printed for part in ['₹', 'UL-ABCD1234', '@', '0000000000', 'Keep prices', 'Kraft'])
+    expect(p.locator('.adm-print-frame')).to_have_count(0)
     p.select_option('select[name=status]', 'shipped')
     p.select_option('select[name=carrier]', 'Delhivery')
     p.fill('[name=waybill]', '123')

@@ -34,11 +34,29 @@ export const addressSchema = z.object({
   pincode: z.string('must be text').trim().regex(/^[1-9]\d{5}$/, 'must be a valid 6-digit PIN code'),
 }).strict();
 
+// Card text may contain line breaks, never markup or invisible direction overrides.
+const cardText = (max: number, multiline = false) => z.string().max(max * 2)
+  .transform(s => s.replace(/\r\n?/g, '\n').trim())
+  .pipe(z.string().max(max).refine(s =>
+    !/[\u0000-\u0009\u000b-\u001f\u007f<>\u202a-\u202e\u2066-\u2069]/.test(s) &&
+    (multiline ? s.split('\n').length <= 8 : !s.includes('\n')), 'use plain text with at most eight lines'));
+const giftSchema = z.object({
+  recipient: cardText(60).refine(s => s.length > 0, 'add a name for the card'),
+  sender: cardText(60),
+  message: cardText(240, true),
+  wrap: z.enum(['standard', 'ribbon', 'kraft']),
+  surprise: z.boolean(),
+  hidePrices: z.boolean(),
+}).strict().refine(g => !g.surprise || g.hidePrices, {
+  path: ['hidePrices'], message: 'surprise gifts must omit prices',
+});
+
 export const checkoutSchema = z.object({
   idempotencyKey: z.string('must be text').regex(IDEMPOTENCY_KEY_RE, 'must be 16-64 letters, numbers, "-" or "_"'),
   name: text('name', 2, 80).regex(/\p{L}/u, 'include letters in the recipient name'),
   phone,
   address: addressSchema,
+  gift: giftSchema.optional(),
   couponCode: couponCode.optional(),
   reviewedQuote: z.unknown().optional(),
 }).strict();

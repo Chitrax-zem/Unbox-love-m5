@@ -1,4 +1,6 @@
 import Link from 'next/link';
+import { wrapping } from '@/app/_components/GiftCard';
+import { PrintGiftCard } from '../../../_components/PrintGiftCard';
 import { notFound } from 'next/navigation';
 import { formatPaise } from '@/lib/admin/rupees';
 import { getAnyOrder } from '@/lib/shop/orders';
@@ -56,6 +58,15 @@ export default async function AdminOrderPage({ params }: { params: Promise<{ id:
         <p>Subtotal {formatPaise(o.subtotalPaise)} · Shipping {formatPaise(o.shippingPaise)} · <strong>Total {formatPaise(o.totalPaise)}</strong></p>
         <p className="adm-muted adm-small">Deliver to: {o.address.line1}{o.address.line2 ? `, ${o.address.line2}` : ''}, {o.address.city}, {o.address.state} {o.address.pincode}</p>
       </div>
+      {o.gift && (
+        <section className="adm-card" aria-label="Gift packing">
+          <h2>Gift packing</h2>
+          <p>Wrapping requested · <strong>{wrapping[o.gift.wrap]}</strong></p>
+          {o.gift.surprise && <p className="adm-alert">Surprise gift. Use plain outer packaging.</p>}
+          {o.gift.hidePrices && <p><strong>Keep prices and receipts out of the gift box.</strong></p>}
+          <PrintGiftCard card={{ recipient: o.gift.recipient, sender: o.gift.sender, message: o.gift.message }} />
+        </section>
+      )}
       <OrderResolutionActions csrfToken={g.csrfToken} orderId={o.id} restockStatus={o.restockStatus} refundStatus={o.refundStatus} razorpayPaymentId={o.razorpayPaymentId} restockApprovedAt={o.restockApprovedAt} restockApprovedBy={o.restockApprovedBy} restockNote={o.restockNote} refundRecordedAt={o.refundRecordedAt} refundRecordedBy={o.refundRecordedBy} refundReference={o.refundReference} refundNote={o.refundNote} />
       <div className="adm-card">
         <h2>Update status</h2>

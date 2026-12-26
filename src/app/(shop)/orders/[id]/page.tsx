@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { GiftCard, wrapping } from '@/app/_components/GiftCard';
 import { formatPaise } from '@/lib/admin/rupees';
 import { getMyOrder } from '@/lib/shop/orders';
 import { requireUserPage } from '@/server/shop/guard';
@@ -63,6 +64,13 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
         )}
         <p>{o.customer.name} · {o.customer.phone}<br />{o.address.line1}{o.address.line2 ? `, ${o.address.line2}` : ''}<br />{o.address.city}, {o.address.state} {o.address.pincode}</p>
       </div>
+      {o.gift && (
+        <section className="sh-card" aria-label="Gift details">
+          <h2>Your gift card</h2>
+          <GiftCard gift={o.gift} />
+          <p>{wrapping[o.gift.wrap]}{o.gift.surprise && ' · Surprise parcel'}{o.gift.hidePrices && ' · Leave prices out of the box'}</p>
+        </section>
+      )}
       {o.refund.status !== 'not_required' ? (
         <section className="sh-card" aria-label="Refund information">
           <h2>Refund information</h2>

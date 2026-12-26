@@ -665,3 +665,46 @@ describe('CHK04 mandatory reviewed quote', () => {
     assert.equal(cart?.items[0].quantity, 1);
   });
 });
+
+describe('checkout gift card and packing requests', () => {
+  const gift = { recipient: 'Asha', sender: 'Di', message: 'Happy birthday!\nढेर सारा प्यार 💕', wrap: 'kraft', surprise: true, hidePrices: true };
+  it('keeps the card on one order, protects ownership and leaves the price unchanged', async () => {
+    const w = await shopWorld({ shippingFeePaise: 5000 });
+    const p = w.mem.addProduct({ pricePaise: 25050 });
+    await addTo(w, p.id, 1);
+    const r = await pay(w, checkoutBody({ gift: { ...gift, recipient: ' Asha ', message: gift.message.replace('\n', '\r\n') } }));
+    assert.equal(r.status, 201);
+    const { id, totalPaise } = out(r.body).order;
+    assert.equal(totalPaise, 30050);
+    assert.equal(w.rzp.calls[0].body.amount, totalPaise);
+    assert.ok(!JSON.stringify(w.rzp.calls[0].body).includes('Happy birthday'));
+    const mine = await h.handleGetMyOrder(w.provider, w.request('/api/orders/' + id), id);
+    const owner = await h.handleAdminGetOrder(w.provider, w.request('/api/admin/orders/' + id, { who: 'owner' }), id);
+    for (const response of [mine, owner]) {
+      assert.equal(response.status, 200);
+      assert.deepEqual((response.body as { order: { gift: unknown } }).order.gift, gift);
+    }
+    const other = await h.handleGetMyOrder(w.provider, w.request('/api/orders/' + id, { who: 'b' }), id);
+    assert.equal(other.status, 404);
+    assert.ok(!JSON.stringify(other.body).includes('Happy birthday'));
+    assert.equal((await pay(w, checkoutBody({ gift }))).status, 200);
+    for (const edit of [undefined, { ...gift, sender: '' }, { ...gift, message: 'different' },
+      { ...gift, wrap: 'ribbon' }, { ...gift, surprise: false }, { ...gift, recipient: 'Riya' }]) {
+      const res = await pay(w, checkoutBody({ gift: edit }));
+      assert.equal(errCode(res.body), 'idempotency_conflict');
+    }
+    assert.equal(w.mem.orders.size, 1);
+    assert.equal(w.rzp.calls.length, 1);
+  });
+  it('rejects malformed cards and client pricing before reserving any stock', async () => {
+    const w = await shopWorld();
+    await addTo(w, w.mem.addProduct().id, 1);
+    for (const patch of [{ message: '<b>' }, { message: 'x'.repeat(241) }, { message: 'a\n'.repeat(9) },
+      { recipient: ' ' }, { sender: 'x'.repeat(61) }, { wrap: 'gold' }, { pricePaise: 1 },
+      { surprise: 'yes' }, { hidePrices: false }]) {
+      assert.equal((await pay(w, checkoutBody({ gift: { ...gift, ...patch } }))).status, 400);
+    }
+    assert.equal(w.mem.calls.reserve, 0);
+    assert.equal(w.rzp.calls.length, 0);
+  });
+});
