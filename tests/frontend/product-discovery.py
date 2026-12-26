@@ -33,6 +33,8 @@ def check(browser, width, height):
         request = route.request
         path = urlsplit(request.url).path
         query = parse_qs(urlsplit(request.url).query)
+        if path == "/api/products" and query.get("q") == ["tuilp"]:
+            return route.fulfill(json={"items": [], "pagination": {"totalPages": 0}})
         if path == "/api/products" and "maxPrice" in query:
             if query["maxPrice"] == ["30000"]:
                 return route.fulfill(json={"items": [], "pagination": {"totalPages": 0}})
@@ -98,6 +100,56 @@ def check(browser, width, height):
     fits("empty box")
     p.goto("https://local.test/index.html?nosplash#/shop")
     p.wait_for_selector(".card-title")
+    p.select_option("#shop-budget", "custom")
+    p.fill(".price-range [name=low]", "600")
+    p.fill(".price-range [name=high]", "450")
+    p.click(".price-range [type=submit]")
+    p.wait_for_selector(".price-range [role=alert]")
+    assert "min=" not in p.url
+    p.fill(".price-range [name=low]", "350")
+    with p.expect_request(lambda r: "minPrice=35000" in r.url and "maxPrice=45000" in r.url):
+        p.click(".price-range [type=submit]")
+    p.reload()
+    p.wait_for_selector(".card-title")
+    assert p.input_value(".price-range [name=high]") == "450"
+    assert p.input_value(".price-range [name=low]") == "350"
+    fits("price range")
+    p.fill("#shop-search", "tuilp")
+    p.wait_for_selector("#gift-options [role=option]")
+    p.press("#shop-search", "Enter")
+    p.wait_for_selector("#results .gift-starters")
+    assert "Pink Tulip" in p.inner_text("#results .gift-starters")
+    p.click(".filter-reset")
+    assert not p.is_visible(".price-range")
+    p.wait_for_selector(".card-title")
+    trigger = p.locator(".quick-trigger").first
+    original = p.url
+    trigger.click()
+    p.wait_for_selector(".quick-info")
+    assert p.url == original
+    assert "Pearl Tulip" in p.inner_text(".quick-related")
+    assert "Sold Tulip" not in p.inner_text(".quick-related")
+    p.click(".quick-steps button:last-child")
+    assert "2 / 6" in p.inner_text(".quick-steps")
+    assert p.evaluate("document.querySelector('.modal').scrollWidth <= document.querySelector('.modal').clientWidth")
+    fits("quick view")
+    p.keyboard.press("Escape")
+    assert trigger.evaluate("button => button === document.activeElement")
+    assert p.is_visible("#shop-history .recent-list")
+    p.locator(".quick-trigger").nth(2).click()
+    p.wait_for_selector(".quick-info .out")
+    assert not p.is_visible('.quick-look [data-action="add"]')
+    p.click(".modal-x")
+    fail_detail = True
+    p.locator(".quick-trigger").nth(3).click()
+    p.wait_for_selector('.quick-look button:text("Retry")')
+    assert not p.is_visible('.quick-look [data-action="add"]')
+    fail_detail = False
+    p.click('.quick-look button:text("Retry")')
+    p.wait_for_selector('.quick-look [data-action="add"]')
+    p.click(".modal-x")
+    p.click("#shop-history [data-action=clear-recent]")
+    assert not posts
     p.select_option("#shop-budget", "300")
     p.wait_for_selector("[data-filter-clear]")
     p.fill("#shop-search", "tulip")
@@ -121,6 +173,19 @@ def check(browser, width, height):
     assert p.locator("#results .card-title").all_text_contents() == ["Pink Tulip Bouquet", "Pearl Tulip", "Rose Box"]
     assert not p.is_visible("[data-more-gifts]")
     fits("shop pages")
+    page_url = p.url
+    last_gift = p.locator("#results .quick-trigger").last
+    last_gift.scroll_into_view_if_needed()
+    before_y = p.evaluate("window.scrollY")
+    last_gift.click()
+    p.wait_for_selector(".quick-info")
+    assert "Rose Box" in p.inner_text(".quick-info h2")
+    p.keyboard.press("Escape")
+    assert p.url == page_url and p.locator("#results .card").count() == 3
+    assert last_gift.evaluate("button => button === document.activeElement")
+    assert abs(p.evaluate("window.scrollY") - before_y) <= 2
+    assert p.input_value("#shop-budget") == "500" and p.is_checked("#shop-stock")
+    p.click("#shop-history [data-action=clear-recent]")
     p.click(".filter-reset")
     p.wait_for_selector("#results .card:nth-child(4)")
     p.fill("#shop-search", "Tulip")
@@ -269,6 +334,10 @@ def check(browser, width, height):
     p.go_forward()
     p.wait_for_selector(".card-title")
     assert p.url == "https://local.test/preview/index.html#/shop"
+    p.locator(".quick-trigger").nth(1).click()
+    p.click('.quick-look [data-action="add"]')
+    p.wait_for_selector('.quick-look', state='detached')
+    assert posts[-1] == {"productId": "1", "quantity": 1}
     assert not errors, errors
     print("PASS", width, height, flush=True)
     p.close()

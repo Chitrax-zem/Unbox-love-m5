@@ -65,3 +65,40 @@ it('sends stock and budget through to each results page without reusing the defa
   await assert.rejects(UL.api.shopPage({ q: 'a'.repeat(81) }), /80 characters/);
   assert.equal(calls.length, before);
 });
+
+it('applies custom rupee bounds to each page and rejects reversed ranges', async () => {
+  const { UL, calls } = storefront();
+  await UL.catalogue.load();
+  for (const page of [1, 2]) {
+    await UL.api.shopPage({ min: '375', budget: '850', sort: 'price-asc' }, page);
+    const qs = new URL(calls.at(-1), 'https://example.org').searchParams;
+    assert.equal(qs.get('minPrice'), '37500');
+    assert.equal(qs.get('maxPrice'), '85000');
+    assert.equal(qs.get('sort'), 'price-asc');
+    assert.equal(qs.get('page') || '1', String(page));
+  }
+  assert.equal(UL.shopFilters({ min: '1e6' }).min, '');
+  assert.equal(UL.shopFilters({ budget: '1000001' }).budget, '');
+  await assert.rejects(UL.api.shopPage({ min: '801', budget: '80' }), /exceeds/);
+});
+
+it('shares simultaneous searches and reuses fresh filtered pages until cart or catalogue change', async () => {
+  const { UL, calls } = storefront();
+  await UL.catalogue.load();
+  const start = calls.length;
+  const read = () => UL.api.shopPage({ q: 'flowers', min: '25' });
+  const [one, two] = await Promise.all([read(), read()]);
+  assert.deepEqual(one, two);
+  one.items.pop();
+  assert.equal((await read()).items.length, 1);
+  assert.equal(calls.length - start, 1);
+  UL.emit('cart');
+  await read();
+  assert.equal(calls.length - start, 2);
+  UL.emit('catalogue');
+  await read();
+  assert.equal(calls.length - start, 3);
+  UL.catalogue.refreshError = 'Offline';
+  await read();
+  assert.equal(calls.length - start, 4);
+});

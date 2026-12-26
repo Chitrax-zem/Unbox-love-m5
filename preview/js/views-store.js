@@ -30,9 +30,11 @@
     const low = !sold && p.stock <= UL.config.lowStockThreshold;
     const hasVariants = (p.variants || []).length > 0;
     return `<article class="card reveal" style="--d:${(i % 4) * 70}ms">
-      <a class="card-media" href="#/product/${e(p.slug)}" aria-label="${e(p.name)}">${UL.artFor(p)}
+      <div class="card-shot"><a class="card-media" href="#/product/${e(p.slug)}" aria-label="${e(p.name)}">${UL.artFor(p)}
         <span class="badges">${p.isNew ? '<span class="badge b-new">New</span>' : ''}${sold ? '<span class="badge b-sold">Sold out</span>' : low ? `<span class="badge b-low">Only ${p.stock} left</span>` : ''}</span>
       </a>
+        <button class="quick-trigger" type="button" data-action="quick-look" data-id="${e(p._id)}" data-slug="${e(p.slug)}" aria-haspopup="dialog" aria-label="Quick view of ${e(p.name)}">Quick view</button>
+      </div>
       ${wishButton(p)}
       <div class="card-body">
         <p class="eyebrow">${e(cat.name)}</p>
@@ -45,6 +47,75 @@
         </div>
       </div>
     </article>`;
+  };
+
+  // Open in place so paging, filters and scroll position survive browsing.
+  P.quickLook = async trigger => {
+    const { id, slug } = trigger.dataset;
+    if (!id || !slug) return;
+    const known = UL.productById(id);
+    trigger.focus({ preventScroll: true });
+    UL.modal.open(`<section class="quick-look" aria-live="polite">
+      <div class="quick-photo">${known ? UL.artFor(known, null, 'detail') : ''}</div>
+      <div><h2>${e(known?.name || 'Gift preview')}</h2><p role="status">Checking price and stock…</p></div>
+    </section>`, 'Quick view', true);
+    const panel = document.querySelector('#modal-root .quick-look');
+    const close = panel.closest('.modal').querySelector('.modal-x');
+    close.focus({ preventScroll: true });
+    const href = '#/product/' + encodeURIComponent(slug);
+    async function load() {
+      let p;
+      try {
+        p = await UL.api.getProduct(slug);
+      } catch {
+        if (!panel.isConnected) return;
+        panel.innerHTML = '<div><h2>Couldn’t check this gift</h2><p>Check your connection and try again.</p><button class="btn btn-soft" type="button">Retry</button></div>';
+        panel.querySelector('button').onclick = ev => {
+          ev.currentTarget.disabled = true;
+          close.focus();
+          void load();
+        };
+        return;
+      }
+      if (!panel.isConnected) return;
+      if (!p || p._id !== id) {
+        panel.innerHTML = '<p role="status">This gift is no longer available. Please choose another.</p>';
+        return;
+      }
+      UL.discovery.record(id);
+      const history = document.getElementById('shop-history');
+      if (history) history.innerHTML = UL.discovery.historyHTML();
+      const photos = (p.images || []).filter(x => x?.url);
+      const price = UL.formatINR(p.pricePaise);
+      const stock = p.stock <= 0 ? 'Sold out' : p.stock <= UL.config.lowStockThreshold ? 'Only ' + p.stock + ' left' : 'In stock';
+      const canAdd = UL.isPurchasable(p) && !p.variants.length && UL.cart.qtyOf(id) < p.stock;
+      const similar = UL.discovery.related(p).slice(0, 2);
+      panel.innerHTML = `<div>
+        <div class="quick-photo"></div>
+        ${photos.length > 1 ? '<div class="quick-steps"><button type="button" aria-label="Previous photo">‹</button><span role="status"></span><button type="button" aria-label="Next photo">›</button></div>' : ''}
+        </div><div class="quick-info">
+          <p class="eyebrow">${e(p.categoryName)}</p>
+          <h2>${e(p.name)}</h2>
+          <div class="price-row"><strong class="price">${price}</strong>${p.comparePricePaise > p.pricePaise ? `<s class="compare">${UL.formatINR(p.comparePricePaise)}</s>` : ''}</div>
+          <span class="stock ${!p.stock ? 'out' : ''}">${stock}</span>
+          ${p.description ? `<p class="quick-description">${e(p.description)}</p>` : ''}
+          ${canAdd ? `<button type="button" class="btn btn-primary" data-action="add" data-id="${e(id)}">Add to box</button>` :
+            p.stock && !p.variants.length ? '<a class="btn btn-soft" href="#/cart">View box</a>' : ''}
+          <a class="quick-details" href="${href}">${p.variants.length ? 'See options' : 'View full details'} →</a>
+          ${similar.length ? `<div class="quick-related"><strong>Similar gifts</strong>${similar.map(x => `<a href="#/product/${e(x.slug)}"><span>${e(x.name)}</span> <span>${UL.formatINR(x.pricePaise)}</span></a>`).join('')}</div>` : ''}
+        </div>`;
+      let index = 0;
+      function show(step) {
+        index = (index + step + photos.length) % (photos.length || 1);
+        panel.querySelector('.quick-photo').innerHTML = UL.artFor(photos.length ? { ...p, images: [photos[index]] } : p, null, 'detail');
+        if (photos.length > 1) panel.querySelector('.quick-steps span').textContent = (index + 1) + ' / ' + photos.length;
+      }
+      show(0);
+      panel.querySelectorAll('.quick-steps button').forEach((button, i) => {
+        button.onclick = () => show(i ? 1 : -1);
+      });
+    }
+    await load();
   };
 
   P.skeletonGrid = (n = 8) =>
@@ -403,6 +474,7 @@
           <select class="select mobile-filter" data-select="occ" aria-label="Filter by occasion"></select>
           <select class="select" id="shop-budget" aria-label="Maximum price">
             <option value="">Any price</option>
+            <option value="custom">Custom range…</option>
             ${UL.budgets.map(b => `<option value="${b}">Up to ₹${b}</option>`).join('')}
           </select>
           <label class="sr" for="shop-sort">Sort</label>
@@ -410,6 +482,13 @@
             ${[['featured', 'Featured'], ['newest', 'Newest'], ['price-asc', 'Price: low to high'], ['price-desc', 'Price: high to low'], ['name', 'Name A–Z']].map(([v, l]) => `<option value="${v}" ${st.sort === v ? 'selected' : ''}>${l}</option>`).join('')}
           </select>
         </div>
+        <form class="price-range" hidden novalidate aria-label="Custom price range">
+          <label>Min ₹<input type="text" name="low" inputmode="numeric" maxlength="7" placeholder="0"></label>
+          <label>Max ₹<input type="text" name="high" inputmode="numeric" maxlength="7" placeholder="Any"></label>
+          <button class="btn btn-soft btn-sm" type="submit">Apply range</button>
+          <button class="link-btn" type="button" data-any-price>Reset price</button>
+          <p role="alert"></p>
+        </form>
         <div class="chips" role="group" aria-label="Filter by category">${chip('cat', '', 'All')}${cats.map((c) => chip('cat', c.slug, c.name)).join('')}</div>
         <div class="chips" role="group" aria-label="Filter by occasion">${chip('occasion', '', 'Any occasion')}${occasions.map(o => chip('occasion', o.slug, `${o.emoji} ${o.name}`)).join('')}</div>
         <div class="shop-status">
@@ -417,7 +496,8 @@
           <button type="button" class="link-btn filter-reset" hidden>Clear filters</button>
           <p class="result-meta" id="result-meta" tabindex="-1" aria-live="polite"></p>
         </div>
-        <div id="results" style="margin-bottom:4rem"></div>
+        <div id="results"></div>
+        <div id="shop-history">${UL.discovery.historyHTML()}</div>
       </div>`,
 
       mount(root) {
@@ -426,6 +506,17 @@
         const input = root.querySelector('#shop-search');
         const sort = root.querySelector('#shop-sort');
         const budget = root.querySelector('#shop-budget');
+        const range = root.querySelector('.price-range');
+        const { low, high } = range.elements;
+        const priceError = range.querySelector('[role=alert]');
+        function syncPrice() {
+          const custom = !!st.min || (!!st.budget && !UL.budgets.includes(st.budget));
+          budget.value = custom ? 'custom' : st.budget;
+          range.hidden = !custom;
+          low.value = st.min;
+          high.value = st.budget;
+          priceError.textContent = '';
+        }
         const stock = root.querySelector('#shop-stock');
         const reset = root.querySelector('.filter-reset');
         const selects = root.querySelectorAll('[data-select]');
@@ -446,7 +537,7 @@
           history.replaceState(null, '', '#/shop' + (qs.toString() ? '?' + qs : ''));
           root.querySelectorAll('[data-filter]').forEach((b) => b.setAttribute('aria-pressed', String(pressed(b.dataset.filter, b.dataset.val))));
           selects.forEach(select => { select.value = st[select.dataset.select] || ''; });
-          budget.value = st.budget;
+          if (range.hidden) syncPrice();
           stock.checked = !!st.inStock;
           reset.hidden = !qs.toString();
           const cat = UL.db.categories.find((c) => c.slug === st.cat);
@@ -499,6 +590,12 @@
         async function load() {
           if (!out.isConnected) return;
           const id = ++reqId;
+          if (st.min && st.budget && Number(st.min) > Number(st.budget)) {
+            meta.textContent = 'Check your price range';
+            priceError.textContent = 'Minimum price must be at most the maximum.';
+            out.replaceChildren();
+            return;
+          }
           const problem = UL.searchProblem(st.q);
           if (problem) {
             meta.textContent = problem;
@@ -518,7 +615,7 @@
             list.forEach(p => shown.add(p._id));
             if (!list.length) {
               meta.textContent = '0 gifts found';
-              out.innerHTML = P.state({ emoji: '🔍', title: 'No gifts match that yet', text: st.q ? `We couldn’t find anything for “${st.q}”. Try another word, or clear the filters.` : 'Try another price, category or occasion.', actions: '<button class="btn btn-primary btn-sm" type="button" data-filter-clear>Clear filters</button><a class="btn btn-ghost btn-sm" href="#/customize">Ask for something custom</a>' });
+              out.innerHTML = P.state({ emoji: '🔍', title: 'No gifts match that yet', text: st.q ? `We couldn’t find anything for “${st.q}”. Try another word, or clear the filters.` : 'Try another price, category or occasion.', actions: '<button class="btn btn-primary btn-sm" type="button" data-filter-clear>Clear filters</button><a class="btn btn-ghost btn-sm" href="#/customize">Ask for something custom</a>' }) + UL.discovery.alternativesHTML(st);
               return;
             }
             showCount();
@@ -552,7 +649,34 @@
           update();
           input.blur();
         });
-        budget.addEventListener('change', () => update({ budget: budget.value }));
+        budget.addEventListener('change', () => {
+          if (budget.value === 'custom') {
+            range.hidden = false;
+            low.focus();
+            return;
+          }
+          update({ min: '', budget: budget.value });
+          syncPrice();
+        });
+        range.addEventListener('submit', ev => {
+          ev.preventDefault();
+          const values = [low, high].map(input => input.value.trim());
+          const bad = values.findIndex(v => v && (!/^\d{1,7}$/.test(v) || Number(v) > 1000000));
+          if (bad >= 0 || (values.every(Boolean) && Number(values[0]) > Number(values[1]))) {
+            priceError.textContent = bad >= 0 ? 'Enter whole rupees from 0 to 10,00,000.' : 'Minimum price must be at most the maximum.';
+            (bad === 0 ? low : high).focus();
+            return;
+          }
+          const [min, max] = values.map(v => v && String(Number(v)));
+          update({ min, budget: max });
+          syncPrice();
+          if (range.hidden) budget.focus({ preventScroll: true });
+        });
+        range.querySelector('[data-any-price]').addEventListener('click', () => {
+          update({ min: '', budget: '' });
+          syncPrice();
+          budget.focus({ preventScroll: true });
+        });
         stock.addEventListener('change', () => update({ inStock: stock.checked ? 'true' : '' }));
         sort.addEventListener('change', () => update({ sort: sort.value }));
         selects.forEach(select => select.addEventListener('change', () =>
@@ -564,7 +688,8 @@
         function clearFilters() {
           input.value = '';
           sort.value = 'featured';
-          update({ cat: '', occ: '', sort: 'featured', budget: '', inStock: '' });
+          update({ cat: '', occ: '', sort: 'featured', min: '', budget: '', inStock: '' });
+          syncPrice();
           sort.focus({ preventScroll: true });
         }
         reset.addEventListener('click', clearFilters);

@@ -54,7 +54,7 @@
   function readRoute() {
     const { path, query } = parseHash();
     let request;
-    if (path === '/shop' && (query.q || query.cat || query.occ || query.budget || query.inStock || (query.sort && query.sort !== 'featured'))) {
+    if (path === '/shop' && (query.q || query.cat || query.occ || query.min || query.budget || query.inStock || (query.sort && query.sort !== 'featured'))) {
       request = UL.api.shopPage(query);
     } else if (/^\/product\/[^/]+\/?$/.test(path)) {
       try { request = UL.api.getProduct(decodeURIComponent(path.split('/')[2])); }
@@ -279,6 +279,7 @@
   }
 
   const actions = {
+    'quick-look'(el) { void P.quickLook(el); },
     'clear-recent'(el) {
       UL.discovery.clear();
       el.closest('.recent-gifts').remove();
@@ -319,6 +320,7 @@
       }
       UL.toast(`Added ${qty} × ${p ? p.name : 'item'}`, 'added', 5000);
       UL.flyToCart(el.hidden ? el.parentElement.querySelector('.full-box') : el);
+      if (el.closest('.quick-look')) UL.modal.close();
     },
     async wish(el) {
       const user = UL.auth.user();
@@ -548,7 +550,7 @@
     normaliseGiftNavigation();
     previousPath = location.pathname;
     document.querySelector('.toast-added')?.remove();
-    if (document.querySelector('#modal-root .photo-viewer')) UL.modal.close();
+    if (document.querySelector('#modal-root .photo-viewer, #modal-root .quick-look')) UL.modal.close();
     const route = location.hash;
     const path = parseHash().path;
     const navigation = ++token; // prevent an earlier async view from overwriting the new route

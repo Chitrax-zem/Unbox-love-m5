@@ -93,3 +93,17 @@ it('mixes categories and uses saved categories to rank equally relevant alternat
   assert.deepEqual(ids(starterPicks(false).items), ['a', 'd', 'b']);
   assert.deepEqual(ids(related(products[0])), ['c', 'e', 'b', 'd']);
 });
+
+it('offers a close spelling only inside the selected range, with exact matches first', () => {
+  const { suggest, products, UL } = fixture();
+  assert.deepEqual(ids(suggest('tuilp', { min: '110', budget: '120' })), ['b', 'd']);
+  assert.deepEqual(ids(suggest('pink tulpp')), ['b']);
+  assert.deepEqual(ids(suggest('tulipp', { cat: 'flowers' })), ['b']);
+  assert.deepEqual(ids(suggest('tulp', { occ: 'birthday', min: '200' })), ['c']);
+  assert.deepEqual(ids(suggest('pank tulp')), []);
+  products[1] = { ...products[1], name: 'Pink roses' };
+  assert.deepEqual(ids(suggest('pink tulpp')), []);
+  assert.deepEqual(ids(suggest('pink rses')), ['b']);
+  UL.catalogue = { refreshError: 'Offline' };
+  assert.deepEqual(ids(suggest('pink')), []);
+});

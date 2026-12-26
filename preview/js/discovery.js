@@ -50,17 +50,42 @@
   }
 
   const normalize = s => s.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
-  function suggest(query, { cat, occ, budget }) {
+  // Refreshed products replace old objects, so their cached search entries expire naturally.
+  const searchIndex = new WeakMap();
+  function indexed(p) {
+    if (!searchIndex.has(p)) {
+      const name = normalize(p.name);
+      const text = normalize([name, p.categoryName, ...p.occasions].join(' '));
+      searchIndex.set(p, { name, text, tokens: text.split(' ') });
+    }
+    return searchIndex.get(p);
+  }
+
+  // One missing, extra, substituted or transposed letter in a longer word.
+  function nearby(a, b) {
+    if (a.length < 4 || b.length < 4 || Math.abs(a.length - b.length) > 1) return false;
+    if (a.length > b.length) return nearby(b, a);
+    let i = 0;
+    while (i < a.length && a[i] === b[i]) i++;
+    if (a.length < b.length) return a.slice(i) === b.slice(i + 1);
+    return a.slice(i + 1) === b.slice(i + 1) ||
+      (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2));
+  }
+
+  function suggest(query, { cat, occ, min, budget } = {}) {
+    if (query.length > 80 || UL.catalogue?.refreshError) return [];
     const q = normalize(query);
     if (q.length < 2) return [];
     const words = q.split(' ');
+    if (words.length > 5) return [];
     const matches = [];
     for (const p of UL.db.products) {
-      if ((budget && p.pricePaise > Number(budget) * 100) || !UL.isPurchasable(p) || (cat && cat !== p.categorySlug) || (occ && !p.occasions.includes(occ))) continue;
-      const name = normalize(p.name);
-      const text = normalize([name, p.categoryName, ...p.occasions].join(' '));
-      if (!words.every(word => text.includes(word))) continue;
-      matches.push({ item: p, rank: name === q ? 0 : name.startsWith(q) ? 1 : name.includes(q) ? 2 : 3 });
+      if ((min && p.pricePaise < Number(min) * 100) || (budget && p.pricePaise > Number(budget) * 100) ||
+          !UL.isPurchasable(p) || (cat && cat !== p.categorySlug) || (occ && !p.occasions.includes(occ))) continue;
+      const { name, text, tokens } = indexed(p);
+      const missing = words.filter(word => !text.includes(word));
+      if (missing.length > 1 || (missing.length && !tokens.some(t => nearby(missing[0], t)))) continue;
+      matches.push({ item: p, rank: missing.length ? 4 : name === q ? 0 : name.startsWith(q) ? 1 : name.includes(q) ? 2 : 3 });
     }
     return matches.sort((a, b) => a.rank - b.rank).slice(0, 4).map(x => x.item);
   }
@@ -90,6 +115,13 @@
     return `<section class="gift-starters" aria-label="${e(title)}">
       <h2>${e(title)}</h2><div class="recent-list">${items.map(p =>
         `<a href="#/product/${e(p.slug)}">${preview(p)}</a>`).join('')}</div></section>`;
+  }
+
+  function alternativesHTML(filters) {
+    const items = suggest(filters.q, filters);
+    if (!items.length) return '';
+    return `<section class="gift-starters"><h2>Did you mean one of these?</h2>
+      <div class="recent-list">${items.map(p => `<a href="#/product/${e(p.slug)}">${preview(p)}</a>`).join('')}</div></section>`;
   }
 
   function historyHTML(items = recent()) {
@@ -289,5 +321,5 @@
     main.addEventListener('click', () => openViewer(p, photos, current, select));
   }
 
-  UL.discovery = { clear, record, recent, related, suggest, starterPicks, starterHTML, historyHTML, attachSuggestions, galleryHTML, attachGallery };
+  UL.discovery = { clear, record, recent, related, suggest, alternativesHTML, starterPicks, starterHTML, historyHTML, attachSuggestions, galleryHTML, attachGallery };
 })();

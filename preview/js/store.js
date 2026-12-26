@@ -164,12 +164,18 @@
     try { return await UL.api.getProduct(id); } catch (_) { return null; }
   };
 
+  // Keep at most eight short-lived public result pages in this tab. Never cache cart or user data.
+  const pages = new Map(), loading = new Map();
+  const invalidatePages = () => { pages.clear(); loading.clear(); };
+  UL.on('catalogue', invalidatePages);
+  UL.on('cart', invalidatePages);
+  const amount = x => typeof x === 'string' && /^(?:0|[1-9]\d{0,6})$/.test(x) && Number(x) <= 1000000 ? x : '';
   // Store the ceiling in rupees in shareable shop URLs. The API uses paise.
   UL.budgets = ['300', '500', '1000', '2000'];
   UL.shopFilters = (query = {}) => ({
     q: query.q || '', cat: query.cat || '', occ: query.occ || '',
     sort: ['newest', 'price-asc', 'price-desc', 'name'].includes(query.sort) ? query.sort : 'featured',
-    budget: UL.budgets.includes(query.budget) ? query.budget : '',
+    min: amount(query.min), budget: amount(query.budget),
     inStock: query.inStock === 'true' ? 'true' : '',
   });
   UL.searchProblem = (q) => q.trim().length > 80 ? 'Use up to 80 characters in your search.'
@@ -180,31 +186,50 @@
       return (await UL.api.shopPage(query)).items;
     },
     async shopPage(query, page = 1) {
-      const { q, cat, occ, sort, budget, inStock } = UL.shopFilters(query);
+      const { q, cat, occ, sort, min, budget, inStock } = UL.shopFilters(query);
       const problem = UL.searchProblem(q);
       if (problem) throw new Error(problem);
-      const seq = ++sequence;
-      if (page === 1 && !budget && !inStock && !q.trim() && !cat && !occ && sort === 'featured' && featuredPage &&
+      if (min && budget && Number(min) > Number(budget)) throw new Error('Minimum price exceeds maximum price.');
+      if (page === 1 && !min && !budget && !inStock && !q.trim() && !cat && !occ && sort === 'featured' && featuredPage &&
           !pending && !UL.catalogue.refreshError && Date.now() - UL.catalogue.loadedAt < 5000 &&
           featuredPage.every(p => cache.get(p._id) === p)) {
         return { items: featuredPage.slice(), pages: featuredPages };
       }
       const qs = new URLSearchParams({ limit: '48', sort });
       if (page > 1) qs.set('page', String(page));
+      if (min) qs.set('minPrice', String(Number(min) * 100));
       if (budget) qs.set('maxPrice', String(Number(budget) * 100));
       if (inStock) qs.set('inStock', 'true');
       if (q.trim()) qs.set('q', q.trim());
       if (cat) qs.set('category', cat);
       if (occ) qs.set('occasion', occ);
-      const r = await UL.net.get('/api/products?' + qs);
-      if (!r.ok) throw new Error(r.error.message);
-      return { items: r.data.items.map(p => remember(p, seq)).filter(Boolean), pages: r.data.pagination?.totalPages || 1 };
+      const url = '/api/products?' + qs;
+      const saved = pages.get(url);
+      if (saved && !pending && !UL.catalogue.refreshError && Date.now() - saved.at < 5000 &&
+          saved.items.every(item => cache.get(item._id) === item)) {
+        return { items: saved.items.slice(), pages: saved.pages };
+      }
+      if (loading.has(url)) return loading.get(url);
+      const seq = ++sequence;
+      const request = UL.net.get(url).then(r => {
+        if (!r.ok) throw new Error(r.error.message);
+        const items = r.data.items.map(p => remember(p, seq)).filter(Boolean);
+        const result = { items, pages: r.data.pagination?.totalPages || 1 };
+        if (loading.get(url) === request && items.length && (page > 1 || min || budget || inStock || q.trim() || cat || occ || sort !== 'featured')) {
+          pages.delete(url);
+          if (pages.size >= 8) pages.delete(pages.keys().next().value);
+          pages.set(url, { ...result, items: items.slice(), at: Date.now() });
+        }
+        return result;
+      }).finally(() => { if (loading.get(url) === request) loading.delete(url); });
+      loading.set(url, request);
+      return request;
     },
 
     async getProduct(slug) {
       const seq = ++sequence;
       const r = await UL.net.get('/api/products/' + encodeURIComponent(slug));
-      if (r.status === 404) { forget(slug, seq); return null; }
+      if (r.status === 404) { invalidatePages(); forget(slug, seq); return null; }
       if (!r.ok) throw new Error(r.error.message);
       return remember(r.data.product, seq);
     },
