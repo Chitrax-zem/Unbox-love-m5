@@ -27,6 +27,10 @@ def check(browser, bundle, width, height):
             assert req.headers['x-csrf-token'] == 'test-only'
             assert req.post_data_json == dict(orderId='one',version=1,message='Checking this',status='Reviewing')
             return r.fulfill(json={})
+        if path == '/api/admin/reviews':
+            assert req.method == 'POST' and req.headers['x-csrf-token'] == 'test-only'
+            assert req.post_data_json == dict(key='fixture',state='pending',revision=2,next='approved')
+            return r.fulfill(json={'ok':True})
         if path == '/api/admin/coupons':
             assert req.method == 'POST' and req.headers['x-csrf-token'] == 'test-only'
             writes.append((path, req.post_data_json))
@@ -328,6 +332,14 @@ def check(browser, bundle, width, height):
     expect(p.locator('.adm-offers [role=status]')).to_contain_text('created')
     assert writes[-1][1] == dict(action='create', code='DEMO-10', kind='fixed', value=2550, minimumPaise=49900,
                                  firstOnly=True, limit=1, through='2099-01-01')
+    fits()
+    assert not errors, errors
+    visit('/reviews')
+    p.get_by_role('link',name='Pending',exact=True).click()
+    expect(p.locator('[aria-label="Review status"] [aria-current]')).to_have_text('Pending')
+    expect(p.get_by_role('link',name='Next',exact=True)).to_have_attribute('href','/admin/reviews?state=pending&page=1')
+    p.get_by_role('button',name='Approve',exact=True).click()
+    expect(p.get_by_text('Hamper review approved.')).to_be_visible()
     fits()
     assert not errors, errors
     p.close()

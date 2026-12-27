@@ -14,10 +14,13 @@ export const submission = z.strictObject({
   comment: z.string().trim().min(1).max(800),
   photo: z.string().max(300000).regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/).optional(),
 });
-const decision = z.strictObject({ key: z.string().regex(/^[a-f0-9]{24}:[a-f0-9]{24}$/),
+const revision = z.number().int().nonnegative().safe();
+const edit = submission.extend({revision,removePhoto:z.boolean()});
+const unchanged = (n:number) => n === 0 ? {$exists:false} : n;
+const decision = z.strictObject({ revision:revision.default(0), key: z.string().regex(/^[a-f0-9]{24}:[a-f0-9]{24}$/),
   state: z.enum(['pending','approved','hidden']), next: z.enum(['approved','hidden']) });
 type Review = Omit<z.infer<typeof submission>, 'photo'> & {
-  _id: string; name: string; photo?: string; state: 'pending'|'approved'|'hidden'; created: Date;
+  revision?: number; _id: string; name: string; photo?: string; state: 'pending'|'approved'|'hidden'; created: Date;
 };
 // MongoDB's unique _id index serialises concurrent submissions, including repeat purchases.
 export const keyFor = (user: string, product: string) => user + ':' + product;
@@ -33,16 +36,28 @@ export async function thumbnail(photo: string) {
   return 'data:image/jpeg;base64,' + output.toString('base64');
 }
 
-export async function moderationQueue(page: number) {
-  const rows = await collection().find().sort({ state: -1, created: -1, _id: 1 })
+export async function moderationQueue(page: number, state?:Review['state']) {
+  const rows = await collection().find(state ? {state} : {}).sort({ state: -1, created: -1, _id: 1 })
     .skip(page * 10).limit(11).toArray();
-  return { more: rows.length > 10, rows: rows.slice(0,10).map(({_id,name,stars,comment,photo,state}) =>
-    ({ key:_id, name, stars, comment, photo, state })) };
+  return { more: rows.length > 10, rows: rows.slice(0,10).map(({_id,name,stars,comment,photo,state,revision=0}) =>
+    ({ key:_id, name, stars, comment, photo, state, revision })) };
 }
 
 const json = (body: unknown, status = 200) => Response.json(body, {status,headers:{'Cache-Control':'private, no-store'}});
 const fail = (message: string, status: number) => json({error:{message}}, status);
 const invalid = () => fail('Check your rating, comment and photo.',400);
+
+export async function ownReview(request:Request, deps:AuthDeps) {
+  const auth = await requireUser(deps,request);
+  if (!auth.ok) return fail(auth.message,auth.status);
+  const user = auth.ctx.user;
+  if (user.role !== 'customer') return fail('Customer account required.',403);
+  const product = id.safeParse(new URL(request.url).searchParams.get('mine'));
+  if (!product.success) return invalid();
+  const row = await collection().findOne({_id:keyFor(user.id,product.data)});
+  return json({review:row ? {stars:row.stars,comment:row.comment,state:row.state,
+    hasPhoto:!!row.photo,revision:row.revision ?? 0} : null});
+}
 
 export async function readReviews(request: Request) {
   const params = new URL(request.url).searchParams;
@@ -56,9 +71,17 @@ export async function readReviews(request: Request) {
   if (!params.has('page')) return json({stats});
   const page = Number(params.get('page'));
   if (ids.length !== 1 || !Number.isSafeInteger(page) || page<0 || page>100000) return invalid();
-  const rows = await collection().find(filter,{projection:{_id:0,stars:1,comment:1,photo:1}})
-    .sort({created:-1,_id:1}).skip(page*5).limit(5).toArray();
-  return json({stats,rows});
+  const sort = params.get('sort') ?? 'newest';
+  const stars = params.get('stars');
+  if (!['newest','highest','lowest'].includes(sort) || (stars !== null && !/^[1-5]$/.test(stars))) return invalid();
+  const query = {...filter,...(stars ? {stars:Number(stars)} : {})};
+  const order:Record<string,1|-1> = {};
+  if (sort !== 'newest') order.stars = sort === 'highest' ? -1 : 1;
+  order.created = -1;
+  order._id = 1;
+  const rows = await collection().find(query,{projection:{_id:0,stars:1,comment:1,photo:1}})
+    .sort(order).skip(page*5).limit(6).toArray();
+  return json({stats,rows:rows.slice(0,5),more:rows.length>5});
 }
 
 export async function writeReview(request: Request, deps: AuthDeps, admin: boolean) {
@@ -72,11 +95,12 @@ export async function writeReview(request: Request, deps: AuthDeps, admin: boole
     const parsed = decision.safeParse(body.data);
     if (!parsed.success) return invalid();
     const {key,state,next} = parsed.data;
-    const result = await collection().updateOne({_id:key,state},{$set:{state:next}});
+    const result = await collection().updateOne({_id:key,state,revision:unchanged(parsed.data.revision)},{$set:{state:next},$inc:{revision:1}});
     return result.matchedCount ? json({ok:true}) : fail('Review changed. Refresh to see its status.',409);
   }
   if (user.role !== 'customer' || !user.emailVerified) return fail('Use a verified customer account.',403);
-  const parsed = submission.safeParse(body.data);
+  const change = request.method === 'PATCH' ? edit.safeParse(body.data) : null;
+  const parsed = change ?? submission.safeParse(body.data);
   if (!parsed.success) return invalid();
   const rate = await checkLimits(deps.limiter,[{rule:{name:'review',limit:12,windowMs:60000},value:user.id}],Date.now());
   if (!rate.allowed) return fail('Please wait a minute before trying again.',429);
@@ -86,6 +110,13 @@ export async function writeReview(request: Request, deps: AuthDeps, admin: boole
   if (!item) return fail('You can review this gift after delivery to your account.',403);
   const image = photo ? await thumbnail(photo).catch(() => null) : undefined;
   if (image === null) return invalid();
+  if (change?.success) {
+    const result = await collection().updateOne(
+      {_id:keyFor(user.id,productId),revision:unchanged(change.data.revision)},
+      {$set:{stars,comment,state:'pending',created:new Date(),...(image ? {photo:image} : {})},
+       $inc:{revision:1},...(!image && change.data.removePhoto ? {$unset:{photo:'' as const}} : {})});
+    return result.matchedCount ? json({ok:true}) : fail('Review changed. Reload before editing again.',409);
+  }
   try {
     await collection().insertOne({_id:keyFor(user.id,productId),name:item.name,productId,stars,comment,
       ...(image ? {photo:image} : {}),created:new Date(),state:'pending'});

@@ -3,6 +3,7 @@ const { build } = require('esbuild');
 const pages = `
 import { createRoot } from 'react-dom/client';
 import layout from '@/app/admin/(panel)/layout';
+import reviews from '@/app/admin/(panel)/reviews/page';
 import coupons from '@/app/admin/(panel)/coupons/page';
 import overview from '@/app/admin/(panel)/page';
 import products from '@/app/admin/(panel)/products/page';
@@ -12,7 +13,7 @@ import orders from '@/app/admin/(panel)/orders/page';
 import detail from '@/app/admin/(panel)/orders/[id]/page';
 
 const params = Object.fromEntries(new URLSearchParams(location.search));
-const page = { '/admin': overview, '/admin/coupons': coupons, '/admin/products': products, '/admin/products/new': newProduct, '/admin/inventory': inventory,
+const page = { '/admin/reviews':reviews, '/admin': overview, '/admin/coupons': coupons, '/admin/products': products, '/admin/products/new': newProduct, '/admin/inventory': inventory,
   '/admin/orders': orders, '/admin/orders/one': detail }[location.pathname];
 (async () => {
   const children = await page({ searchParams: Promise.resolve(params), params: Promise.resolve({ id: 'one' }) });
@@ -21,6 +22,9 @@ const page = { '/admin': overview, '/admin/coupons': coupons, '/admin/products':
 })();
 `;
 const fixtures = `
+export const moderationQueue = async (page,state)=>({more:true,rows:[
+  {key:'fixture',name:'Hamper',stars:4,comment:'Nice',state:state || 'pending',revision:2}
+]});
 export default function Link({prefetch, ...props}) { return <a {...props} />; }
 export const usePathname = () => location.pathname;
 export const useRouter = () => ({ refresh: () => window.refreshed = true });

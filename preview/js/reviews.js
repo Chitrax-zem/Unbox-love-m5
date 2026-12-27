@@ -42,6 +42,14 @@ export function detail(root, id) {
   const user = UL.auth.user();
   root.innerHTML = `<h2>Customer reviews</h2>
     <p class="review-score" role="status">Checking ratings…</p>
+    <div class="review-filters">
+      <label>Rating<select name="filterStars"><option value="">All ratings</option>
+        ${[5,4,3,2,1].map(n => `<option value="${n}">${n} ${n===1?'star':'stars'}</option>`).join('')}
+      </select></label>
+      <label>Sort by<select name="sortReviews"><option value="newest">Newest</option>
+        <option value="highest">Highest rated</option><option value="lowest">Lowest rated</option>
+      </select></label>
+    </div>
     <div class="review-list"></div>
     <button type="button" class="link-btn" hidden>Show more reviews</button>
     <p class="muted">Only customers who received this gift can review it.</p>
@@ -60,10 +68,23 @@ export function detail(root, id) {
   const summary = root.querySelector('.review-score');
   const more = root.querySelector('button');
   const list = root.querySelector('.review-list');
-  let page = 0;
+  const stars = root.querySelector('[name=filterStars]');
+  const sort = root.querySelector('[name=sortReviews]');
+  let page = 0, sequence = 0;
+  stars.onchange = sort.onchange = () => {
+    page = 0;
+    list.replaceChildren();
+    more.hidden = true;
+    summary.textContent = 'Loading reviews…';
+    void load();
+  };
   async function load() {
     more.disabled = true;
-    const r = await UL.net.get('/api/reviews?ids='+id+'&page='+page);
+    const run = ++sequence;
+    const query = new URLSearchParams({ids:id,page:String(page),sort:sort.value});
+    if (stars.value) query.set('stars',stars.value);
+    const r = await UL.net.get('/api/reviews?'+query);
+    if (run !== sequence || !root.isConnected) return;
     more.disabled = false;
     if (!r.ok || !Array.isArray(r.data?.rows)) {
       summary.textContent = 'Couldn’t load reviews.';
@@ -73,22 +94,54 @@ export function detail(root, id) {
     }
     const score = r.data.stats[0];
     summary.textContent = score ? rating(score) : 'No reviews yet';
+    if (!page && score && !r.data.rows.length) summary.textContent += ' · No matching reviews';
     for (const row of r.data.rows) {
       list.insertAdjacentHTML('beforeend', `<article><strong>${'★'.repeat(row.stars)} · Verified purchase</strong>
         <p>${e(row.comment)}</p>${row.photo ? `<img loading="lazy" src="${e(row.photo)}" alt="Customer photo of the gift">` : ''}</article>`);
     }
     page++;
-    more.hidden = !score || page*5 >= score.count;
+    more.hidden = !r.data.more;
     more.textContent = 'Show more reviews';
   }
   more.onclick = load;
   void load();
   const form = root.querySelector('form');
   if (!form) return;
+  const submit = form.querySelector('button');
+  const editor = form.closest('details');
+  let mine, reading = false;
+  form.hidden = true;
+  const hint = document.createElement('p');
+  hint.setAttribute('role','status');
+  form.before(hint);
+  editor.querySelector('summary').textContent = 'Write or manage your review';
+  editor.ontoggle = async () => {
+    if (!editor.open || reading || !form.hidden) return;
+    reading = true;
+    hint.textContent = 'Checking for your review…';
+    const result = await UL.net.get('/api/reviews?mine='+id);
+    reading = false;
+    if (!root.isConnected || user.id !== UL.auth.user()?.id) return;
+    if (!result.ok) {
+      hint.textContent = 'Could not check your review. Close and reopen to retry.';
+      return;
+    }
+    mine = result.data.review;
+    hint.textContent = '';
+    if (mine) {
+      form.elements.stars.value = String(mine.stars);
+      form.elements.comment.value = mine.comment;
+      hint.textContent = 'Your review is '+mine.state+'. Saving changes removes it from public ratings until approved again.';
+      submit.textContent = 'Save changes';
+      if (mine.hasPhoto) submit.insertAdjacentHTML('beforebegin',
+        '<label><input type="checkbox" name="removePhoto"> Remove current photo unless replaced</label>');
+    }
+    form.hidden = false;
+  };
   form.onsubmit = async ev => {
     ev.preventDefault();
-    const button = form.querySelector('button');
-    if (button.disabled) return;
+    const button = submit;
+    if (button.disabled || user.id !== UL.auth.user()?.id) return;
     const status = form.querySelector('[role=status]');
     const data = new FormData(form);
     const comment = data.get('comment').trim();
@@ -97,7 +150,11 @@ export function detail(root, id) {
     status.textContent = 'Submitting…';
     try {
       const photo = await photoData(data.get('photo'));
-      const r = await UL.net.post('/api/reviews',{productId:id,stars:Number(data.get('stars')),comment,photo});
+      if (user.id !== UL.auth.user()?.id) return;
+      const payload = {productId:id,stars:Number(data.get('stars')),comment,photo};
+      const r = mine ? await UL.net.patch('/api/reviews',{...payload,revision:mine.revision,removePhoto:data.has('removePhoto')})
+        : await UL.net.post('/api/reviews',payload);
+      if (r.ok && mine) { hint.textContent = ''; stars.onchange(); }
       if (r.ok) form.innerHTML = '<p role="status">Thank you! Your review is waiting for approval.</p>';
       else status.textContent = r.error.message;
     } catch { status.textContent = 'Choose a smaller JPEG, PNG or WebP image, or remove the attachment.'; }

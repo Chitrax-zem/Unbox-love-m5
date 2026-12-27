@@ -1,7 +1,7 @@
 """Offline public rating and photo submission checks."""
 import os
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 from playwright.sync_api import sync_playwright, expect
 
 preview = Path(__file__).resolve().parents[2] / 'preview'
@@ -11,6 +11,7 @@ item = dict(id='a'*24,slug='gift',name='Rose Gift',description='Gift',category=c
 stats = [dict(_id=item['id'],average=4.5,count=2)]
 rows = [dict(stars=5,comment='<b>Lovely</b>'),dict(stars=4,comment='Great')]
 posts = []
+existing = None
 
 
 def fixture(route):
@@ -18,7 +19,15 @@ def fixture(route):
     path = urlsplit(req.url).path
     if not path.startswith('/api/'):
         return route.fulfill(path=preview / path.lstrip('/'))
-    if req.method == 'POST':
+    query = parse_qs(urlsplit(req.url).query)
+    if path == '/api/reviews' and req.method == 'GET':
+        if 'mine' in query:
+            return route.fulfill(json={'review':existing})
+        visible = [r for r in rows if 'stars' not in query or str(r['stars']) == query['stars'][0]]
+        if query.get('sort') == ['lowest']:
+            visible.reverse()
+        return route.fulfill(json=dict(stats=stats,rows=visible,more=False))
+    if req.method in ['POST','PATCH']:
         assert path == '/api/reviews' and req.headers['x-csrf-token'] == 'fixture'
         posts.append(req.post_data_json)
         return route.fulfill(status=201,json={'ok':True})
@@ -32,7 +41,8 @@ def fixture(route):
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
     expect.set_options(timeout=20000)
-    for width in [320,1280]:
+    for width in [320,390,1280]:
+        existing = None
         page = browser.new_page(viewport=dict(width=width,height=800),reduced_motion='reduce')
         page.route('**/*',fixture)
         page.goto('https://local.test/index.html?nosplash#/shop')
@@ -40,6 +50,15 @@ with sync_playwright() as pw:
         page.locator('.card-title a').first.click()
         expect(page.locator('.review-list p').first).to_have_text('<b>Lovely</b>')
         assert not page.locator('.review-list b').count()
+        page.select_option('[name=sortReviews]','lowest')
+        expect(page.locator('.review-list p').first).to_have_text('Great')
+        page.select_option('[name=filterStars]','1')
+        expect(page.locator('#reviews .review-score')).to_contain_text('No matching reviews')
+        page.select_option('[name=filterStars]','5')
+        expect(page.locator('.review-list article')).to_have_count(1)
+        expect(page.locator('#reviews .review-score')).to_contain_text('4.5 / 5')
+        page.select_option('[name=filterStars]','')
+        expect(page.locator('.review-list article')).to_have_count(2)
         page.click('#reviews summary')
         page.check('#reviews input[value="5"]')
         page.fill('#reviews textarea','Beautiful gift')
@@ -50,6 +69,15 @@ with sync_playwright() as pw:
         expect(page.locator('#reviews form')).to_contain_text('waiting for approval')
         assert posts[-1]['photo'].startswith('data:image/jpeg;base64,') and posts[-1]['stars']==5
         assert len(rows)==page.locator('.review-list article').count()
+        existing = dict(stars=4,comment='Original gift',revision=3,state='approved',hasPhoto=True)
+        page.reload()
+        page.click('#reviews summary')
+        expect(page.locator('#reviews textarea')).to_have_value('Original gift')
+        page.fill('#reviews textarea','Edited gift')
+        page.check('[name=removePhoto]')
+        page.click('#reviews form button')
+        expect(page.locator('#reviews form')).to_contain_text('waiting for approval')
+        assert posts[-1] == dict(productId=item['id'],stars=4,comment='Edited gift',removePhoto=True,revision=3)
         print('PASS reviews',width,flush=True)
         page.close()
     browser.close()

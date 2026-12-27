@@ -11,7 +11,7 @@ export function Reviews({rows,csrf}:{rows:Rows;csrf:string}) {
   const [busy,start] = useTransition();
   function change(row:Rows[number], next:'approved'|'hidden') {
     start(async () => {
-      const result = await adminFetch(csrf,'POST','/api/admin/reviews',{key:row.key,state:row.state,next});
+      const result = await adminFetch(csrf,'POST','/api/admin/reviews',{key:row.key,state:row.state,revision:row.revision,next});
       setNote(result.ok ? row.name+' review '+next+'.' : result.message);
       router.refresh();
     });

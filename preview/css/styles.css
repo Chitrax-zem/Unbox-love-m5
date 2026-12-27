@@ -1100,3 +1100,9 @@ html[data-gift] #splash { display: none; }
 #reviews input:focus-visible + span { outline:3px solid var(--rose); }
 #reviews form > label { min-width:0; }
 #reviews textarea, #reviews input[type=file] { display:block; width:100%; padding:.5rem; border:1px solid var(--pink); border-radius:10px; }
+
+#reviews .review-filters { display:flex; flex-wrap:wrap; gap:.75rem; margin:1rem 0; }
+#reviews .review-filters label { display:grid; gap:.3rem; flex:1 1 9rem; min-width:0; font-weight:600; }
+#reviews .review-filters select { padding:.6rem; min-height:44px; width:100%; border:1px solid var(--pink); border-radius:10px; background:white; color:var(--maroon); font:inherit; }
+#reviews form[hidden], #reviews button[hidden] { display:none; }
+#reviews article { overflow-wrap:anywhere; }
