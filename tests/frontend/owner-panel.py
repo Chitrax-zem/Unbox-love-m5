@@ -20,6 +20,15 @@ def check(browser, bundle, width, height):
         path = req.url.split('owner.test')[1]
         if path.startswith('/api/admin/stock-watch?ids='):
             return r.fulfill(json={'items': [dict(id=k,stock=2,watching=n,log=[]) for k,n in [('one',6),('two',0)]]})
+        if path.startswith('/api/admin/enquiries?'):
+            return r.fulfill(json={'items':[dict(name='Asha',reference='ULG-'+'A'*24,version=0,occasion='Birthday',
+                notes='Pink and pearls',phone='9876543210',email='asha@example.org',deliveryDate='2099-01-01',
+                created='2026-01-01T00:00:00Z')] if not gift_updates else [],'more':False})
+        if path == '/api/admin/enquiries':
+            assert req.headers['x-csrf-token'] == 'test-only'
+            assert req.post_data_json == dict(reference='ULG-'+'A'*24,version=0,status='Contacted')
+            gift_updates.append(1)
+            return r.fulfill(json={'updated':True})
         if path.startswith('/api/admin/support?'):
             return r.fulfill(json={'items':[dict(number='UL-ABCD1234',orderId='one',version=1,topic='Refund',
                 entries=[dict(by='Customer',label='Refund',message='Please review',at='2026-01-01T00:00:00Z')])], 'more':False})
@@ -228,7 +237,16 @@ def check(browser, bundle, width, height):
     expect(photos.first.locator('img')).to_have_attribute('src', 'https://owner.test/admin/mock-3')
     expect(photos).to_have_count(8)
     fits()
+    gift_updates = []
     visit('/orders?q=abcd1234')
+    p.get_by_text('Custom gift enquiries', exact=True).click()
+    p.get_by_text('Birthday · Asha', exact=False).click()
+    expect(p.get_by_text('Pink and pearls',exact=True)).to_be_visible()
+    fits()
+    p.get_by_text('Move to Contacted',exact=True).click()
+    expect(p.get_by_text('Moved to Contacted.',exact=False)).to_be_visible()
+    assert len(gift_updates)==1
+    p.get_by_text('Custom gift enquiries', exact=True).click()
     p.get_by_text('Customer support', exact=True).click()
     p.get_by_text('UL-ABCD1234 · Refund', exact=True).click()
     p.get_by_label('Customer-visible reply').fill('Checking this')

@@ -1,3 +1,4 @@
+import { GiftInbox } from '../../_components/GiftInbox';
 import { SupportInbox } from '../../_components/SupportInbox';
 import { transitNote } from '@/lib/shop/shipment';
 import Link from 'next/link';
@@ -66,6 +67,7 @@ export default async function AdminOrdersPage({ searchParams }: { searchParams: 
       ) : null}
       <CustomerLookup />
       <SupportInbox csrf={g.csrfToken} />
+      <GiftInbox csrf={g.csrfToken} />
       <nav className="adm-filters" aria-label="Fulfilment queues">
         <Link className="adm-btn adm-btn--ghost" href="/admin/orders?status=confirmed&paymentStatus=paid">Paid · Start packing</Link>
         <Link className="adm-btn adm-btn--ghost" href="/admin/orders?status=processing&paymentStatus=paid">Paid · In preparation</Link>

@@ -441,9 +441,20 @@
       if (el.isConnected) await UL.router.refresh();
     },
     async 'pay-order'(el) { await UL.payOrder(el); },
-    async 'copy-enquiry'(el) {
-      const t = document.getElementById('enq-text');
-      try { await navigator.clipboard.writeText(t.value); UL.toast('Copied'); } catch (er) { t.select(); UL.toast('Press Ctrl/Cmd+C to copy', 'info'); }
+    async 'copy-enquiry'() {
+      const reference = document.getElementById('enquiry-reference');
+      if (!reference) return;
+      try {
+        await navigator.clipboard.writeText(reference.textContent);
+        UL.toast('Reference copied');
+      } catch {
+        const range = document.createRange();
+        range.selectNodeContents(reference);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        UL.toast('Use Copy to save the selected reference.', 'info');
+      }
     },
     'pdp-inc'() { updatePurchase(1); },
     'pdp-dec'() { updatePurchase(-1); },

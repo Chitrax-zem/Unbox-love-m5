@@ -752,7 +752,7 @@
           <input aria-label="Gift link" type="text" readonly hidden value="${e(link)}">
         </div>
         ${p.description ? `<p>${e(p.description)}</p>` : ''}
-        ${p.customizable ? `<div class="buy-row" style="margin-top:-.4rem"><a class="btn btn-soft btn-sm" href="#/customize?product=${e(p.slug)}">💌 Ask for customisation</a>${wa ? `<a class="btn btn-ghost btn-sm" href="${e(wa)}" target="_blank" rel="noopener noreferrer">${UL.icon('chat')} WhatsApp us</a>` : '<button class="btn btn-ghost btn-sm" type="button" disabled title="The owner hasn’t supplied a WhatsApp number yet">WhatsApp — not set up yet</button>'}</div>` : ''}
+        ${p.customizable ? `<div class="buy-row" style="margin-top:-.4rem"><a class="btn btn-soft btn-sm" href="#/customize?product=${e(p.slug)}">💌 Ask for customisation</a>${wa ? `<a class="btn btn-ghost btn-sm" href="${e(wa)}" target="_blank" rel="noopener noreferrer">${UL.icon('chat')} WhatsApp us</a>` : ''}</div>` : ''}
         <ul class="info-list">
           <li>${UL.icon('truck')}<span><strong>${e(UL.config.shipping.coverage)} delivery.</strong> Shipping is shown in your cart. Dispatch time: <em>to be confirmed by the owner</em>.</span></li>
           <li>${UL.icon('shield')}<span>Online payment availability is subject to store configuration.</span></li>

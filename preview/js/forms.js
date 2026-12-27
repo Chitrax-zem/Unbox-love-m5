@@ -19,8 +19,10 @@
   const NEXT = { checkout: '#/checkout', cart: '#/cart', account: '#/account', orders: '#/account', track: '#/track', favourites: '#/favourites' };
   const afterAuth = (next) => { location.hash = Object.hasOwn(NEXT, next) ? NEXT[next] : '#/account'; };
 
-  /* ---------- customise enquiry: NO backend exists, so nothing is "sent" ---------- */
-  UL.forms.enquiry = (form) => {
+  // Keep the same request ID on retry. No enquiry details go into browser storage.
+  UL.forms.enquiry = async (form) => {
+    if (form.querySelector('[type=submit]').disabled) return;
+    formError(form, '');
     const f = Object.fromEntries(new FormData(form));
     const errors = {};
     if (String(f.name || '').trim().length < 2) errors.name = 'Please tell us your name.';
@@ -28,7 +30,7 @@
     if (!UL.v.email(f.email)) errors.email = 'Enter a valid email address.';
     if (!f.occasion) errors.occasion = 'Pick an occasion.';
     if (!f.deliveryDate) errors.deliveryDate = 'When do you need it by?';
-    else if (f.deliveryDate < new Date().toISOString().slice(0, 10)) errors.deliveryDate = 'Choose today or a future date.';
+    else if (f.deliveryDate < new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10)) errors.deliveryDate = 'Choose today or a future date.';
     if (String(f.notes || '').trim().length < 10) errors.notes = 'Give us a little more detail (at least 10 characters).';
     const consentBox = form.querySelector('#f-consent');
     const consentErr = form.querySelector('#f-consent-err');
@@ -37,19 +39,24 @@
     form.querySelector('[data-field=consent]').classList.toggle('invalid', !consentBox.checked);
     if (!ok || !consentBox.checked) { if (ok) consentBox.focus(); return; }
 
-    const text = [
-      'Hi Unbox Love! I would like to customise a gift.',
-      f.product ? `Product: ${f.product}` : '', `Occasion: ${f.occasion}`, `Needed by: ${f.deliveryDate}`, f.budget ? `Budget: ${f.budget}` : '',
-      `Ideas: ${f.notes.trim()}`, `Name: ${f.name.trim()}`, `Mobile: ${f.phone.trim()}`, `Email: ${f.email.trim()}`,
-    ].filter(Boolean).join('\n');
-    const wa = UL.whatsappUrl(text);
-    document.getElementById('enq-root').innerHTML = `<div class="form-card success"><span class="big" aria-hidden="true">💌</span><h2>Your enquiry has not been sent yet</h2>
-      <p class="muted">Online enquiries aren’t switched on, so nothing has been saved or sent to us. Send the message below on Instagram${wa ? ' or WhatsApp' : ''} and we’ll reply with ideas and pricing.</p>
-      <textarea id="enq-text" rows="9" readonly aria-label="Your enquiry message" style="width:100%">${e(text)}</textarea>
-      <div class="state-actions"><button class="btn btn-primary" type="button" data-action="copy-enquiry">Copy message</button>
-      <a class="btn btn-ghost" href="${e(UL.config.brand.instagramUrl)}" target="_blank" rel="noopener noreferrer">${UL.icon('insta')} Open Instagram</a>
-      ${wa ? `<a class="btn btn-ghost" href="${e(wa)}" target="_blank" rel="noopener noreferrer">${UL.icon('chat')} WhatsApp</a>` : ''}</div></div>`;
-    window.scrollTo({ top: 0, behavior: UL.reduceMotion() ? 'auto' : 'smooth' });
+    form.dataset.requestId ||= crypto.randomUUID();
+    busy(form, true, 'Sending…');
+    const r = await UL.net.post('/api/enquiries', { ...f, consent: true, requestId: form.dataset.requestId });
+    if (!form.isConnected) return;
+    busy(form, false);
+    if (!r.ok || !/^ULG-[A-F0-9]{24}$/.test(r.data?.reference || '')) {
+      formError(form, r.error?.message || 'Could not confirm your enquiry. Please retry with the same details.');
+      return;
+    }
+    const root = document.getElementById('enq-root');
+    root.innerHTML = `<section class="form-card success" role="status">
+      <h2 tabindex="-1">Enquiry received</h2>
+      <p>Save this reference for follow-up.</p><strong style="overflow-wrap:anywhere" id="enquiry-reference">${e(r.data.reference)}</strong>
+      <p><button type="button" class="btn btn-ghost" data-action="copy-enquiry">Copy reference</button></p>
+      <p>We’ll contact you about your gift. No order has been placed or payment taken.</p>
+      <div class="state-actions"><a class="btn btn-primary" href="#/shop">Continue shopping</a>
+      <a class="btn btn-ghost" href="#/contact">Contact us</a></div></section>`;
+    root.querySelector('h2').focus();
   };
 
   // Only pause the action that failed. The server still enforces every limit.

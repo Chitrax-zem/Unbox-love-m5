@@ -5,9 +5,8 @@
  *   UL.catalogue / UL.api.listProducts / getProduct  ->  GET /api/products, /api/products/:id, /api/categories
  *   UL.auth                                           ->  /api/auth/register | login | logout | me (HTTP-only cookie)
  *
- * STILL LOCAL (no backend exists for these yet):
- *   Favourites use the server API (UL.wish in cart.js). There is no enquiry API,
- *   so the customise form does not pretend to send anything (see forms.js).
+ *   Favourites use the server API (UL.wish in cart.js).
+ *   Custom gift requests use POST /api/enquiries (see forms.js).
  *   The old sample admin screens were removed; the real admin is the Next.js /admin.
  *
  * Nothing about a session, password or token is ever stored in the browser by this file.
