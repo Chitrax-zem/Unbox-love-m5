@@ -104,7 +104,20 @@
   V.forgot = () => ({
     title: 'Reset password — Unbox Love',
     html: `<div class="container auth-wrap"><h1>Reset your password</h1>
-      ${P.state({ emoji: '📬', title: 'Password reset by email isn’t available yet', text: 'This feature hasn’t been built. If you’re locked out of your account, please message us on Instagram and we’ll help.', actions: `<a class="btn btn-primary" href="${e(UL.config.brand.instagramUrl)}" target="_blank" rel="noopener noreferrer">Message us</a><a class="btn btn-ghost" href="#/login">Back to log in</a>` })}
+      <form class="form-card" data-form="forgot">
+        <p class="muted" role="status">Enter your verified customer email to request a reset code.</p>
+        ${UL.field({ name: 'email', label: 'Email', type: 'email', required: true, autocomplete: 'email' })}
+        <fieldset hidden disabled style="border:0;padding:0;margin:0;min-width:0">
+          <legend>Choose a new password</legend>
+          ${UL.field({ name: 'code', label: 'Reset code', hint: 'Paste the 20 characters from the latest email within 10 minutes.', required: true, autocomplete: 'one-time-code' })}
+          ${UL.field({ name: 'password', label: 'New password', type: 'password', hint: '10–128 characters. Avoid common passwords.', required: true, autocomplete: 'new-password', attrs: 'minlength="10" maxlength="128"' })}
+          ${UL.field({ name: 'repeat', label: 'Confirm new password', type: 'password', required: true, autocomplete: 'new-password' })}
+          <button class="btn btn-ghost" type="button" data-restart>Change email or request another code</button>
+        </fieldset>
+        <p class="field-error" data-form-error role="alert"></p>
+        <button class="btn btn-primary btn-block" type="submit">Email reset code</button>
+        <p class="form-foot"><a href="#/login">Back to log in</a></p>
+      </form>
     </div>`,
   });
 

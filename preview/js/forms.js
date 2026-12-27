@@ -233,8 +233,57 @@
   UL.forms.verifyOtp = form => otpRequest(form, false);
   UL.forms.resendOtp = form => otpRequest(form, true);
 
-  /* ---------- forgot password: no backend flow exists ---------- */
-  UL.forms.forgot = () => {};
+  UL.forms.forgot = async (form) => {
+    const button = form.querySelector('[type=submit]');
+    if (button.disabled) return;
+    const fields = form.querySelector('fieldset');
+    const restart = form.querySelector('[data-restart]');
+    const info = form.querySelector('[role=status]');
+    const f = Object.fromEntries(new FormData(form));
+    const body = { email: f.email.trim() };
+    formError(form, '');
+    if (!fields.disabled) {
+      if (f.password !== f.repeat) return formError(form, 'The passwords do not match.');
+      body.code = f.code.trim();
+      body.password = f.password;
+    }
+    restart.disabled = true;
+    busy(form, true, 'Please wait…');
+    const r = await UL.net.post('/api/auth/recovery', body);
+    if (!form.isConnected) return;
+    busy(form, false);
+    restart.disabled = false;
+    if (!r.ok) {
+      if (!pauseAuthSubmit(form, r)) formError(form, r.error.message);
+      return;
+    }
+    if (!r.data?.message || r.status !== (fields.disabled ? 202 : 200))
+      return formError(form, 'Unexpected response. Please try again.');
+    info.textContent = r.data.message;
+    if (!fields.disabled) {
+      form.reset();
+      fields.remove();
+      button.remove();
+      form.elements.email.closest('.field').hidden = true;
+      form.querySelector('a').focus();
+      return;
+    }
+    fields.disabled = fields.hidden = false;
+    form.elements.email.readOnly = true;
+    button.textContent = 'Update password';
+    form.elements.code.focus();
+    restart.onclick = () => {
+      if (button.disabled) return;
+      fields.disabled = fields.hidden = true;
+      form.elements.email.readOnly = false;
+      for (const input of fields.querySelectorAll('input')) input.value = '';
+      info.textContent = 'Enter your verified customer email to request a reset code.';
+      formError(form, '');
+      button.textContent = 'Email reset code';
+      form.elements.email.focus();
+    };
+  };
+
 
   /* ---------- track: looks the number up among the signed-in customer's OWN orders ---------- */
   UL.forms.track = async (form) => {

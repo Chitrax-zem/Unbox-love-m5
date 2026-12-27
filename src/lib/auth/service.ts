@@ -12,11 +12,11 @@ import { hashSessionToken, TOKEN_FORMAT } from './tokens';
 import type { AuthDeps, SessionRecord, UserRecord, UserWithHash } from './types';
 import { beginChallenge, consumeChallenge, opaquePending, type OtpDeps, type PendingOtp } from './verification/challenge';
 
-async function issueSession(deps: AuthDeps, userId: string): Promise<{ token: string; session: SessionRecord }> {
+async function issueSession(deps: AuthDeps, userId: string, expectedHash?: string): Promise<{ token: string; session: SessionRecord }> {
   const token = deps.newToken();
   const now = deps.now();
   const session = await deps.repo.createSession({
-    userId,
+    userId, expectedHash,
     tokenHash: hashSessionToken(token),
     now,
     expiresAt: new Date(now.getTime() + SESSION_ABSOLUTE_MS),
@@ -49,7 +49,7 @@ async function checkPassword(deps: AuthDeps, input: Credentials): Promise<UserWi
   if (!deps.hasher.needsRehash(user.passwordHash)) return user;
   const passwordHash = await deps.hasher.hash(input.password);
   try {
-    await deps.repo.updatePasswordHash(user.id, passwordHash);
+    await deps.repo.updatePasswordHash(user.id, passwordHash, user.passwordHash);
     return { ...user, passwordHash };
   } catch {
     return user;
@@ -77,7 +77,7 @@ export async function beginOtpLogin(deps: AuthDeps, input: Credentials):
   }
   if (user.role !== 'owner' && user.role !== 'customer') return { kind: 'invalid_credentials' };
   const { passwordHash: _omit, ...safe } = user;
-  return { kind: 'signed_in', user: safe, ...await issueSession(deps, user.id) };
+  return { kind: 'signed_in', user: safe, ...await issueSession(deps, user.id, user.passwordHash) };
 }
 
 export async function completeOtpLogin(deps: OtpDeps, email: string, challenge: unknown, code: unknown):

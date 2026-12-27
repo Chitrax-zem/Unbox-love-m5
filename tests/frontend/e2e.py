@@ -351,7 +351,7 @@ with sync_playwright() as pw:
     c6.close()
 
     # ============ 16. forgot password + static scan for mock leftovers ============
-    f = new_page(ctx); go(f, '#/forgot-password'); check('forgot-password: no fake "email sent" form', f.locator('form').count() == 0 and "isn’t available" in f.inner_text('#app')); f.close()
+    f = new_page(ctx); go(f, '#/forgot-password'); check('forgot-password: request form', f.locator('form[data-form="forgot"] input[name="email"]').is_visible()); f.close()
     PREVIEW = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'preview')
     PUBLIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'public', 'preview')
     # EVERY .js / .html under preview/ (recursively, nested directories included) and under the synced public/preview/ copy

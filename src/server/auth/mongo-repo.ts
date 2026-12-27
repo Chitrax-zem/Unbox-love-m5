@@ -89,19 +89,24 @@ export const mongoAuthRepo: AuthRepo = {
     return doc ? toUser(doc as Lean) : null;
   },
 
-  async updatePasswordHash(userId, passwordHash) {
-    await User.updateOne({ _id: new Types.ObjectId(userId) }, { $set: { passwordHash } });
+  async updatePasswordHash(userId, passwordHash, previous) {
+    await User.updateOne({ _id: new Types.ObjectId(userId), passwordHash: previous }, { $set: { passwordHash } });
   },
 
   countOwners() {
     return User.countDocuments({ role: 'owner' });
   },
 
-  async createSession({ userId, tokenHash, now, expiresAt }) {
+  async createSession({ userId, tokenHash, now, expiresAt, expectedHash }) {
     const doc = await Session.create({
       userId: new Types.ObjectId(userId), tokenHash, lastSeenAt: now, expiresAt, revokedAt: null,
       purgeAt: new Date(expiresAt.getTime() + PURGE_GRACE_MS),
     });
+    // A password reset may have raced the password check. Never return a stale login.
+    if (expectedHash && !await User.exists({ _id: doc.userId, passwordHash: expectedHash })) {
+      await Session.deleteOne({ _id: doc._id });
+      throw new Error("Sign-in interrupted");
+    }
     return toSession(doc.toObject() as Lean);
   },
 

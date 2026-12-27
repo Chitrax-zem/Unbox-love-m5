@@ -50,6 +50,8 @@
   };
 
   /* ---------- catalogue (REAL: public GET /api/products, /api/categories) ---------- */
+  // Keep database identifiers intact for product links and filters.
+  const label = c => c.slug === 'jwellery' ? 'Jewellery' : c.name;
   const catArt = (slug, name) => clone(UL.taxonomy.artFor(slug, name));
 
   /** Maps a backend PublicProduct onto the shape the storefront views already render. */
@@ -57,7 +59,7 @@
     const stock = p.availability === 'in_stock' ? UL.config.maxQtyPerLine : p.availability === 'low_stock' && Number.isInteger(p.stockLeft) && p.stockLeft > 0 ? Math.min(p.stockLeft, UL.config.maxQtyPerLine) : 0;
     return {
       _id: p.id, slug: p.slug, name: p.name, description: p.description,
-      categorySlug: p.category.slug, categoryName: p.category.name, occasions: p.occasions || [],
+      categorySlug: p.category.slug, categoryName: p.category.slug === 'cloudinary-test' ? 'Gifts' : label(p.category), occasions: p.occasions || [],
       pricePaise: p.pricePaise, comparePricePaise: p.comparePricePaise || null,
       stock, // exact stock is private; the server enforces the real limit on every cart write
       status: 'published', featured: !!p.featured, isNew: !!p.isNew, customizable: !!p.customizable,
@@ -117,7 +119,7 @@
         UL.net.get('/api/products?limit=48&page=1'),
       ]);
       if (!cats.ok) { UL.catalogue.refreshError = cats.error.message; if (!UL.catalogue.loaded) UL.catalogue.error = cats.error.message; return false; }
-      const categories = cats.data.items.map((c) => ({ ...c, _id: c.slug, visible: true, art: catArt(c.slug, c.name) }));
+      const categories = cats.data.items.filter(c => c.slug !== 'cloudinary-test').map((c) => ({ ...c, name: label(c), _id: c.slug, visible: true, art: catArt(c.slug, c.name) }));
       const fail = r => {
         UL.catalogue.refreshError = r.error.message;
         if (!UL.catalogue.loaded) UL.catalogue.error = r.error.message;
@@ -187,8 +189,13 @@
   const amount = x => typeof x === 'string' && /^(?:0|[1-9]\d{0,6})$/.test(x) && Number(x) <= 1000000 ? x : '';
   // Store the ceiling in rupees in shareable shop URLs. The API uses paise.
   UL.budgets = ['300', '500', '1000', '2000'];
+  function categoryFilter(slug) {
+    if (slug === 'jewellery' && !UL.db.categories.some(c => c.slug === slug) &&
+        UL.db.categories.some(c => c.slug === 'jwellery')) return 'jwellery';
+    return slug || '';
+  }
   UL.shopFilters = (query = {}) => ({
-    q: query.q || '', cat: query.cat || '', occ: query.occ || '',
+    q: query.q || '', cat: categoryFilter(query.cat), occ: query.occ || '',
     sort: ['newest', 'price-asc', 'price-desc', 'name'].includes(query.sort) ? query.sort : 'featured',
     min: amount(query.min), budget: amount(query.budget),
     inStock: query.inStock === 'true' ? 'true' : '',
@@ -216,7 +223,8 @@
       if (budget) qs.set('maxPrice', String(Number(budget) * 100));
       if (inStock) qs.set('inStock', 'true');
       if (q.trim()) qs.set('q', q.trim());
-      if (cat) qs.set('category', cat);
+      if (cat === 'jewellery' && !UL.catalogue.loaded) await UL.catalogue.initialRead;
+      if (cat) qs.set('category', categoryFilter(cat));
       if (occ) qs.set('occasion', occ);
       const url = '/api/products?' + qs;
       const saved = pages.get(url);
