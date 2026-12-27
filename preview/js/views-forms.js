@@ -189,8 +189,10 @@
   UL.trackingSummary = o => progress(o) + shipmentCard(o) + deliveryHelp(o);
 
   function supportBox(o) {
-    const topics = ['Delivery', 'Damaged item', 'Return', 'Refund', 'Other'];
-    if (['confirmed','processing'].includes(o.status)) topics.unshift('Cancellation');
+    const topics = ['Delivery', 'Damaged item', 'Refund', 'Other'];
+    const elapsed = Date.now() - Date.parse(o.history?.find(h => h.status === 'delivered')?.at);
+    if (['confirmed','processing'].includes(o.status) ||
+        (o.status === 'delivered' && elapsed >= 0 && elapsed <= 7 * 86400000)) topics.unshift('Cancellation');
     return `<details class="form-card" data-support style="margin-block:1rem;min-width:0;overflow-wrap:anywhere">
       <summary style="cursor:pointer"><strong>Order support · Requests and replies</strong></summary>
       <p>Ask about ${e(o.orderNumber)}. The store reviews each request. Sending a message won’t cancel an order or issue a refund.</p>
@@ -207,7 +209,7 @@
         <label class="field">Message for the store
           <textarea name="message" rows="4" minlength="5" maxlength="700" required style="width:100%;padding:.7rem"></textarea>
         </label>
-        <p class="hint">Include the item and what happened. Keep photos of any damage. Leave out passwords, OTPs and bank details.</p>
+        <p class="hint">Include the item and what happened. Please report damage within 48 hours of delivery and keep photos of the item and packaging. Leave out passwords, OTPs and bank details.</p>
         <button type="submit" disabled class="btn btn-primary btn-block">Send request</button>
       </form>
     </details>`;
@@ -489,7 +491,7 @@
       <div class="container static">
         <section class="note-box">
           <h2>Orders and returns</h2>
-          <p>Sign in with the account you used at checkout. Open your order and select <strong>Get help</strong> to request a cancellation, return or refund, report damage or read replies.</p>
+          <p>Sign in with the account you used at checkout. Open your order and select <strong>Get help</strong> to request a cancellation or refund, report damage or read replies.</p>
           <a class="btn btn-primary" href="#/account">Open my orders</a>
           <p><a href="#/track">Track a parcel</a> · <a href="#/policy/refunds">Returns and refund policy</a></p>
         </section>
@@ -512,6 +514,7 @@
       title: 'Shipping policy',
       body: () => `<p>Delivery coverage · ${e(UL.config.shipping.coverage)}</p>
         <h2>Charges and timing</h2><p data-standard-fee role="status">Check your cart for delivery charges.</p>
+        <p>Allow 1–2 days for preparation. Estimated delivery takes 5–7 working days after dispatch.</p>
         <p>Review the final delivery charge and any discounts at checkout. If you need a gift by a particular date, <a href="#/contact">check with us</a> before ordering. A requested date on a custom enquiry is an estimate until confirmed.</p>
         <h2>Track your gift</h2><p><a href="#/track">Track a parcel</a> or open <a href="#/account">My orders</a> and select Get help if a delivery is late or damaged.</p>`,
     },
@@ -519,8 +522,9 @@
       title: 'Cancellation, return & refund policy',
       body: () => `<p>Policy version ${e(UL.config.policyVersion)}</p>
         <h2>Request help with an order</h2><p>Open <a href="#/account">My orders</a>, choose your order and select <strong>Get help</strong>. Choose the relevant issue and explain what happened. Check the same order for replies.</p>
-        <h2>Changes and cancellations</h2><p>The current draft excludes cancellations, returns and refunds for a change of mind after purchase, subject to applicable law. Contact us promptly if your plans change. Available options depend on the order stage. A request does not automatically cancel an order or issue a refund.</p>
-        <h2>Damaged, incorrect or delayed items</h2><p>Keep the order number and any photos of the item and packaging. If you can’t access your order or need to escalate a concern, <a href="#/contact">contact customer support</a>.</p>`,
+        <h2>Changes and cancellations</h2><p>You can request cancellation before dispatch or within 7 days after delivery. Select Cancellation under Get help. We review each request. A request does not automatically cancel an order or issue a refund.</p>
+        <h2>Returns</h2><p>We do not accept change-of-mind returns. This does not limit your rights under applicable law.</p>
+        <h2>Damaged, incorrect or delayed items</h2><p>Please report damage within 48 hours of delivery. Keep the order number and any photos of the item and packaging. If you can’t access your order or need to escalate a concern, <a href="#/contact">contact customer support</a>.</p>`,
     },
     privacy: {
       title: 'Privacy policy',
@@ -545,7 +549,10 @@
         const result = await UL.net.get('/api/shipping');
         const fee = result.data?.feePaise;
         if (!line.isConnected || !result.ok || !Number.isSafeInteger(fee) || fee < 0) return;
-        line.textContent = fee === 0 ? 'Standard shipping is free.' : 'Standard shipping is ' + UL.formatINR(fee) + ' per order before discounts.';
+        line.textContent = fee === 0 ? 'Standard shipping is free.' : 'Standard shipping is ' + UL.formatINR(fee) + ' per order.';
+        const threshold = result.data?.freeFromPaise;
+        if (fee && Number.isSafeInteger(threshold) && threshold > 0)
+          line.textContent += ' Free delivery on item subtotals of ' + UL.formatINR(threshold) + ' or more before discounts.';
       },
       title: `${p.title} — Unbox Love`, html: `<div class="page-head"><div class="container"><h1>${e(p.title)}</h1></div></div><div class="container static">${draftBanner}${p.body()}</div>` };
   };

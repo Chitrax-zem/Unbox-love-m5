@@ -4,7 +4,7 @@
  * name the variable and a fixed reason - never the value.
  */
 import { z } from 'zod/v4';
-import { MAX_SHIPPING_PAISE } from './constants';
+import { MAX_SHIPPING_PAISE, STANDARD_SHIPPING_PAISE } from './constants';
 import { usesPreviewDatabase } from '../db-target';
 
 const noPlaceholder = (v: string) => !/[<>]/.test(v);
@@ -34,10 +34,10 @@ export function parseRazorpayEnv(source: Record<string, string | undefined>): { 
   return { ok: false, problems };
 }
 
-/** Shipping is a flat fee in integer paise (default 0). Anything that is not a whole number in range is a configuration error. */
+/** Shipping is a base fee in integer paise before subtotal eligibility. Anything that is not a whole number in range is a configuration error. */
 export function parseShippingFee(source: Record<string, string | undefined>): { ok: true; paise: number } | { ok: false; problems: EnvProblem[] } {
   const raw = (source.SHIPPING_FEE_PAISE ?? '').trim();
-  if (raw === '') return { ok: true, paise: 0 };
+  if (raw === '') return { ok: true, paise: STANDARD_SHIPPING_PAISE };
   if (!/^\d{1,7}$/.test(raw) || Number(raw) > MAX_SHIPPING_PAISE) {
     return { ok: false, problems: [{ name: 'SHIPPING_FEE_PAISE', reason: `must be a whole number of paise between 0 and ${MAX_SHIPPING_PAISE}` }] };
   }

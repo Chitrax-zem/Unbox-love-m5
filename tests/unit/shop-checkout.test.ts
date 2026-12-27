@@ -95,16 +95,27 @@ describe('checkout: validation', () => {
 });
 
 describe('checkout: server-side pricing and price-tampering attempts', () => {
+  it('charges ₹250 below ₹599 and waives the fee at ₹599 in the reviewed payment', async () => {
+    for (const [pricePaise, expected] of [[59800,84800],[59900,59900]]) {
+      const w = await shopWorld({ shippingFeePaise: 25000 });
+      const p = w.mem.addProduct({ pricePaise });
+      await addTo(w, p.id, 1);
+      const r = await pay(w);
+      assert.equal(r.status, 201);
+      assert.equal(out(r.body).order.totalPaise, expected);
+      assert.equal(w.rzp.calls[0].body.amount, expected);
+    }
+  });
   it('computes totals itself and sends THAT amount to Razorpay', async () => {
     const w = await shopWorld({ shippingFeePaise: 5000 });
     const p = w.mem.addProduct({ pricePaise: 25050 });
     await addTo(w, p.id, 3);
     const r = await pay(w);
     assert.equal(r.status, 201);
-    assert.equal(out(r.body).order.totalPaise, 25050 * 3 + 5000);
+    assert.equal(out(r.body).order.totalPaise, 25050 * 3);
     assert.equal(w.rzp.calls.length, 1);
-    assert.equal(w.rzp.calls[0].body.amount, 80150); assert.equal(w.rzp.calls[0].body.currency, 'INR');
-    assert.equal(out(r.body).payment!.amountPaise, 80150);
+    assert.equal(w.rzp.calls[0].body.amount, 75150); assert.equal(w.rzp.calls[0].body.currency, 'INR');
+    assert.equal(out(r.body).payment!.amountPaise, 75150);
     assert.match(w.rzp.calls[0].auth, /^Basic /);
   });
   it('rejects client-sent totals, prices, items, discounts and status (strict schema) and creates nothing', async () => {

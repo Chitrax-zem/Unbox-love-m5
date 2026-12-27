@@ -1,3 +1,4 @@
+import { totalsOf, type PricedLine } from '../../src/lib/shop/pricing';
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { shippingResponse, storeReadiness } from '../../src/lib/shop/readiness';
@@ -10,17 +11,17 @@ const sample = {
   CRON_SECRET: 'fixture-only-123456789-abcdefghijk',
 };
 
-it('only publishes explicit valid fees and never sends settings or secrets', async () => {
-  for (const [raw, expected] of [[undefined, null], [' ', null], ['0', 0], ['5050', 5050],
+it('only publishes public shipping rules and never sends settings or secrets', async () => {
+  for (const [raw, expected] of [[undefined, 25000], [' ', 25000], ['0', 0], ['5050', 5050],
     ['499.99', null], ['-1', null], ['1000001', null]] as const) {
     const r = shippingResponse({ ...sample, SHIPPING_FEE_PAISE: raw });
     assert.equal(r.headers.get('Cache-Control'), 'no-store');
-    assert.deepEqual(await r.json(), { feePaise: expected });
+    assert.deepEqual(await r.json(), { feePaise: expected, freeFromPaise: 59900 });
   }
 });
 
-it('distinguishes default zero from free shipping and reports settings without credentials', () => {
-  assert.match(storeReadiness({}).shipping, /No fee set/);
+it('distinguishes standard shipping from free shipping and reports settings without credentials', () => {
+  assert.match(storeReadiness({}).shipping, /₹250.*₹599/);
   assert.match(storeReadiness({ SHIPPING_FEE_PAISE: '0' }).shipping, /Free shipping/);
   assert.match(storeReadiness({ SHIPPING_FEE_PAISE: '-1' }).shipping, /Invalid/);
   const report = storeReadiness({ ...sample, SHIPPING_FEE_PAISE: '5050', NETLIFY: 'true' });
@@ -39,4 +40,15 @@ it('rejects live credentials on every preview database even with the override en
     assert.match(storeReadiness(live).payments, /Live key detected/);
     assert.equal(resolveRazorpay({ ...sample, ...target }).config?.mode, 'test');
   }
+});
+
+
+it('waives shipping from ₹599 including the boundary and excludes unavailable items', () => {
+  const line = (n:number, issue:PricedLine['issue']=null) => ({lineTotalPaise:n,issue} as PricedLine);
+  for (const [subtotal, fee] of [[59899,25000],[59900,0],[59901,0]]) {
+    assert.deepEqual(totalsOf([line(subtotal),line(5000,'unavailable')],25000),
+      {subtotalPaise:subtotal,shippingPaise:fee,totalPaise:subtotal+fee});
+  }
+  assert.equal(totalsOf([line(29950),line(29950)],25000).shippingPaise,0);
+  assert.equal(totalsOf([],25000).totalPaise,0);
 });

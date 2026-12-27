@@ -312,10 +312,10 @@
         <div class="container">
           ${sectionHead('Good to know', '<span id="faq-h">Questions, answered</span>')}
           <div class="faq reveal">
-            <details><summary>Do you deliver across India?</summary><p>Yes — Unbox Love delivers ${e(UL.config.shipping.coverage)}. See <a href="#/policy/shipping">shipping charges</a> and contact us about your deadline before ordering.</p></details>
+            <details><summary>Do you deliver across India?</summary><p>Yes — Unbox Love delivers ${e(UL.config.shipping.coverage)}. Allow 1–2 days for preparation and an estimated 5–7 working days after dispatch. See <a href="#/policy/shipping">shipping charges</a> and contact us about your deadline before ordering.</p></details>
             <details><summary>Can I customise a hamper?</summary><p>Yes! Send an enquiry from the <a href="#/customize">customise page</a> with the occasion, budget and ideas. An enquiry isn’t an order — we’ll reply with options and pricing first, and you only pay once you agree.</p></details>
             <details><summary>How do I pay?</summary><p>Online payment availability depends on the current store configuration. This preview is for testing only.</p></details>
-            <details><summary>What if something arrives damaged or wrong?</summary><p>Tell us — damaged, defective, incorrect, misdescribed or delayed orders are always looked at. See the <a href="#/policy/refunds">cancellation, return &amp; refund policy</a> (draft, awaiting owner review).</p></details>
+            <details><summary>What if something arrives damaged or wrong?</summary><p>Please report damage within 48 hours of delivery. Damaged, defective, incorrect, misdescribed or delayed orders are always looked at. See the <a href="#/policy/refunds">cancellation, return &amp; refund policy</a> (draft, awaiting owner review).</p></details>
             <details><summary>Need help with an order?</summary><p>Open <a href="#/account">My orders</a> and select Get help. If you can’t sign in, <a href="#/contact">contact support</a>.</p></details>
           </div>
         </div>
@@ -757,7 +757,7 @@
           <li>${UL.icon('truck')}<span><strong>${e(UL.config.shipping.coverage)} delivery.</strong> <a href="#/policy/shipping">Check shipping charges</a> or <a href="#/contact">ask about a delivery date</a>.</span></li>
           <li>${UL.icon('shield')}<span>Online payment availability is subject to store configuration.</span></li>
         </ul>
-        <div class="note-box policy"><strong>Before you buy:</strong> change-of-mind cancellations, returns and refunds aren’t offered after purchase. This doesn’t limit your rights under Indian consumer law — damaged, defective, wrong, misdescribed or late orders are always reviewed. <a href="#/policy/refunds">Read the policy</a> <em>(draft)</em>.</div>
+        <div class="note-box policy"><strong>Before you buy:</strong> No change-of-mind returns. Request cancellation before dispatch or within 7 days after delivery. Please report damage within 48 hours. This doesn’t limit your rights under Indian consumer law — damaged, defective, wrong, misdescribed or late orders are always reviewed. <a href="#/policy/refunds">Read the policy</a> <em>(draft)</em>.</div>
         ${rows.length ? `<details open><summary>Product details</summary><dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${e(v)}</dd>`).join('')}</dl></details>` : ''}
       </div>`;
   }
@@ -994,7 +994,7 @@
               <button type="button" class="btn btn-ghost" data-apply-code>Apply</button></div>
             <p role="status" id="coupon-note"></p>
           </div>` : ''}
-          <div class="note-box policy"><strong>Cancellation, returns &amp; refunds.</strong> Change-of-mind cancellations, returns and refunds aren’t offered after purchase. This does not affect your rights under applicable Indian consumer law; damaged, defective, incorrect, misdescribed or late orders are reviewed. <a href="#/policy/refunds" target="_blank" rel="noopener">Read the full policy</a> <em>(draft)</em>.</div>
+          <div class="note-box policy"><strong>Cancellation, returns &amp; refunds.</strong> No change-of-mind returns. Request cancellation before dispatch or within 7 days after delivery. Please report damage within 48 hours. This does not affect your rights under applicable Indian consumer law. Damaged, defective, incorrect, misdescribed or late orders are reviewed. <a href="#/policy/refunds" target="_blank" rel="noopener">Read the full policy</a> <em>(draft)</em>.</div>
           <label class="check" data-field="ack"><input type="checkbox" name="ack" id="f-ack" required aria-describedby="f-ack-err"><span>I have read and accept the cancellation, return &amp; refund policy (version <code>${e(UL.config.policyVersion)}</code>).</span></label>
           <p class="field-error" id="f-ack-err" role="alert"></p>
           <div class="review-total">

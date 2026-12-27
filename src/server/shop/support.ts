@@ -61,10 +61,14 @@ export async function handleSupport(request:Request, provider:()=>Promise<AuthDe
     const status = 'status' in data ? data.status : 'Open';
     const entry = {by:owner?'Store':'Customer',message,at:now,label:'topic' in data?data.topic:status};
     if ('topic' in data) {
-      const order = await Order.findOne({_id,userId:user.id}).select('orderNumber status').lean();
+      const order = await Order.findOne({_id,userId:user.id}).select('orderNumber status history').lean();
       if (!order) return error('Order unavailable.',404);
-      if (data.topic === 'Cancellation' && !['confirmed','processing'].includes(order.status))
-        return error('Cancellation is unavailable at this stage. Refresh your order.',409);
+      if (data.topic === 'Cancellation' && !['confirmed','processing'].includes(order.status)) {
+        const delivered = order.history?.find(h => h.status === 'delivered')?.at;
+        const elapsed = delivered instanceof Date ? now.getTime() - delivered.getTime() : NaN;
+        if (order.status !== 'delivered' || !(elapsed >= 0 && elapsed <= 7 * 86400000))
+          return error('Cancellation unavailable. For a delivery issue, choose Delivery or Damaged item.',409);
+      }
       if (version === 0) {
         const t = {_id,userId:user.id,number:order.orderNumber,version:1,topic:data.topic,status,updated:now,entries:[entry]};
         try { await tickets().insertOne(t); }

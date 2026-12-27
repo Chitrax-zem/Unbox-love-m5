@@ -30,8 +30,9 @@ it('checks order ownership and rejects duplicates and stale replies',async t=>{
   const original = mongoose.connection.db;
   t.after(()=>{ Reflect.set(mongoose.connection,'db',original); });
   let status = 'shipped';
+  let at = new Date(0);
   t.mock.method(Order,'findOne',({userId}:{userId:string})=>({select:()=>({lean:()=>
-    userId === userA.id ? {status,orderNumber:'UL-TEST'} : null})}));
+    userId === userA.id ? {status,orderNumber:'UL-TEST',history:[{status:'delivered',at}]} : null})}));
   type Row = {userId:string;version:number;entries:unknown[]};
   let saved:Row | undefined;
   Reflect.set(mongoose.connection,'db',{collection:()=>({
@@ -50,6 +51,11 @@ it('checks order ownership and rejects duplicates and stale replies',async t=>{
   const create = () => handleSupport(request(path,{body}),provider);
   assert.equal((await handleSupport(request(path,{who:'b',body}),provider)).status,404);
   assert.equal((await create()).status,409);
+  status = 'delivered';
+  assert.equal((await create()).status,409);
+  at = new Date(Date.now()-6*86400000);
+  assert.equal((await create()).status,200);
+  saved = undefined;
   status = 'confirmed';
   assert.equal((await create()).status,200);
   assert.equal((await create()).status,409);

@@ -20,7 +20,7 @@ def check(browser, width):
         if url.path == '/api/shipping':
             if fee == 'offline':
                 return route.abort()
-            return route.fulfill(json={'feePaise': fee})
+            return route.fulfill(json={'feePaise': fee, 'freeFromPaise': 59900})
         if url.path == '/api/auth/me':
             return route.fulfill(status=401, json={})
         if url.path.startswith('/api/'):
@@ -28,11 +28,15 @@ def check(browser, width):
         route.fulfill(path=ROOT / url.path.lstrip('/'))
 
     page.route('**/*', serve)
-    for fee, label in [(5050, '₹50.50 per order'), (0, 'shipping is free'), (None, 'Check your cart'),
+    for fee, label in [(25000, '₹250 per order. Free delivery on item subtotals of ₹599'), (5050, '₹50.50 per order'), (0, 'shipping is free'), (None, 'Check your cart'),
                        ('offline', 'Check your cart')]:
         page.goto(f'https://local.test/index.html?nosplash=1&fee={fee}#/policy/shipping')
         expect(page.locator('[data-standard-fee]')).to_contain_text(label)
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    page.goto('https://local.test/index.html#/policy/refunds')
+    for label in ['within 7 days after delivery', 'within 48 hours', 'do not accept change-of-mind returns']:
+        expect(page.locator('#app')).to_contain_text(label)
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     assert not errors, errors
     page.close()
     print('PASS shipping policy', width)

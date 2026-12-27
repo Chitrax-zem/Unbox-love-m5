@@ -33,7 +33,7 @@
     },
 
     // Bump whenever the policy text changes. Shown in the checkout acknowledgement only; the backend does not store it yet.
-    policyVersion: 'draft-1',
+    policyVersion: 'draft-2',
 
     lowStockThreshold: 3,
     maxQtyPerLine: 10,
