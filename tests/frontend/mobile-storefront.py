@@ -95,6 +95,23 @@ def check(browser, width, height):
     page.click(".filter-reset")
     assert page.url.endswith("#/shop")
     page.wait_for_selector(".card-title")
+    page.focus("#cart-btn")
+    page.keyboard.press("Enter")
+    assert page.locator('#app[inert]').count() == 1
+    page.keyboard.press("Shift+Tab")
+    assert page.locator('.drawer :focus').count() == 1
+    page.keyboard.press("Tab")
+    assert page.locator('.drawer-head button:focus').count() == 1
+    page.keyboard.press("Escape")
+    assert page.locator('#cart-btn:focus').count() == 1
+    assert page.locator('#app[inert]').count() == 0
+    page.evaluate("""UL.modal.open('<button disabled>Disabled</button><button id="last-test">Last</button>')""")
+    page.keyboard.press("Shift+Tab")
+    assert page.locator('#last-test:focus').count() == 1
+    page.keyboard.press("Tab")
+    assert page.locator('.modal-x:focus').count() == 1
+    page.keyboard.press("Escape")
+    assert page.locator('#cart-btn:focus').count() == 1
     page.click("#cart-btn")
     page.click('.drawer a[href="#/cart"]')
     page.wait_for_selector(".cart-layout")

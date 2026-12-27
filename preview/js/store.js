@@ -118,13 +118,28 @@
       ]);
       if (!cats.ok) { UL.catalogue.refreshError = cats.error.message; if (!UL.catalogue.loaded) UL.catalogue.error = cats.error.message; return false; }
       const categories = cats.data.items.map((c) => ({ ...c, _id: c.slug, visible: true, art: catArt(c.slug, c.name) }));
-      const all = [];
-      for (let page = 1; page <= 20; page++) {
-        const r = page === 1 ? firstPage : await UL.net.get('/api/products?limit=48&page=' + page);
-        if (!r.ok) { UL.catalogue.refreshError = r.error.message; if (!UL.catalogue.loaded) UL.catalogue.error = r.error.message; return false; }
-        all.push(...r.data.items);
-        const pg = r.data.pagination || {};
-        if (!pg.totalPages || page >= pg.totalPages) break;
+      const fail = r => {
+        UL.catalogue.refreshError = r.error.message;
+        if (!UL.catalogue.loaded) UL.catalogue.error = r.error.message;
+        return false;
+      };
+      if (!firstPage.ok) return fail(firstPage);
+      const all = firstPage.data.items.slice();
+      // Bound parallel reads and preserve server order. Publish only a complete batch.
+      let last = Math.min(20, firstPage.data.pagination?.totalPages || 1);
+      const width = typeof navigator !== 'undefined' && navigator.connection?.saveData ? 1 : 3;
+      for (let start = 2; start <= last; start += width) {
+        const batch = [];
+        for (let page = start; page <= Math.min(last, start + width - 1); page++) {
+          batch.push(UL.net.get('/api/products?limit=48&page=' + page));
+        }
+        const responses = await Promise.all(batch);
+        for (const [offset, r] of responses.entries()) {
+          if (start + offset > last) break;
+          if (!r.ok) return fail(r);
+          last = Math.min(last, r.data.pagination?.totalPages ?? last);
+          if (start + offset <= last) all.push(...r.data.items);
+        }
       }
       const fresh = all.map(p => remember(p, seq, false)).filter(Boolean);
       // Absence is not proof of deletion when the existing pagination cap is reached.

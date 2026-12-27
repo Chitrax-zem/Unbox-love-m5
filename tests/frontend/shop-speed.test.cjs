@@ -4,7 +4,7 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const vm = require('node:vm');
 
-function storefront() {
+function storefront(saveData = false) {
   const calls = [];
   const UL = { taxonomy: { occasions: [], artFor: () => ({}) }, config: { maxQtyPerLine: 5 } };
   const item = id => ({ id, slug: id, category: { slug: 'gift' }, availability: 'in_stock' });
@@ -15,7 +15,7 @@ function storefront() {
     const page = new URL(url, 'https://example.org').searchParams.get('page');
     return { ok: true, data: { items: [item(page === '2' ? 'b' : page ? 'a' : 'c')], pagination: { totalPages: 2 } } };
   } };
-  vm.runInNewContext(readFileSync(join(__dirname, '../../preview/js/store.js'), 'utf8'), { window: { UL }, URLSearchParams });
+  vm.runInNewContext(readFileSync(join(__dirname, '../../preview/js/store.js'), 'utf8'), { window: { UL }, URLSearchParams, navigator: { connection: { saveData } } });
   return { UL, calls };
 }
 
@@ -101,4 +101,45 @@ it('shares simultaneous searches and reuses fresh filtered pages until cart or c
   UL.catalogue.refreshError = 'Offline';
   await read();
   assert.equal(calls.length - start, 4);
+});
+
+it('bounds catalogue concurrency, respects data saver and preserves ordering across delayed responses', async () => {
+  for (const saveData of [false, true]) {
+    const { UL } = storefront(saveData);
+    let active = 0, peak = 0;
+    const seen = [];
+    UL.net.get = async url => {
+      if (url === '/api/categories') return {ok:true,data:{items:[]}};
+      const page = Number(url.split('page=')[1]);
+      seen.push(page);
+      peak = Math.max(peak, ++active);
+      await new Promise(resolve => setTimeout(resolve, page === 2 ? 15 : 1));
+      active--;
+      return {ok:true,data:{items:[{id:String(page),category:{slug:'gift'}}],pagination:{totalPages:8}}};
+    };
+    const first = UL.catalogue.load();
+    assert.equal(first, UL.catalogue.load());
+    assert.equal(await first,true);
+    assert.equal(peak,saveData ? 1 : 3);
+    assert.deepEqual(seen,[1,2,3,4,5,6,7,8]);
+    assert.equal(UL.db.products.map(item=>item._id).join(','),seen.join(','));
+  }
+});
+
+it('keeps the previous catalogue on a failed batch and stops requesting later batches', async () => {
+  const { UL } = storefront();
+  await UL.catalogue.load();
+  const previous = UL.db.products;
+  const seen = [];
+  UL.net.get = async url => {
+    if (url === '/api/categories') return {ok:true,data:{items:[]}};
+    const page = Number(url.split('page=')[1]);
+    seen.push(page);
+    if (page === 3) return {ok:false,error:{message:'Offline'}};
+    return {ok:true,data:{items:[],pagination:{totalPages:8}}};
+  };
+  assert.equal(await UL.catalogue.load(),false);
+  assert.equal(UL.db.products,previous);
+  assert.equal(UL.catalogue.refreshError,'Offline');
+  assert.deepEqual(seen,[1,2,3,4]);
 });

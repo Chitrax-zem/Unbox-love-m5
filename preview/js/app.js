@@ -38,14 +38,23 @@
   let firstRender = true;
   let booting = true;
 
+  function slowNotice() {
+    const status = $app.querySelector(':scope > [role="status"]');
+    if (!status) return;
+    setTimeout(() => {
+      if (status.isConnected) status.textContent = 'Still loading… Please check your connection if this continues.';
+    }, 3500);
+  }
   const showLoading = () => {
     $app.innerHTML = '<div class="container" style="min-height:30vh;padding:3rem 0;text-align:center" role="status">Loading Unbox Love…</div>';
+    slowNotice();
   };
 
   // The public hero has no dependency on session, cart, favourites or stock.
   function startHome() {
     document.getElementById('splash')?.remove();
     $app.innerHTML = P.homeHero() + '<div id="home-pending" class="container" style="padding:3rem 0;text-align:center" role="status">Loading gifts…</div>';
+    slowNotice();
     closeMobileNav();
     UL.drawer.close(true);
     window.scrollTo(0, 0);
@@ -214,7 +223,12 @@
     mobileNav.style.maxHeight = Math.max(0, window.innerHeight - bottom) + 'px';
   }
   window.addEventListener('resize', sizeNav);
-  window.addEventListener('scroll', sizeNav, { passive: true });
+  let navFrame = 0;
+  window.addEventListener('scroll', () => {
+    if (!navFrame && mobileNav.classList.contains('open')) {
+      navFrame = requestAnimationFrame(() => { navFrame = 0; sizeNav(); });
+    }
+  }, { passive: true });
   document.addEventListener('focusin', ev => {
     if (!mobileNav.contains(ev.target) && ev.target !== burger) closeMobileNav();
   });
@@ -255,7 +269,7 @@
           <div class="drawer-head"><h2>Your gift box 🎁</h2><button class="icon-btn" type="button" data-action="drawer-close" aria-label="Close cart">${UL.icon('close')}</button></div>
           <div id="drawer-content" style="display:contents">${P.drawerBody()}</div>
         </aside>`;
-      document.body.classList.add('no-scroll');
+      UL.syncDialogs();
       root.querySelector('.drawer-head button').focus();
     },
     render() {
@@ -271,7 +285,7 @@
       const root = document.getElementById('drawer-root');
       if (!root.firstChild) return;
       root.innerHTML = '';
-      if (!UL.modal.isOpen()) document.body.classList.remove('no-scroll');
+      UL.syncDialogs();
       if (!silent && drawerFocus && drawerFocus.focus) drawerFocus.focus();
     },
   };
@@ -513,11 +527,15 @@
     if (ev.key === 'Tab') {
       const box = UL.modal.isOpen() ? document.querySelector('.modal') : UL.drawer.isOpen() ? document.querySelector('.drawer') : null;
       if (!box) return;
-      const f = [...box.querySelectorAll('a[href],button:not([disabled]),input,select,textarea,[tabindex]:not([tabindex="-1"])')].filter((n) => n.offsetParent !== null);
-      if (!f.length) return;
-      const first = f[0], last = f[f.length - 1];
-      if (ev.shiftKey && document.activeElement === first) { ev.preventDefault(); last.focus(); }
-      else if (!ev.shiftKey && document.activeElement === last) { ev.preventDefault(); first.focus(); }
+      const f = [...box.querySelectorAll('a[href],button,input,select,textarea,[tabindex]')]
+        .filter(n => n.tabIndex >= 0 && !n.matches(':disabled') && !n.closest('[inert]') &&
+          n.getClientRects().length && getComputedStyle(n).visibility === 'visible');
+      if (!f.length) { ev.preventDefault(); return; }
+      const index = f.indexOf(document.activeElement);
+      if (index === -1 || (ev.shiftKey ? index === 0 : index === f.length - 1)) {
+        ev.preventDefault();
+        f[ev.shiftKey ? f.length - 1 : 0].focus();
+      }
     }
   });
 
@@ -628,6 +646,7 @@
   renderFooter();
   initSplash();
   if (parseHash().path === '/') startHome();
+  else if (!sharedSlug) slowNotice();
   (async () => {
     // Public catalogue reads do not depend on the customer session.
     const initialRoute = location.hash;

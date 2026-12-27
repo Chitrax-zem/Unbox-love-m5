@@ -1106,3 +1106,13 @@ html[data-gift] #splash { display: none; }
 #reviews .review-filters select { padding:.6rem; min-height:44px; width:100%; border:1px solid var(--pink); border-radius:10px; background:white; color:var(--maroon); font:inherit; }
 #reviews form[hidden], #reviews button[hidden] { display:none; }
 #reviews article { overflow-wrap:anywhere; }
+
+/* Keyboard users can reach a card before its reveal animation starts. */
+.reveal:focus-within { opacity: 1; transform: none; transition: none; }
+#app, #app :focus-visible { scroll-margin-block-start: 6.5rem; }
+:focus-visible { outline-color: var(--maroon); box-shadow: 0 0 0 3px white; }
+.card a:focus-visible, .cat-tile:focus-visible { outline-offset: -4px; }
+.search input:focus-visible, .field :is(input,textarea,select):focus-visible {
+  outline: 2px solid var(--maroon); outline-offset: 2px;
+}
+.wish.on, .faq summary::after { color: var(--rose-ink); }

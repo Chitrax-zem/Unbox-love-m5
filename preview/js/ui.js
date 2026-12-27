@@ -73,14 +73,24 @@
   };
 
   /* ---------- modal ---------- */
+  // Keep the underlying page out of keyboard and assistive navigation.
+  UL.syncDialogs = () => {
+    const modal = UL.modal.isOpen();
+    const open = modal || !!document.getElementById('drawer-root').firstChild;
+    document.body.classList.toggle('no-scroll', open);
+    document.querySelectorAll('.skip,.announce,#preview-note,#header,#app,#footer').forEach(el => {
+      el.inert = open;
+    });
+    document.getElementById('drawer-root').inert = modal;
+  };
   let lastFocus = null;
   UL.modal = {
     open(html, label = 'Dialog', wide = false) {
       const root = document.getElementById('modal-root');
-      lastFocus = document.activeElement;
+      if (!root.firstChild) lastFocus = document.activeElement;
       root.innerHTML = `<div class="modal-backdrop"><div class="modal ${wide ? 'wide' : ''}" role="dialog" aria-modal="true" aria-label="${UL.esc(label)}" tabindex="-1">
         <button class="icon-btn modal-x" data-action="modal-close" aria-label="Close dialog">${UL.icon('close')}</button>${html}</div></div>`;
-      document.body.classList.add('no-scroll');
+      UL.syncDialogs();
       const m = root.querySelector('.modal');
       (m.querySelector('[autofocus]') || m).focus();
     },
@@ -88,7 +98,7 @@
       const root = document.getElementById('modal-root');
       if (!root.firstChild) return;
       root.innerHTML = '';
-      document.body.classList.remove('no-scroll');
+      UL.syncDialogs();
       if (lastFocus && lastFocus.focus) lastFocus.focus();
     },
     isOpen: () => !!document.getElementById('modal-root').firstChild,
@@ -227,7 +237,7 @@
       entries.forEach((en) => {
         if (en.isIntersecting) { en.target.classList.add('in'); io.unobserve(en.target); }
       });
-    }, { rootMargin: '0px 0px -8% 0px', threshold: 0.08 });
+    }, { rootMargin: '100px 0px', threshold: 0 });
     revealObserver = io;
     els.forEach((el) => io.observe(el));
   };
