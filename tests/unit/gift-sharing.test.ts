@@ -57,3 +57,35 @@ test('canonical URLs stay on configured origins across deployments', () => {
   assert.equal(giftOrigin('https://other.example', [], origin), origin);
   assert.throws(() => giftOrigin('https://other.example', []));
 });
+
+test('social cards and structured images use public photos and readable fallback text', async () => {
+  const other = photo.replace('rose.jpg','pearl.jpg');
+  const item = product({name:'Rose & Pearl', images:[
+    {url:'https://other.example/file.jpg',alt:'untrusted'},
+    {url:photo,alt:'   '},{url:other,alt:'Side view'},
+  ]});
+  const gift = await publishedGift(memoryRepo([item]), item.slug);
+  assert.ok(gift);
+  const html = renderGift(shell,gift,origin);
+  assert.match(html,/name="twitter:title" content="Rose &amp; Pearl — Unbox Love"/);
+  assert.ok(html.includes('name="twitter:image" content="'+photo+'"'));
+  assert.match(html,/name="twitter:image:alt" content="Rose &amp; Pearl"/);
+  assert.doesNotMatch(html,/other\.example|untrusted/);
+  const schema = JSON.parse(html.match(/application\/ld\+json">(.+?)<\/script>/)![1]);
+  assert.deepEqual(schema.image,[photo,other]);
+});
+
+test('shared pages keep working assets, registered store links and preview indexing restrictions',async()=>{
+  const item = product();
+  const gift = await publishedGift(memoryRepo([item]), item.slug);
+  assert.ok(gift);
+  const html = renderGift(shell,gift,origin);
+  assert.match(html,/name="robots" content="noindex, nofollow"/);
+  const router = readFileSync('preview/js/app.js','utf8');
+  const assets = [...html.matchAll(/(?:src|href)="(\/preview\/[^"#]+)"/g)];
+  assert.ok(assets.length>10);
+  for (const [,path] of assets) assert.ok(readFileSync(path.slice(1)).length,path);
+  for (const [,path] of html.matchAll(/href="(?:\/preview\/index.html)?#(\/[^"?]*)/g)) {
+    assert.ok(router.includes("['"+path+"',"),path);
+  }
+});

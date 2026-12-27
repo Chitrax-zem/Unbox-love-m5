@@ -44,10 +44,17 @@ with sync_playwright() as pw:
     for width in [320,390,1280]:
         existing = None
         page = browser.new_page(viewport=dict(width=width,height=800),reduced_motion='reduce')
+        page.add_init_script("Object.defineProperty(navigator,'share',{value:async data=>{window.shared=data}})")
         page.route('**/*',fixture)
         page.goto('https://local.test/index.html?nosplash#/shop')
         expect(page.locator('[data-rating]').first).to_contain_text('4.5 / 5')
+        expect(page.locator('.card-title a').first).to_have_attribute('href','/gifts/gift')
         page.locator('.card-title a').first.click()
+        expect(page.locator('link[rel=canonical]')).to_have_attribute('href','https://local.test/gifts/gift')
+        expect(page.locator('.gift-share input')).to_have_value('https://local.test/gifts/gift')
+        assert 'https%3A%2F%2Flocal.test%2Fgifts%2Fgift' in page.locator('.gift-share a').get_attribute('href')
+        page.click('[data-action=share-gift]')
+        assert page.evaluate('window.shared.url') == 'https://local.test/gifts/gift'
         expect(page.locator('.review-list p').first).to_have_text('<b>Lovely</b>')
         assert not page.locator('.review-list b').count()
         page.select_option('[name=sortReviews]','lowest')
@@ -78,6 +85,8 @@ with sync_playwright() as pw:
         page.click('#reviews form button')
         expect(page.locator('#reviews form')).to_contain_text('waiting for approval')
         assert posts[-1] == dict(productId=item['id'],stars=4,comment='Edited gift',removePhoto=True,revision=3)
+        page.evaluate("location.hash = '#/shop'")
+        expect(page.locator('link[rel=canonical]')).to_have_count(0)
         print('PASS reviews',width,flush=True)
         page.close()
     browser.close()

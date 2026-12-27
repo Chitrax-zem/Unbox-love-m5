@@ -59,10 +59,13 @@ export function renderGift(shell: string, p: PublicProduct, origin: string) {
   const status = available ? 'In stock' : 'Sold out';
   const summary = p.description.trim().replace(/\s+/g, ' ') || p.category.name + ' from Unbox Love';
   const description = Array.from(p.name + ' · ' + rupees + ' · ' + status + '. ' + summary).slice(0, 165).join('');
-  const picture = p.images.find(image => publicPhoto(image.url));
+  const pictures = p.images.filter(image => publicPhoto(image.url));
+  const picture = pictures[0];
+  const alt = picture?.alt?.trim() || p.name;
+  const images = [...new Set(pictures.map(image => image.url))];
   const schema = {
     '@context': 'https://schema.org', '@type': 'Product', name: p.name, url,
-    description: summary, image: picture?.url, category: p.category.name,
+    description: summary, image: images.length > 1 ? images : picture?.url, category: p.category.name,
     offers: { '@type': 'Offer', url, priceCurrency: 'INR', price,
       availability: 'https://schema.org/' + (available ? 'InStock' : 'OutOfStock') },
   };
@@ -75,13 +78,17 @@ export function renderGift(shell: string, p: PublicProduct, origin: string) {
       'og:site_name': 'Unbox Love', 'og:type': 'product', 'og:locale': 'en_IN',
       'og:url': url, 'og:title': title, 'og:description': description,
       'product:price:amount': price, 'product:price:currency': 'INR',
-      ...(picture ? { 'og:image': picture.url, 'og:image:alt': picture.alt || p.name } : {}),
+      ...(picture ? { 'og:image': picture.url, 'og:image:alt': alt } : {}),
     }).map(([name, value]) => '<meta data-gift-meta property="' + name + '" content="' + e(value) + '">'),
+    ...Object.entries({
+      'twitter:title': title, 'twitter:description': description,
+      ...(picture ? { 'twitter:image': picture.url, 'twitter:image:alt': alt } : {}),
+    }).map(([name, value]) => '<meta data-gift-meta name="' + name + '" content="' + e(value) + '">'),
     '<meta data-gift-meta name="twitter:card" content="' + (picture ? 'summary_large_image' : 'summary') + '">',
     '<script data-gift-meta type="application/ld+json">' + JSON.stringify(schema).replaceAll('<', '\\u003c') + '</script>',
   ].join('\n  ');
   const photo = picture ? '<div class="pdp-media"><img class="photo" fetchpriority="high" src="' +
-    e(picture.url) + '" alt="' + e(picture.alt || p.name) + '"></div>' : '';
+    e(picture.url) + '" alt="' + e(alt) + '"></div>' : '';
   const body = '<div class="container"><div class="pdp">' + photo +
     '<div><p class="eyebrow">' + e(p.category.name) + '</p><h1>' + e(p.name) +
     '</h1><p class="pdp-price">' + rupees + '</p><p>' + status + '</p><p>' + e(summary) +

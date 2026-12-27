@@ -23,6 +23,7 @@
   });
 
   const sharedSlug = document.documentElement.dataset.gift;
+  const initialTags = Array.from(document.querySelectorAll('[data-gift-meta]'));
   const sharedEntry = () => sharedSlug && location.pathname === '/gifts/' + sharedSlug && !location.hash;
   const description = document.querySelector('meta[name="description"]');
   const storeSummary = sharedSlug ? 'Unbox Love: gift hampers, jewellery and cute gifts with Pan India delivery.' : description?.content;
@@ -90,6 +91,8 @@
     if (!sharedEntry()) {
       document.querySelectorAll('[data-gift-meta]').forEach(tag => tag.remove());
       if (description) description.content = storeSummary;
+    } else if (!document.querySelector('[data-gift-meta]')) {
+      document.head.append(...initialTags);
     }
     if (!keepScroll) { closeMobileNav(); UL.drawer.close(true); }
     UL.modal.isOpen() && path !== '/' && UL.modal.close();
@@ -375,6 +378,14 @@
     async 'qty-dec'(el) { const r = await UL.cart.adjustQty(el.dataset.key, -1); if (!r.ok) UL.toast(r.reason, 'error'); },
     async remove(el) { const r = await UL.cart.remove(el.dataset.key); UL.toast(r.ok ? 'Removed from your box' : r.reason, r.ok ? 'info' : 'error'); },
     async 'clear-cart'() { const r = await UL.cart.clear(); UL.toast(r.ok ? 'Your box is empty' : r.reason, r.ok ? 'info' : 'error'); },
+    async 'share-gift'(el) {
+      const url = el.closest('.gift-share').querySelector('input').value;
+      try {
+        await navigator.share({title:document.title, url});
+      } catch (err) {
+        if (err.name !== 'AbortError') UL.toast('Sharing unavailable. Choose Copy link instead.', 'info');
+      }
+    },
     async 'copy-gift'(el) {
       const input = el.closest('.gift-share').querySelector('input');
       try {
@@ -464,6 +475,14 @@
 
   document.addEventListener('click', (ev) => {
     if (!burger.contains(ev.target)) closeMobileNav();
+    // Keep real product URLs for copy, new tabs and crawlers. Ordinary clicks use the fast store router.
+    const gift = ev.target.closest('a[data-gift-link]');
+    if (gift && !ev.defaultPrevented && ev.button === 0 && !ev.ctrlKey && !ev.metaKey &&
+        !ev.altKey && !ev.shiftKey && gift.origin === location.origin && gift.pathname.startsWith('/gifts/')) {
+      ev.preventDefault();
+      location.hash = '#/product/' + gift.pathname.slice('/gifts/'.length);
+      return;
+    }
     if (ev.target.closest('a[href="#/shop?focus=1"]') && $app.querySelector('#shop-search') &&
         !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && !ev.altKey) {
       ev.preventDefault();

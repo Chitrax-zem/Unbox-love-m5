@@ -30,7 +30,7 @@
     const low = !sold && p.stock <= UL.config.lowStockThreshold;
     const hasVariants = (p.variants || []).length > 0;
     return `<article class="card reveal" style="--d:${(i % 4) * 70}ms">
-      <div class="card-shot"><a class="card-media" href="#/product/${e(p.slug)}" aria-label="${e(p.name)}">${UL.artFor(p)}
+      <div class="card-shot"><a class="card-media" data-gift-link href="/gifts/${encodeURIComponent(p.slug)}" aria-label="${e(p.name)}">${UL.artFor(p)}
         <span class="badges">${p.isNew ? '<span class="badge b-new">New</span>' : ''}${sold ? '<span class="badge b-sold">Sold out</span>' : low ? `<span class="badge b-low">Only ${p.stock} left</span>` : ''}</span>
       </a>
         <button class="quick-trigger" type="button" data-action="quick-look" data-id="${e(p._id)}" data-slug="${e(p.slug)}" aria-haspopup="dialog" aria-label="Quick view of ${e(p.name)}">Quick view</button>
@@ -38,12 +38,12 @@
       ${wishButton(p)}
       <div class="card-body">
         <p class="eyebrow">${e(cat.name)}</p>
-        <h3 class="card-title"><a href="#/product/${e(p.slug)}">${e(p.name)}</a></h3>
+        <h3 class="card-title"><a data-gift-link href="/gifts/${encodeURIComponent(p.slug)}">${e(p.name)}</a></h3>
         <div class="review-score" data-rating="${e(p._id)}"></div>
         <div class="price-row"><span class="price">${UL.formatINR(p.pricePaise)}</span>${p.comparePricePaise ? `<span class="compare">${UL.formatINR(p.comparePricePaise)}</span>` : ''}</div>
         <div class="card-actions">
           ${sold ? '<button class="btn btn-ghost btn-sm" type="button" disabled>Sold out</button>'
-            : hasVariants ? `<a class="btn btn-soft btn-sm" href="#/product/${e(p.slug)}">Choose options</a>`
+            : hasVariants ? `<a class="btn btn-soft btn-sm" data-gift-link href="/gifts/${encodeURIComponent(p.slug)}">Choose options</a>`
             : `<button class="btn btn-primary btn-sm" type="button" data-action="add" data-id="${e(p._id)}">Add to box</button>`}
         </div>
       </div>
@@ -747,6 +747,7 @@
         ${sold ? '' : '<p id="box-status" class="hint" role="status" hidden></p>'}
         <div class="gift-share" role="group" aria-label="Share this gift">
           <a class="btn btn-soft btn-sm" href="${e(share)}" target="_blank" rel="noopener noreferrer">Share on WhatsApp</a>
+          ${typeof navigator.share === 'function' ? '<button class="btn btn-ghost btn-sm" type="button" data-action="share-gift">Share…</button>' : ''}
           <button class="btn btn-ghost btn-sm" type="button" data-action="copy-gift">Copy link</button>
           <input aria-label="Gift link" type="text" readonly hidden value="${e(link)}">
         </div>
@@ -825,6 +826,8 @@
           box.innerHTML = P.state({ emoji: '🫥', title: 'We couldn’t find that gift', text: 'It may have been unpublished or the link might be old.', actions: '<a class="btn btn-primary btn-sm" href="#/shop">Browse all gifts</a>' });
           root.querySelector('#crumb-name').textContent = 'Not found';
           document.title = 'Not found — Unbox Love';
+          document.querySelectorAll('[data-gift-meta]').forEach(tag => tag.remove());
+          document.querySelector('meta[name="description"]').content = 'Gift unavailable. Browse more gifts at Unbox Love.';
           return;
         }
         document.title = `${p.name} — Unbox Love`;
@@ -833,6 +836,13 @@
         if (meta) meta.content = Array.from(info + '. ' + (p.description || p.categoryName || 'Unbox Love').trim().replace(/\s+/g, ' ')).slice(0, 165).join('');
         root.querySelector('#crumb-name').textContent = p.name;
         box.innerHTML = `<div class="pdp">${pdpHTML(p)}</div>`;
+        if (!document.querySelector('link[rel="canonical"]')) {
+          const canonical = document.createElement('link');
+          canonical.rel = 'canonical';
+          canonical.dataset.giftMeta = '';
+          canonical.href = box.querySelector('.gift-share input').value;
+          document.head.append(canonical);
+        }
         UL.discovery.attachGallery(box, p);
         const watch = box.querySelector('#watch-gift');
         const customer = UL.auth.user();

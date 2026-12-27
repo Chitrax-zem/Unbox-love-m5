@@ -243,7 +243,7 @@
       viewer.querySelector('.viewer-title').textContent = `Photo ${index + 1} of ${photos.length}`;
       const image = new Image();
       image.className = 'full-photo';
-      image.alt = photo.alt || p.name;
+      image.alt = photo.alt?.trim() || p.name;
       image.addEventListener('error', () => {
         if (!stage.contains(image)) return;
         setZoom(false);
@@ -300,9 +300,9 @@
     function select(n) {
       current = (n + photos.length) % photos.length;
       const photo = photos[current];
-      main.querySelector('img, .missing-photo').outerHTML = UL.artFor({ ...p, images: [photo] }, null, 'detail');
+      main.querySelector('img, .missing-photo').outerHTML = UL.artFor({ ...p, images: [photo] }, p.name + ', photo ' + (current + 1), 'detail');
       main.querySelector('.photo-counter span').textContent = `${current + 1} / ${photos.length}`;
-      main.setAttribute('aria-label', 'Enlarge ' + (photo.alt || p.name) + ', photo ' + (current + 1));
+      main.setAttribute('aria-label', 'Enlarge ' + (photo.alt?.trim() || p.name) + ', photo ' + (current + 1));
       buttons.forEach((b, i) => b.setAttribute('aria-pressed', String(i === current)));
       const strip = gallery.querySelector('.photo-strip');
       if (strip) {

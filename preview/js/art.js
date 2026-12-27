@@ -250,7 +250,7 @@
   UL.artFor = (p, alt, slot = 'card') => {
     const img = p.images && p.images[0] && p.images[0].url;
     if (img) {
-      const a = UL.esc((p.images[0].alt || alt || p.name || '').toString());
+      const a = UL.esc((p.images[0].alt?.trim() || alt || p.name || '').toString());
       return `<img class="photo" width="320" height="320"${responsivePhoto(img, slot)} src="${UL.esc(img)}" alt="${a}" ${slot === 'detail' ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"'} decoding="async">`;
     }
     const fn = UL.art[p.art && p.art.kind] || UL.art.hamper;
