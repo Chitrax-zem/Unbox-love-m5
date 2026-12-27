@@ -1,3 +1,4 @@
+import { SalesReport } from '../_components/SalesReport';
 import { formatPaise } from '@/lib/admin/rupees';
 import { SalesTrend } from '../_components/SalesTrend';
 import { ownerInsights } from '../_components/orderRead';
@@ -21,8 +22,13 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
     getDashboard(g.deps.repo).catch(() => null),
     ownerInsights(days),
   ]);
-  const { sales, customers, queues, restock } = insights ?? {};
+  const { sales, customers, queues, restock, issues, quiet } = insights ?? {};
   const change = sales ? sales.salesPaise - sales.previousPaise : 0;
+  const value = sales ? sales.salesPaise + sales.shippingPaise : 0;
+  const totals = issues?.reduce((a,d) => ({
+    cancelled:a.cancelled+d.cancelled, pending:a.pending+d.pending,
+    recorded:a.recorded+d.recorded, recordedPaise:a.recordedPaise+d.recordedPaise,
+  }), {cancelled:0,pending:0,recorded:0,recordedPaise:0});
   const cloud = cloudinaryStatus();
   const c = res?.ok ? res.data.counts : null;
   const catalogue = [
@@ -67,6 +73,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
               <span>Average product sales per order <strong>{sales.orders ? formatPaise(Math.round(sales.salesPaise / sales.orders)) : '—'}</strong></span>
               <span>Compared with the previous {days} days, product sales are <strong>
                 {change === 0 ? 'unchanged' : `${change > 0 ? 'up' : 'down'} ${formatPaise(Math.abs(change))}`}
+                {sales.previousPaise > 0 && change !== 0 && ' (' + (100*Math.abs(change)/sales.previousPaise).toFixed(1) + '%)'}
               </strong>.</span>
             </div>
             <div className="adm-insight-grid">
@@ -84,6 +91,26 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
               Today is included. Comparisons end at the same time of day.</p>
           </>
         ) : <ErrorState text="Sales totals are unavailable. Try reloading the dashboard." />}
+      </section>
+      <section className="adm-card adm-reports" aria-label="Order reports" style={{minWidth:0,overflowWrap:'anywhere'}}>
+        <h2>Orders placed in the last {days} days</h2>
+        {sales && <p>Paid order value including shipping <strong>{formatPaise(value)}</strong> · Average per order <strong>{sales.orders ? formatPaise(Math.round(value/sales.orders)) : '—'}</strong></p>}
+        <div className="adm-insight-grid">
+          <div>
+            <h3>Cancellations and refunds</h3>
+            {totals ? <>
+              <p>{totals.cancelled} cancelled · {totals.pending} refunds pending · {totals.recorded} refunds recorded</p>
+              <p className="adm-hint">Orders with recorded refunds total {formatPaise(totals.recordedPaise)}. This measures order value. Actual payouts may differ. Cancelled orders can also have refunds.</p>
+            </> : <p>Refund and cancellation data unavailable.</p>}
+          </div>
+          <div>
+            <h3>In stock with no qualifying sales</h3>
+            <p className="adm-hint">Up to five published products created before this period, highest current stock first. Availability may have varied.</p>
+            {!quiet ? <p>Stock analysis unavailable.</p> : quiet.length ? <ul>{quiet.map(item=>
+              <li key={item.sku}>{item.name} ({item.sku}) · {item.stock} in stock</li>)}</ul> : <p>No matching products.</p>}
+          </div>
+        </div>
+        {sales && issues ? <SalesReport key={days} dates={sales.dates} issues={issues} /> : <p>Report download unavailable while data is incomplete.</p>}
       </section>
       <section className="adm-card adm-signups" aria-label="Customer growth">
         <h2>New customer accounts · {days} days</h2>

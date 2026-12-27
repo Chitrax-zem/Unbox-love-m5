@@ -32,6 +32,7 @@ const dateLabel = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', d
 export function summarizeSales(w: WindowDates, rows?: SalesRows) {
   const totals = { orders: 0, units: 0, salesPaise: 0, shippingPaise: 0 };
   const daily = new Map(rows?.daily.map(d => [d._id, d]));
+  const dates: Daily[] = [];
   const trend: Point[] = [];
   const step = w.days === 90 ? 7 : 1;
   for (let i = 0; i < w.days; i++) {
@@ -40,7 +41,9 @@ export function summarizeSales(w: WindowDates, rows?: SalesRows) {
       const end = Math.min(day + (step - 1) * DAY, w.today.getTime());
       trend.push({ label: dateLabel.format(day) + (step > 1 ? ' – ' + dateLabel.format(end) : ''), orders: 0, salesPaise: 0 });
     }
-    const d = daily.get(new Date(day + IST).toISOString().slice(0, 10));
+    const key = new Date(day + IST).toISOString().slice(0, 10);
+    const d = daily.get(key);
+    dates.push(d ?? { _id:key, orders:0, units:0, salesPaise:0, shippingPaise:0 });
     if (!d) continue;
     const point = trend[trend.length - 1];
     point.orders += d.orders;
@@ -50,6 +53,46 @@ export function summarizeSales(w: WindowDates, rows?: SalesRows) {
     totals.salesPaise += d.salesPaise;
     totals.shippingPaise += d.shippingPaise;
   }
-  return { ...totals, trend, previousPaise: rows?.previous[0]?.salesPaise ?? 0,
+  return { ...totals, dates, trend, previousPaise: rows?.previous[0]?.salesPaise ?? 0,
     leaders: rows?.leaders ?? [], calendar: rows?.calendar[0] ?? { today: 0, week: 0, month: 0 } };
+}
+
+export type ExceptionDay = { _id:string; cancelled:number; pending:number; recorded:number; recordedPaise:number };
+export type Interval = 'Daily' | 'Weekly' | 'Monthly';
+
+export function reportRows(dates:Daily[], issues:ExceptionDay[], interval:Interval) {
+  const byDate = new Map(issues.map(day=>[day._id,day]));
+  const groups = new Map<string,Daily & ExceptionDay & {end:string}>();
+  for (const d of dates) {
+    const date = new Date(d._id+'T00:00:00Z');
+    const monday = date.getTime() - ((date.getUTCDay()+6)%7)*DAY;
+    const key = interval === 'Monthly' ? d._id.slice(0,7) :
+      interval === 'Weekly' ? new Date(monday).toISOString().slice(0,10) : d._id;
+    const row = groups.get(key) ?? {_id:d._id,end:d._id,orders:0,units:0,salesPaise:0,shippingPaise:0,
+      cancelled:0,pending:0,recorded:0,recordedPaise:0};
+    row.end = d._id;
+    row.orders += d.orders;
+    row.units += d.units;
+    row.salesPaise += d.salesPaise;
+    row.shippingPaise += d.shippingPaise;
+    const issue = byDate.get(d._id);
+    if (issue) {
+      row.cancelled += issue.cancelled;
+      row.pending += issue.pending;
+      row.recorded += issue.recorded;
+      row.recordedPaise += issue.recordedPaise;
+    }
+    groups.set(key,row);
+  }
+  return [...groups.values()];
+}
+
+export function reportCSV(rows:ReturnType<typeof reportRows>) {
+  const money = (value:number) => (value/100).toFixed(2);
+  return ['From IST,Through IST,Paid orders,Units,Product sales INR,Shipping INR,Order value INR,Average order INR,Cancelled,Refund pending,Refund recorded,Recorded refund order value INR',
+    ...rows.map(r=>{
+      const total = r.salesPaise+r.shippingPaise;
+      return [r._id,r.end,r.orders,r.units,money(r.salesPaise),money(r.shippingPaise),money(total),
+        r.orders ? money(Math.round(total/r.orders)) : '',r.cancelled,r.pending,r.recorded,money(r.recordedPaise)].join(',');
+    })].join('\r\n')+'\r\n';
 }

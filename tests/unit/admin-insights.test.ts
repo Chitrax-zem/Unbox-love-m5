@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { DAY, reportingWindow, summarizeSales, type SalesRows } from '../../src/lib/admin/insights';
+import { reportCSV, reportRows, DAY, reportingWindow, summarizeSales, type SalesRows } from '../../src/lib/admin/insights';
 
 it('starts the day and week at Monday midnight in India, even when UTC is Sunday', () => {
   const at = new Date('2026-12-27T18:30:00Z');
@@ -61,4 +61,28 @@ it('keeps empty periods at zero without invented sales or leaders', () => {
   assert.ok(data.trend.every(p => p.orders === 0 && p.salesPaise === 0));
   assert.deepEqual(data.leaders, []);
   assert.deepEqual(data.calendar, { today: 0, week: 0, month: 0 });
+});
+
+it('exports complete IST ranges including empty days and refund-only days', () => {
+  const { dates } = summarizeSales(reportingWindow(7, new Date('2026-12-31T18:30:00Z')));
+  assert.equal(dates.length,7);
+  assert.equal(dates[0]._id,'2026-12-26');
+  const issues = [{_id:'2027-01-01',cancelled:1,pending:0,recorded:1,recordedPaise:501}];
+  const weeks = reportRows(dates, issues, 'Weekly');
+  assert.deepEqual(weeks.map(w=>w._id),['2026-12-26','2026-12-28']);
+  assert.equal(weeks[1].recorded,1);
+  assert.equal(weeks[0].end,'2026-12-27');
+  const months = reportRows(dates,issues,'Monthly');
+  assert.equal(months.length,2);
+  assert.equal(months[0].end,'2026-12-31');
+  assert.ok(reportCSV(months).endsWith('2027-01-01,2027-01-01,0,0,0.00,0.00,0.00,,1,0,1,5.01\r\n'));
+});
+
+it('calculates a weighted average including shipping and rounds to a paisa', () => {
+  const dates = [
+    {_id:'2026-12-21',orders:2,units:3,salesPaise:10000,shippingPaise:50},
+    {_id:'2026-12-22',orders:1,units:2,salesPaise:20000,shippingPaise:0},
+  ];
+  assert.match(reportCSV(reportRows(dates,[],'Weekly')), /,3,5,300.00,0.50,300.50,100.17,/);
+  assert.equal(reportRows(dates,[],'Daily').length,2);
 });

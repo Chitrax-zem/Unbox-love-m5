@@ -61,6 +61,10 @@ export const listAllOrders = async (_, filters) => {
   return result({items:[order],pagination});
 };
 export const Product = {
+  aggregate(pipeline) {
+    window.quietQuery = pipeline;
+    return {option:async()=>params.has('empty') ? [] : [{name:'Quiet hamper',stock:11,sku:'Q-1'}]};
+  },
   find(query) {
     window.stockQuery = query;
     return {
@@ -79,8 +83,13 @@ export const User = {
   }
 };
 export const Order = {
+  collection:{name:'orders'},
   aggregate(pipeline) {
     const match = pipeline[0].$match;
+    if (match.$or) return {option:async()=>params.has('empty') ? [] : [{
+      _id:new Date(match.createdAt.$lte.getTime()+19800000).toISOString().slice(0,10),
+      cancelled:2,pending:1,recorded:1,recordedPaise:12500
+    }]};
     if (!match.createdAt) {
       window.queueQuery = pipeline;
       return {option:async () => {

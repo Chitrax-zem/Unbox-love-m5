@@ -10,6 +10,44 @@ import { reportingWindow, summarizeSales, type Period, type SalesRows, type Wind
 
 const limit = { maxTimeMS: 3000 };
 
+const paid = {
+  paymentStatus: 'paid', status: { $in: ['confirmed', 'processing', 'shipped', 'delivered'] },
+  refundRequired: { $ne: true }, refundStatus: { $nin: ['pending', 'refunded'] },
+};
+
+async function quietProducts(w: WindowDates) {
+  return Product.aggregate<{name:string; sku:string; stock:number}>([
+    { $match: { status:'published', stock:{$gt:0}, createdAt:{$lte:w.start} } },
+    { $sort: {stock:-1,_id:1} },
+    { $lookup: {
+      from:Order.collection.name, localField:'_id', foreignField:'items.productId',
+      pipeline:[{$match:{...paid,createdAt:{$gte:w.start,$lte:w.now}}},{$limit:1},{$project:{_id:1}}],
+      as:'sales',
+    } },
+    { $match: {'sales.0':{$exists:false}} }, { $limit:5 },
+    { $project:{_id:0,name:1,sku:1,stock:1} },
+  ]).option(limit);
+}
+
+async function exceptions(w:WindowDates) {
+  const pending = {$and:[{$ne:['$refundStatus','refunded']},{$or:[
+    {$eq:['$refundRequired',true]},{$eq:['$refundStatus','pending']},
+  ]}]};
+  const recorded = {$eq:['$refundStatus','refunded']};
+  return Order.aggregate<import('@/lib/admin/insights').ExceptionDay>([
+    {$match:{createdAt:{$gte:w.start,$lte:w.now},$or:[
+      {status:'cancelled'},{refundRequired:true},{refundStatus:{$in:['pending','refunded']}},
+    ]}},
+    {$group:{
+      _id:{$dateToString:{date:'$createdAt',format:'%Y-%m-%d',timezone:'Asia/Kolkata'}},
+      cancelled:{$sum:{$cond:[{$eq:['$status','cancelled']},1,0]}},
+      pending:{$sum:{$cond:[pending,1,0]}},
+      recorded:{$sum:{$cond:[recorded,1,0]}},
+      recordedPaise:{$sum:{$cond:[recorded,'$totalPaise',0]}},
+    }},
+  ]).option(limit);
+}
+
 async function paidSales(w: WindowDates) {
   const since = (start: Date) => ({ $sum: { $cond: [{ $gte: ['$createdAt', start] }, '$subtotalPaise', 0] } });
   const current = { $match: { createdAt: { $gte: w.start } } };
@@ -17,8 +55,7 @@ async function paidSales(w: WindowDates) {
   const [rows] = await Order.aggregate<SalesRows>([
     { $match: {
       createdAt: { $gte: new Date(Math.min(w.month.getTime(), w.previous.getTime())), $lte: w.now },
-      paymentStatus: 'paid', status: { $in: ['confirmed', 'processing', 'shipped', 'delivered'] },
-      refundRequired: { $ne: true }, refundStatus: { $nin: ['pending', 'refunded'] },
+      ...paid,
     } },
     { $sort: { createdAt: -1 } },
     { $project: { createdAt: 1, shippingPaise: 1,
@@ -78,11 +115,12 @@ export async function ownerInsights(days: Period) {
   if (!owner.ok || ![7, 30, 90].includes(days)) return null;
   const w = reportingWindow(days, new Date());
   // Independent fallbacks distinguish a failed query from a confirmed zero.
-  const [sales, customers, queues, restock] = await Promise.all([
+  const [sales, customers, issues, quiet, queues, restock] = await Promise.all([
     paidSales(w).catch(() => null), registrations(w).catch(() => null),
+    exceptions(w).catch(() => null), quietProducts(w).catch(() => null),
     queueCounts().catch(() => null), restockList().catch(() => null),
   ]);
-  return { sales, customers, queues, restock,
+  return { sales, customers, queues, restock, issues, quiet,
     asOf: w.now.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' }) };
 }
 

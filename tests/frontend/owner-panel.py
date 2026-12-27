@@ -113,6 +113,21 @@ def check(browser, bundle, width, height):
     assert match['refundRequired'] == {'$ne': True} and 'refunded' in match['refundStatus']['$nin']
     expect(p.locator('.adm-comparison')).to_contain_text('₹2,199')
     expect(p.locator('.adm-comparison')).to_contain_text('up ₹898')
+    reports = p.locator('.adm-reports')
+    expect(reports).to_contain_text('Quiet hamper')
+    expect(reports).to_contain_text('₹2,224')
+    expect(reports).to_contain_text('2 cancelled')
+    assert p.evaluate('window.quietQuery[2].$lookup.foreignField') == 'items.productId'
+    reports.locator('summary').click()
+    reports.get_by_role('button', name='Daily').click()
+    expect(reports.locator('[role=region] strong')).to_have_count(30)
+    with p.expect_download() as export:
+        reports.get_by_role('button', name='Download CSV').click()
+    rows = Path(export.value.path()).read_text().splitlines()
+    assert len(rows) == 31 and rows[-1].endswith(',1,2,2199.00,25.00,2224.00,2224.00,2,1,1,125.00')
+    reports.get_by_role('button', name='Monthly').click()
+    assert p.evaluate('document.documentElement.scrollWidth <= innerWidth')
+
     p.get_by_text('7 days', exact=True).click()
     expect(p.locator('.adm-sales [aria-current]')).to_have_text('7 days')
     expect(p.locator('.adm-comparison')).to_contain_text('down ₹502')
