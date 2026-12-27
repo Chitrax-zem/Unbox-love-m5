@@ -39,6 +39,7 @@
       <div class="card-body">
         <p class="eyebrow">${e(cat.name)}</p>
         <h3 class="card-title"><a href="#/product/${e(p.slug)}">${e(p.name)}</a></h3>
+        <div class="review-score" data-rating="${e(p._id)}"></div>
         <div class="price-row"><span class="price">${UL.formatINR(p.pricePaise)}</span>${p.comparePricePaise ? `<span class="compare">${UL.formatINR(p.comparePricePaise)}</span>` : ''}</div>
         <div class="card-actions">
           ${sold ? '<button class="btn btn-ghost btn-sm" type="button" disabled>Sold out</button>'
@@ -287,8 +288,8 @@
           ${sectionHead('Reviews', '<span id="rev-h">Kind words</span>')}
           <div class="reviews-empty reveal">
             <span style="font-size:2.2rem" aria-hidden="true">🎀</span>
-            <h3>Real reviews are on their way</h3>
-            <p class="muted" style="margin:0">We only show genuine customer reviews. They’ll appear here once the owner shares them with the customers’ permission — you can peek at the “reviews” highlight on Instagram meanwhile.</p>
+            <h3>From people who received their gifts</h3>
+            <p class="muted" style="margin:0">Look for verified reviews on each gift’s page. Received yours? Open the gift and share a rating or photo.</p>
           </div>
         </div>
       </section>
@@ -799,7 +800,7 @@
     title: 'Loading… — Unbox Love',
     html: `<div class="container"><nav class="crumbs" style="padding-top:1.4rem" aria-label="Breadcrumb"><a href="#/">Home</a> / <a href="#/shop">Shop</a> / <span id="crumb-name">…</span></nav>
       <div id="pdp-root"><div class="pdp" aria-busy="true"><div class="skel" style="aspect-ratio:1;border-radius:22px"></div><div><div class="skel" style="height:18px;width:30%;margin-bottom:1rem"></div><div class="skel" style="height:44px;margin-bottom:1rem"></div><div class="skel" style="height:28px;width:35%;margin-bottom:1.4rem"></div><div class="skel" style="height:90px;margin-bottom:1.4rem"></div><div class="skel" style="height:50px"></div></div></div></div>
-      <div id="related"></div></div>`,
+      <section id="reviews"></section><div id="related"></div></div>`,
     async mount(root) {
       const box = root.querySelector('#pdp-root');
       let p;
@@ -832,6 +833,10 @@
         root.querySelector('#crumb-name').textContent = p.name;
         box.innerHTML = `<div class="pdp">${pdpHTML(p)}</div>`;
         UL.discovery.attachGallery(box, p);
+        const reviews = root.querySelector('#reviews');
+        if (/^[a-f0-9]{24}$/.test(p._id)) {
+          import('./reviews.js').then(m => m.detail(reviews,p._id)).catch(() => { reviews.textContent = 'Reviews unavailable.'; });
+        }
         P.syncPurchase(box, p);
         UL.discovery.record(p._id);
       } catch (err) {

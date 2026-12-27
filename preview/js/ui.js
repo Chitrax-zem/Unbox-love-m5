@@ -213,6 +213,9 @@
   /* Scroll-reveal */
   let revealObserver;
   UL.initReveal = () => {
+    if (document.querySelector('[data-rating]:empty:not([data-loading])')) {
+      import('./reviews.js').then(m => m.cards()).catch(() => { /* Ratings are optional. */ });
+    }
     revealObserver?.disconnect();
     const els = document.querySelectorAll('.reveal:not(.in)');
     if (!els.length) return;

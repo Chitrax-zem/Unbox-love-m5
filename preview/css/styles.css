@@ -1084,3 +1084,19 @@ html[data-gift] #splash { display: none; }
   #gift-finder .btn { padding-inline: 1rem; }
   .gf-reason { font-size: .79rem; }
 }
+
+/* Verified product reviews */
+.review-score, .review-list strong { color: var(--maroon); font-weight: 650; font-size: .9rem; }
+#reviews:not(:empty) { margin-block: 2rem; max-width: 46rem; overflow-wrap: anywhere; }
+#reviews article, #reviews details { background:white; border:1px solid var(--line); border-radius:var(--radius-sm); padding:1rem; margin-bottom:1rem; }
+#reviews img { max-height:16rem; border-radius:.7rem; }
+#reviews summary { cursor:pointer; font-weight:650; color:var(--maroon); }
+#reviews form { display:grid; gap:.8rem; margin-top:1rem; }
+#reviews fieldset { border:0; padding:0; margin:0; min-width:0; display:flex; flex-wrap:wrap; gap:.3rem; }
+#reviews fieldset label { position:relative; }
+#reviews fieldset input { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; margin:0; }
+#reviews fieldset span { display:grid; place-items:center; background:var(--blush); border-radius:12px; min-height:44px; min-width:44px; }
+#reviews input:checked + span { background:var(--maroon); color:white; }
+#reviews input:focus-visible + span { outline:3px solid var(--rose); }
+#reviews form > label { min-width:0; }
+#reviews textarea, #reviews input[type=file] { display:block; width:100%; padding:.5rem; border:1px solid var(--pink); border-radius:10px; }

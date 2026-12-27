@@ -35,7 +35,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
   return (
     <>
       <PageHeader title="Overview" subtitle={`Welcome back, ${g.user.name}.`}
-        action={<div className="adm-actions"><Link className="adm-btn" href="/admin/coupons">Coupons</Link>
+        action={<div className="adm-actions"><Link className="adm-btn" href="/admin/reviews">Reviews</Link><Link className="adm-btn" href="/admin/coupons">Coupons</Link>
           <Link className="adm-btn adm-btn--primary" href="/admin/products/new">+ Add product</Link></div>} />
       <form className="adm-find" action="/admin/products" method="get" role="search">
         <input type="search" name="q" aria-label="Product name or SKU" placeholder="Name or SKU" maxLength={80} />
