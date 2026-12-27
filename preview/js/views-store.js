@@ -728,7 +728,7 @@
     return `
       ${UL.discovery.galleryHTML(p)}
       <div data-pdp data-id="${e(p._id)}">
-        <p class="eyebrow"><a href="#/shop?cat=${e(cat.slug)}" style="color:inherit">${e(cat.name)}</a></p>
+        <p class="eyebrow"><a href="/collections/${encodeURIComponent(cat.slug)}" style="color:inherit">${e(cat.name)}</a></p>
         <div class="gift-heading"><h1>${e(p.name)}</h1>${wishButton(p)}</div>
         <div class="pdp-price"><span>${UL.formatINR(p.pricePaise)}</span>${p.comparePricePaise ? `<span class="compare">${UL.formatINR(p.comparePricePaise)}</span>` : ''}</div>
         <p><span class="stock ${sold ? 'out' : low ? 'low' : ''}">${sold ? 'Sold out' : low ? `Only ${p.stock} left` : 'In stock'}</span> </p>

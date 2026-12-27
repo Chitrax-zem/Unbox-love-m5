@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { giftOrigin, giftSitemap, publishedGift, renderGift } from '../../src/lib/catalogue/sharing';
+import { collectionHTML, giftOrigin, giftSitemap, publishedGift, renderGift } from '../../src/lib/catalogue/sharing';
 import { CAT_HIDDEN, memoryRepo, product } from '../helpers/catalogue-fixtures';
 
 const shell = readFileSync('preview/index.html', 'utf8');
@@ -88,4 +88,46 @@ test('shared pages keep working assets, registered store links and preview index
   for (const [,path] of html.matchAll(/href="(?:\/preview\/index.html)?#(\/[^"?]*)/g)) {
     assert.ok(router.includes("['"+path+"',"),path);
   }
+});
+
+test('collections paginate visible gifts with stable links and stay out of search on preview',async()=>{
+  const repo = memoryRepo([...Array.from({length:13},()=>product()),
+    product({name:'Hidden listing',status:'draft'}),product({name:'Archived listing',status:'archived'}),
+    product({categoryId:CAT_HIDDEN})]);
+  const slug='fixture-cat-a';
+  const first=await collectionHTML(repo,origin,slug,1);
+  const last=await collectionHTML(repo,origin,slug,2);
+  assert.ok(first && last);
+  assert.equal(first.match(/<article/g)?.length,12);
+  assert.equal(last.match(/<article/g)?.length,1);
+  assert.ok(first.includes('rel="next" href="/collections/fixture-cat-a?page=2"'));
+  assert.ok(last.includes('rel="prev" href="/collections/fixture-cat-a"'));
+  assert.ok(last.includes('rel="canonical" href="'+origin+'/collections/fixture-cat-a?page=2"'));
+  assert.ok(first.includes('noindex, nofollow'));
+  assert.doesNotMatch(first+last,/Hidden listing|Archived listing|FIX-|fixture-hidden/);
+  for(const page of [0,1.5,3,1001]) assert.equal(await collectionHTML(repo,origin,slug,page),null);
+  for(const cat of ['fixture-hidden','fixture-cat-b','../']) assert.equal(await collectionHTML(repo,origin,cat,1),null);
+  const urls=await giftSitemap(repo,origin,true);
+  assert.equal(urls.length,14);
+  assert.deepEqual(urls.filter(x=>x.url.includes('/collections/')),[{url:origin+'/collections/'+slug}]);
+});
+
+test('gift breadcrumbs link to a readable collection with safe structured and social data',async()=>{
+  const item=product({name:'Rose & Pearl </script>',stock:0,images:[{url:photo,alt:'Pink roses',publicId:'PRIVATE'}]});
+  const repo=memoryRepo([item]);
+  const gift=await publishedGift(repo,item.slug);
+  assert.ok(gift);
+  const html=renderGift(shell,gift,origin);
+  const crumbs=JSON.parse([...html.matchAll(/application\/ld\+json">(.+?)<\/script>/g)][1][1]);
+  assert.equal(crumbs['@type'],'BreadcrumbList');
+  assert.equal(crumbs.itemListElement[0].item,origin+'/collections/fixture-cat-a');
+  const page=await collectionHTML(repo,origin,gift.category.slug,1);
+  assert.ok(page);
+  assert.equal(page.match(/<\/script>/g)?.length,1);
+  assert.ok(page.includes('property="og:image" content="'+photo+'"'));
+  assert.ok(page.includes('alt="Pink roses"'));
+  assert.ok(page.includes('Sold out'));
+  assert.doesNotMatch(page,/PRIVATE|FIX-/);
+  const list=JSON.parse(page.match(/application\/ld\+json">(.+?)<\/script>/)![1]);
+  assert.equal(list.mainEntity.itemListElement[0].url,origin+'/gifts/'+item.slug);
 });

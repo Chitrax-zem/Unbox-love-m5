@@ -10,5 +10,5 @@ const launchOrigin: string | undefined = undefined;
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   if (!launchOrigin) return [];
-  return giftSitemap(await getCatalogueRepo(), launchOrigin);
+  return giftSitemap(await getCatalogueRepo(), launchOrigin, true);
 }
