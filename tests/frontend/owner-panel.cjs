@@ -139,7 +139,7 @@ export const getAnyOrder = async () => result({order:params.has('transit')
 `;
 build({
   stdin: {contents: pages, resolveDir: process.cwd(), loader:'jsx'},
-  outfile:process.argv[2], bundle:true, jsx:'automatic', define:{'process.env.NODE_ENV':'"production"'},
+  outfile:process.argv[2], bundle:true, jsx:'automatic', define:{'process.env':JSON.stringify({SHIPPING_FEE_PAISE:'4900',CONTEXT:'deploy-preview'}),'process.env.NODE_ENV':'"production"'},
   plugins:[{name:'offline',setup(b) {
     b.onResolve({filter:/^(next\/|@\/server\/|@\/lib\/(admin\/service|shop\/(orders|issues))$)/},
       () => ({path:'fixtures',namespace:'offline'}));

@@ -511,7 +511,8 @@
     shipping: {
       title: 'Shipping policy',
       body: () => `<p>Delivery coverage · ${e(UL.config.shipping.coverage)}</p>
-        <h2>Charges and timing</h2><p>Review the delivery charge and total at checkout. If you need a gift by a particular date, <a href="#/contact">check with us</a> before ordering. A requested date on a custom enquiry is an estimate until confirmed.</p>
+        <h2>Charges and timing</h2><p data-standard-fee role="status">Check your cart for delivery charges.</p>
+        <p>Review the final delivery charge and any discounts at checkout. If you need a gift by a particular date, <a href="#/contact">check with us</a> before ordering. A requested date on a custom enquiry is an estimate until confirmed.</p>
         <h2>Track your gift</h2><p><a href="#/track">Track a parcel</a> or open <a href="#/account">My orders</a> and select Get help if a delivery is late or damaged.</p>`,
     },
     refunds: {
@@ -537,7 +538,16 @@
   V.policy = (ctx) => {
     const p = POLICIES[ctx.params.slug];
     if (!p) return V.notFound();
-    return { title: `${p.title} — Unbox Love`, html: `<div class="page-head"><div class="container"><h1>${e(p.title)}</h1></div></div><div class="container static">${draftBanner}${p.body()}</div>` };
+    return {
+      async mount(root) {
+        const line = root.querySelector('[data-standard-fee]');
+        if (!line) return;
+        const result = await UL.net.get('/api/shipping');
+        const fee = result.data?.feePaise;
+        if (!line.isConnected || !result.ok || !Number.isSafeInteger(fee) || fee < 0) return;
+        line.textContent = fee === 0 ? 'Standard shipping is free.' : 'Standard shipping is ' + UL.formatINR(fee) + ' per order before discounts.';
+      },
+      title: `${p.title} — Unbox Love`, html: `<div class="page-head"><div class="container"><h1>${e(p.title)}</h1></div></div><div class="container static">${draftBanner}${p.body()}</div>` };
   };
 
   V.notFound = () => ({

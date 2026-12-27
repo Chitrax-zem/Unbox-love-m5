@@ -1,3 +1,4 @@
+import { storeReadiness } from '@/lib/shop/readiness';
 import { SalesReport } from '../_components/SalesReport';
 import { formatPaise } from '@/lib/admin/rupees';
 import { SalesTrend } from '../_components/SalesTrend';
@@ -16,6 +17,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
   const g = await requireOwnerPage();
   if (!g.ok) return <Denied reason={g.denied} />;
 
+  const checks = storeReadiness(process.env);
   const period = (await searchParams).days;
   const days = period === '7' ? 7 : period === '90' ? 90 : 30;
   const [res, insights] = await Promise.all([
@@ -43,6 +45,22 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
       <PageHeader title="Overview" subtitle={`Welcome back, ${g.user.name}.`}
         action={<div className="adm-actions"><Link className="adm-btn" href="/admin/reviews">Reviews</Link><Link className="adm-btn" href="/admin/coupons">Coupons</Link>
           <Link className="adm-btn adm-btn--primary" href="/admin/products/new">+ Add product</Link></div>} />
+      <details className="adm-card" style={{ padding: 16, marginBlock: 16, overflowWrap: 'anywhere' }}>
+        <summary style={{ cursor: 'pointer' }}>Store readiness · Preview only</summary>
+        <p>These checks read the current settings. They do not contact payment or delivery services.</p>
+        <ul>
+          <li><strong>Standard shipping</strong> · {checks.shipping}</li>
+          <li><strong>Razorpay</strong> · {checks.payments}</li>
+          <li><strong>Data</strong> · {checks.database}</li>
+          <li><strong>Unpaid stock reservations</strong> · {checks.expiry}</li>
+        </ul>
+        <p>Review before publishing</p>
+        <div className="adm-actions">
+          <a className="adm-btn" href="/preview/index.html#/policy/shipping">Shipping and timing</a>
+          <a className="adm-btn" href="/preview/index.html#/policy/refunds">Returns and refunds</a>
+          <a className="adm-btn" href="/preview/index.html#/contact">Support contacts</a>
+        </div>
+      </details>
       <form className="adm-find" action="/admin/products" method="get" role="search">
         <input type="search" name="q" aria-label="Product name or SKU" placeholder="Name or SKU" maxLength={80} />
         <button className="adm-btn adm-btn--primary" type="submit">Search</button>

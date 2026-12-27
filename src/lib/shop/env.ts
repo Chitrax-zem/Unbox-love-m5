@@ -5,6 +5,7 @@
  */
 import { z } from 'zod/v4';
 import { MAX_SHIPPING_PAISE } from './constants';
+import { usesPreviewDatabase } from '../db-target';
 
 const noPlaceholder = (v: string) => !/[<>]/.test(v);
 const PLACEHOLDER = 'still contains a <placeholder> - replace it with the real value';
@@ -60,6 +61,9 @@ export function parseCronSecret(source: Record<string, string | undefined>): { o
 export function resolveRazorpay(source: Record<string, string | undefined>): { config: RazorpayConfig | null; problems: EnvProblem[] } {
   const r = parseRazorpayEnv(source);
   if (!r.ok) return { config: null, problems: r.problems };
+  if (r.config.mode === 'live' && usesPreviewDatabase(source)) {
+    return { config: null, problems: [{ name: 'RAZORPAY_KEY_ID', reason: 'live payments are disabled on preview databases' }] };
+  }
   if (r.config.mode === 'live' && source.RAZORPAY_ALLOW_LIVE_MODE !== 'true') {
     return { config: null, problems: [{ name: 'RAZORPAY_KEY_ID', reason: 'is a LIVE key; this deployment accepts test keys (rzp_test_...) only' }] };
   }

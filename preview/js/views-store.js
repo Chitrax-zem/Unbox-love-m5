@@ -277,7 +277,7 @@
             <div class="benefits">
               <div class="benefit"><span class="ic">${UL.icon('gift')}</span><div><h3>Made with love</h3><p>Hampers made with love &amp; a little chaos.</p></div></div>
               <div class="benefit"><span class="ic">${UL.icon('sparkle')}</span><div><h3>Customised for them</h3><p>Share the occasion and your ideas — we’ll come back with options.</p></div></div>
-              <div class="benefit"><span class="ic">${UL.icon('truck')}</span><div><h3>${e(UL.config.shipping.coverage)} delivery</h3><p>We ship across India. Delivery times will be confirmed at launch.</p></div></div>
+              <div class="benefit"><span class="ic">${UL.icon('truck')}</span><div><h3>${e(UL.config.shipping.coverage)} delivery</h3><p>Planning for a specific day? <a href="#/contact">Check the date with us</a> before ordering.</p></div></div>
             </div>
           </div>
         </div>
@@ -312,11 +312,11 @@
         <div class="container">
           ${sectionHead('Good to know', '<span id="faq-h">Questions, answered</span>')}
           <div class="faq reveal">
-            <details><summary>Do you deliver across India?</summary><p>Yes — Unbox Love delivers ${e(UL.config.shipping.coverage)}. Delivery timelines will be confirmed by the owner before launch; the shipping charge is shown in your cart.</p></details>
+            <details><summary>Do you deliver across India?</summary><p>Yes — Unbox Love delivers ${e(UL.config.shipping.coverage)}. See <a href="#/policy/shipping">shipping charges</a> and contact us about your deadline before ordering.</p></details>
             <details><summary>Can I customise a hamper?</summary><p>Yes! Send an enquiry from the <a href="#/customize">customise page</a> with the occasion, budget and ideas. An enquiry isn’t an order — we’ll reply with options and pricing first, and you only pay once you agree.</p></details>
             <details><summary>How do I pay?</summary><p>Online payment availability depends on the current store configuration. This preview is for testing only.</p></details>
             <details><summary>What if something arrives damaged or wrong?</summary><p>Tell us — damaged, defective, incorrect, misdescribed or delayed orders are always looked at. See the <a href="#/policy/refunds">cancellation, return &amp; refund policy</a> (draft, awaiting owner review).</p></details>
-            <details><summary>Need help with an order?</summary><p>Message <a href="${e(UL.config.brand.instagramUrl)}" target="_blank" rel="noopener noreferrer">@${e(handle)}</a> on Instagram.</p></details>
+            <details><summary>Need help with an order?</summary><p>Open <a href="#/account">My orders</a> and select Get help. If you can’t sign in, <a href="#/contact">contact support</a>.</p></details>
           </div>
         </div>
       </section>`,
@@ -754,7 +754,7 @@
         ${p.description ? `<p>${e(p.description)}</p>` : ''}
         ${p.customizable ? `<div class="buy-row" style="margin-top:-.4rem"><a class="btn btn-soft btn-sm" href="#/customize?product=${e(p.slug)}">💌 Ask for customisation</a>${wa ? `<a class="btn btn-ghost btn-sm" href="${e(wa)}" target="_blank" rel="noopener noreferrer">${UL.icon('chat')} WhatsApp us</a>` : ''}</div>` : ''}
         <ul class="info-list">
-          <li>${UL.icon('truck')}<span><strong>${e(UL.config.shipping.coverage)} delivery.</strong> Shipping is shown in your cart. Dispatch time: <em>to be confirmed by the owner</em>.</span></li>
+          <li>${UL.icon('truck')}<span><strong>${e(UL.config.shipping.coverage)} delivery.</strong> <a href="#/policy/shipping">Check shipping charges</a> or <a href="#/contact">ask about a delivery date</a>.</span></li>
           <li>${UL.icon('shield')}<span>Online payment availability is subject to store configuration.</span></li>
         </ul>
         <div class="note-box policy"><strong>Before you buy:</strong> change-of-mind cancellations, returns and refunds aren’t offered after purchase. This doesn’t limit your rights under Indian consumer law — damaged, defective, wrong, misdescribed or late orders are always reviewed. <a href="#/policy/refunds">Read the policy</a> <em>(draft)</em>.</div>
