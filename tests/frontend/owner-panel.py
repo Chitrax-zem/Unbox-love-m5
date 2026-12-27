@@ -18,6 +18,8 @@ def check(browser, bundle, width, height):
         req = r.request
         assert req.url.startswith('https://owner.test/')
         path = req.url.split('owner.test')[1]
+        if path.startswith('/api/admin/stock-watch?ids='):
+            return r.fulfill(json={'items': []})
         if path == '/api/admin/coupons':
             assert req.method == 'POST' and req.headers['x-csrf-token'] == 'test-only'
             writes.append((path, req.post_data_json))
@@ -191,6 +193,7 @@ def check(browser, bundle, width, height):
     fits()
     visit('/orders?q=abcd1234')
     assert p.evaluate('window.orderSearch') == 'UL-ABCD1234'
+    expect(p.get_by_role('link', name='Paid · In preparation')).to_have_attribute('href', '/admin/orders?status=processing&paymentStatus=paid')
     p.click('.adm-lookup summary')
     def search(term):
         p.fill('.adm-lookup input', term)
@@ -256,7 +259,19 @@ def check(browser, bundle, width, height):
     assert all(part in printed for part in ['Dear Asha', 'From Di', 'ढेर सारा प्यार'])
     assert all(part not in printed for part in ['₹', 'UL-ABCD1234', '@', '0000000000', 'Keep prices', 'Kraft'])
     expect(p.locator('.adm-print-frame')).to_have_count(0)
+    p.get_by_text('Print packing slip').click()
+    slip = p.evaluate('window.card')
+    assert all(part in slip for part in ['UL-ABCD1234', '2 ×', 'Kraft', 'plain outer packaging'])
+    assert all(part not in slip for part in ['₹', '@', '0000000000', 'ढेर सारा प्यार'])
     p.select_option('select[name=status]', 'shipped')
+    p.get_by_text('Review change').click()
+    expect(p.locator('.adm-form [role=alert]')).to_contain_text('Check every item')
+    expect(p.locator('dialog[open]')).to_have_count(0)
+    checks = p.locator('.adm-form fieldset input[type=checkbox]')
+    expect(checks).to_have_count(4)
+    for box in checks.all():
+        box.check()
+    expect(p.locator('.adm-form fieldset [role=status]')).to_contain_text('4 of 4')
     p.select_option('select[name=carrier]', 'Delhivery')
     p.fill('[name=waybill]', '123')
     p.get_by_text('Review change').click()

@@ -205,6 +205,13 @@
   }
 
   function progress(o) {
+    const guidance = {
+      confirmed: 'Your order is confirmed. The next update will show when preparation starts.',
+      processing: 'We’re preparing your order. Check back here for dispatch and tracking details.',
+      shipped: o.shipment ? 'Use the courier details on this page to follow your parcel.' : 'Your parcel has shipped. Tracking details are currently unavailable.',
+      cancelled: 'This order was cancelled. If you paid, check your refund status separately.',
+      expired: 'This order expired. Check your payment history before placing a new order.'
+    }[o.status];
     // Use only recorded milestones. A cancelled or expired order has no future delivery stages.
     const events = [...(o.history || [])];
     if (events.at(-1)?.status !== o.status) events.push({ status: o.status });
@@ -217,6 +224,7 @@
           ${event.at ? `<time datetime="${e(event.at)}">${when(event.at)}</time>` : ''}
         </li>`;
       }).join('')}</ol>
+      ${guidance ? '<p>' + e(guidance) + '</p>' : ''}
     </section>`;
   }
 

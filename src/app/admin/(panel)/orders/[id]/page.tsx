@@ -71,7 +71,14 @@ export default async function AdminOrderPage({ params }: { params: Promise<{ id:
       <div className="adm-card">
         <h2>Update status</h2>
         {o.shipment && <p>Tracking · {o.shipment.carrier} · <strong>{o.shipment.waybill}</strong></p>}
-        <OrderStatusForm key={o.id + o.status} number={o.orderNumber} current={o.status} csrfToken={g.csrfToken} orderId={o.id} allowed={o.allowedTransitions.filter(s => s !== 'cancelled' || o.paymentStatus === 'paid')} />
+        <OrderStatusForm
+          items={o.items.map(({ name, sku, quantity }) => ({ name, sku, quantity }))}
+          instructions={o.gift ? [
+            'Include gift card · ' + wrapping[o.gift.wrap],
+            ...(o.gift.surprise ? ['Use plain outer packaging'] : []),
+            ...(o.gift.hidePrices ? ['Leave prices and receipts out of the box'] : [])
+          ] : []}
+          key={o.id + o.status} number={o.orderNumber} current={o.status} csrfToken={g.csrfToken} orderId={o.id} allowed={o.allowedTransitions.filter(s => s !== 'cancelled' || o.paymentStatus === 'paid')} />
       </div>
       <div className="adm-card">
         <h2>History</h2>

@@ -63,6 +63,11 @@ export default async function AdminOrdersPage({ searchParams }: { searchParams: 
         </section>
       ) : null}
       <CustomerLookup />
+      <nav className="adm-filters" aria-label="Fulfilment queues">
+        <Link className="adm-btn adm-btn--ghost" href="/admin/orders?status=confirmed&paymentStatus=paid">Paid · Start packing</Link>
+        <Link className="adm-btn adm-btn--ghost" href="/admin/orders?status=processing&paymentStatus=paid">Paid · In preparation</Link>
+        <Link className="adm-btn adm-btn--ghost" href="/admin/orders?refundRequired=true">Review refunds</Link>
+      </nav>
       <form key={params.toString()} method="get" className="adm-filters" role="search" aria-label="Filter orders">
         <label className="adm-field adm-field--grow"><span>Order number</span><input type="search" name="q" defaultValue={params.get('q') ?? ''} maxLength={40} placeholder="UL-… or short code" /></label>
         <label className="adm-field"><span>Status</span><select name="status" defaultValue={params.get('status') ?? ''}><option value="">All</option>{ORDER_STATUSES.map((s) => <option key={s} value={s}>{label(s)}</option>)}</select></label>
