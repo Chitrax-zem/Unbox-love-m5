@@ -112,7 +112,11 @@ export async function listIssues() {
   if (params.has('failed')) throw Error('Fixture unavailable');
   return result({items:[]});
 }
-export const getAnyOrder = async () => result({order:params.has('packing')
+export const getAnyOrder = async () => result({order:params.has('transit')
+  ? {...order, status:'shipped', allowedTransitions:['delivered'],
+     history:[...order.history,{status:'shipped',at:new Date(Date.now()-8*86400000).toISOString(),by:'owner'}],
+     shipment:{carrier:'Delhivery',waybill:'1234567890',url:'https://www.delhivery.com/tracking'}}
+  : params.has('packing')
   ? {...order, status:'processing', allowedTransitions:['shipped','cancelled'],
      gift:{recipient:'Asha',sender:'Di',message:'Happy birthday!\\nढेर सारा प्यार 💕',wrap:'kraft',surprise:true,hidePrices:true}} : order});
 `;

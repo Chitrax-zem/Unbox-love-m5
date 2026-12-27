@@ -1,3 +1,4 @@
+import { transitNote } from '@/lib/shop/shipment';
 import Link from 'next/link';
 import { formatPaise } from '@/lib/admin/rupees';
 import { ORDER_STATUSES, PAYMENT_STATUSES } from '@/lib/shop/constants';
@@ -66,6 +67,7 @@ export default async function AdminOrdersPage({ searchParams }: { searchParams: 
       <nav className="adm-filters" aria-label="Fulfilment queues">
         <Link className="adm-btn adm-btn--ghost" href="/admin/orders?status=confirmed&paymentStatus=paid">Paid · Start packing</Link>
         <Link className="adm-btn adm-btn--ghost" href="/admin/orders?status=processing&paymentStatus=paid">Paid · In preparation</Link>
+        <Link className="adm-btn adm-btn--ghost" href="/admin/orders?status=shipped">In transit</Link>
         <Link className="adm-btn adm-btn--ghost" href="/admin/orders?refundRequired=true">Review refunds</Link>
       </nav>
       <form key={params.toString()} method="get" className="adm-filters" role="search" aria-label="Filter orders">
@@ -99,7 +101,11 @@ export default async function AdminOrdersPage({ searchParams }: { searchParams: 
                   <td data-label="Items" className="num">{o.items.reduce((n, i) => n + i.quantity, 0)}</td>
                   <td data-label="Total" className="num">{formatPaise(o.totalPaise)}</td>
                   <td data-label="Payment"><div className="adm-flags"><span className={`adm-badge adm-badge--${o.paymentStatus}`}>{o.paymentStatus}</span>{o.refundRequired ? <> <span className="adm-badge adm-badge--out_of_stock">refund pending</span></> : o.refundStatus === 'refunded' ? <> <span className="adm-badge">refunded</span></> : null}{o.restockStatus === 'pending_approval' ? <> <span className="adm-badge adm-badge--out_of_stock">restock approval</span></> : o.restockStatus === 'restocked' ? <> <span className="adm-badge">restocked</span></> : null}</div></td>
-                  <td data-label="Status"><span className={`adm-badge adm-badge--${o.status}`}>{label(o.status)}</span></td>
+                  <td data-label="Status"><span className={`adm-badge adm-badge--${o.status}`}>{label(o.status)}</span>
+                    {o.status === 'shipped' && <div className="adm-small">
+                      {o.shipment?.carrier || 'No tracking number'}<br />{transitNote(o)}
+                    </div>}
+                  </td>
                 </tr>
               ))}
             </tbody>

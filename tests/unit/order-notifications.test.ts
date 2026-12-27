@@ -4,7 +4,7 @@ import type { EmailMessage } from '../../src/lib/auth/verification/providers';
 import { withOrderNotifications } from '../../src/lib/shop/order-notifications';
 import { getMyOrder, updateOrderStatus } from '../../src/lib/shop/orders';
 import { parseStatusUpdate } from '../../src/lib/shop/schemas';
-import { shipmentInfo } from '../../src/lib/shop/shipment';
+import { shipmentInfo, transitNote } from '../../src/lib/shop/shipment';
 import { shopWorld } from './helpers/shop-fixtures';
 import { placeOrder } from './helpers/shop-flow';
 
@@ -86,4 +86,25 @@ it('only shipping accepts optional tracking and no user-supplied URLs', () => {
     assert.ok(!parseStatusUpdate({ status: 'shipped', shipment: invalid }).ok);
   }
   assert.equal(shipmentInfo({ ...shipment, carrier: 'Other' })?.url, null);
+});
+
+it('reminds the owner only for active shipments at seven full days', () => {
+  const at = '2026-12-01T12:00:00Z';
+  const order = {status:'shipped', history:[{status:'shipped', at}]};
+  const week = Date.parse(at) + 7 * 86400000;
+  assert.match(transitNote(order, week - 1), /^6 days since dispatch$/);
+  assert.match(transitNote(order, week), /Check with courier/);
+  assert.equal(transitNote({...order, status:'delivered'}, week), '');
+  assert.equal(transitNote({...order, history:[]}, week), '');
+  assert.equal(transitNote(order, Date.parse(at) - 1), '');
+});
+
+it('explains untracked dispatch without a courier link', async () => {
+  const { repo, pay, ctx, order, flush, sent } = await fixture();
+  await repo.confirmPayment(pay);
+  await updateOrderStatus(ctx, order.id, {status:'processing'});
+  await updateOrderStatus(ctx, order.id, {status:'shipped'});
+  await flush();
+  assert.match(sent[2].text, /No tracking number was recorded/);
+  assert.doesNotMatch(sent[2].text, /https:/);
 });

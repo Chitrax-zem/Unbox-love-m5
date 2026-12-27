@@ -1,3 +1,4 @@
+import { transitNote } from '@/lib/shop/shipment';
 import Link from 'next/link';
 import { wrapping } from '@/app/_components/GiftCard';
 import { PrintGiftCard } from '../../../_components/PrintGiftCard';
@@ -70,7 +71,10 @@ export default async function AdminOrderPage({ params }: { params: Promise<{ id:
       <OrderResolutionActions csrfToken={g.csrfToken} orderId={o.id} restockStatus={o.restockStatus} refundStatus={o.refundStatus} razorpayPaymentId={o.razorpayPaymentId} restockApprovedAt={o.restockApprovedAt} restockApprovedBy={o.restockApprovedBy} restockNote={o.restockNote} refundRecordedAt={o.refundRecordedAt} refundRecordedBy={o.refundRecordedBy} refundReference={o.refundReference} refundNote={o.refundNote} />
       <div className="adm-card">
         <h2>Update status</h2>
-        {o.shipment && <p>Tracking · {o.shipment.carrier} · <strong>{o.shipment.waybill}</strong></p>}
+        {o.status === 'shipped' && <p className="adm-alert">{transitNote(o)} {!o.shipment && 'No tracking number recorded. Check the dispatch receipt.'}</p>}
+        {o.shipment && <p style={{ overflowWrap: 'anywhere' }}>Tracking · {o.shipment.carrier} · <strong>{o.shipment.waybill}</strong>
+          {o.shipment.url && <> · <a href={o.shipment.url} target="_blank" rel="noopener noreferrer">Open courier tracking ↗</a></>}
+        </p>}
         <OrderStatusForm
           items={o.items.map(({ name, sku, quantity }) => ({ name, sku, quantity }))}
           instructions={o.gift ? [

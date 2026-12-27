@@ -18,9 +18,14 @@ function compose(o: OrderRecord, event: keyof typeof updates): EmailMessage | nu
   const [title, body] = updates[event];
   const lines = [body, '', 'Order ' + o.orderNumber, 'Order total ' + formatPaise(o.totalPaise)];
   const tracking = event === 'shipped' && shipmentInfo(o.shipment);
+  if (event === 'shipped' && !tracking) {
+    lines.push('', 'No tracking number was recorded. If your parcel is delayed, contact the store with your order number.');
+  }
   if (tracking) {
     lines.push('', 'Tracking number ' + tracking.waybill);
     if (tracking.url) lines.push('Enter this number at ' + tracking.carrier + ' tracking', tracking.url);
+    else lines.push('Contact the store with your order number for courier updates.');
+    if (tracking.url) lines.push('If tracking stops updating, contact the store with your order number.');
   }
   lines.push('', 'Sign in to Unbox Love and open Order history for the latest updates.', '', 'Unbox Love');
   return { to: o.customer.email, subject: 'Unbox Love · ' + title + ' · ' + o.orderNumber, text: lines.join('\n') };

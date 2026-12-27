@@ -144,8 +144,13 @@
   function shipmentCard(o) {
     const s = o.shipment;
     if (!s || !['shipped', 'delivered'].includes(o.status)) return '';
-    const link = ['https://www.delhivery.com/tracking', 'https://www.bluedart.com/how-to-track',
-      'https://www.dtdc.com/track-your-shipment/', 'https://www.indiapost.gov.in/'].includes(s.url);
+    const courierSites = new Map([
+      ['Delhivery', 'https://www.delhivery.com/tracking'],
+      ['Blue Dart', 'https://www.bluedart.com/how-to-track'],
+      ['DTDC', 'https://www.dtdc.com/track-your-shipment/'],
+      ['India Post', 'https://www.indiapost.gov.in/'],
+    ]);
+    const link = !!s.url && courierSites.get(s.carrier) === s.url;
     return `<section class="shipment-card" aria-labelledby="tracking-title">
       <h2 id="tracking-title">${UL.icon('truck')} Parcel tracking</h2>
       <div class="meta">${s.carrier === 'Other' ? '' : e(s.carrier) + ' · '}Tracking number</div>
@@ -153,9 +158,22 @@
         <button class="link-btn" type="button" data-action="copy-number" data-tracking="yes" data-number="${e(s.waybill)}">Copy tracking number</button>
       </div>
       ${link ? `<p>Enter this number on the courier’s site to see the latest scans.</p>
-        <a class="btn btn-primary btn-sm" href="${e(s.url)}" target="_blank" rel="noopener noreferrer">Track with ${e(s.carrier)} ↗</a>` : ''}
+        <a class="btn btn-primary btn-sm" href="${e(s.url)}" target="_blank" rel="noopener noreferrer">Track with ${e(s.carrier)} ↗</a>` : '<p>Ask the store for courier updates using your order number.</p>'}
     </section>`;
   }
+
+  function deliveryHelp(o) {
+    if (!['shipped', 'delivered'].includes(o.status)) return '';
+    const delivered = o.status === 'delivered';
+    return `<details class="form-card">
+      <summary>${delivered ? 'Marked delivered but missing?' : 'Parcel delayed or tracking stuck?'}</summary>
+      <p>${delivered ? 'Check with the recipient and anyone who may have accepted the parcel.' :
+        'If the expected delivery window has passed or the courier hasn’t updated tracking, ask us to check the parcel.'}</p>
+      <p>Quote order <strong>${e(o.orderNumber)}</strong> when you <a href="#/contact">contact the store</a>.</p>
+    </details>`;
+  }
+
+  UL.trackingSummary = o => progress(o) + shipmentCard(o) + deliveryHelp(o);
 
   function orderRow(o, page) {
     const update = orderUpdate(o);
@@ -306,6 +324,7 @@
         <div class="checkout-layout">
         <div class="order-items">
           ${shipmentCard(o)}
+          ${deliveryHelp(o)}
           ${progress(o)}
           <h2>Gifts in this order</h2>
           <div class="cart-lines">${o.items.map((i) => `<div class="line"><div class="line-img">${UL.artFor({ images: [i.image], name: i.name }, null, 'thumb')}</div><div><h3>${e(i.name)}</h3><div class="meta">${UL.formatINR(i.unitPricePaise)} × ${i.quantity}</div></div><div class="line-side"><div class="line-total">${UL.formatINR(i.lineTotalPaise)}</div></div></div>`).join('')}</div>

@@ -260,7 +260,7 @@
       }
       const found = r.data.items.find(o => o.orderNumber === number);
       out.innerHTML = found
-        ? `<div class="form-card"><h2>${e(found.orderNumber)}</h2><p>${UL.orderStatusLabel(found)}</p><a class="btn btn-primary" href="#/order/${encodeURIComponent(found.id)}">View order details</a></div>`
+        ? `<div class="form-card"><h2>${e(found.orderNumber)}</h2><p>${UL.orderStatusLabel(found)}</p>${UL.trackingSummary(found)}<a class="btn btn-primary" href="#/order/${encodeURIComponent(found.id)}">View order details</a></div>`
         : UL.parts.state({ emoji: '🔎', title: 'No order with that number on your account', text: 'Check the number and the account you used to order.' });
     } finally {
       input.readOnly = false;

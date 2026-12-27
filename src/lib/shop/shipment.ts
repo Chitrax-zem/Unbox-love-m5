@@ -16,3 +16,16 @@ export function shipmentInfo(value?: Shipment | null) {
       typeof value.waybill !== 'string' || !waybillPattern.test(value.waybill)) return null;
   return { carrier: value.carrier, waybill: value.waybill, url: sites[value.carrier] };
 }
+
+// A reminder to check the courier, never a promised delivery date.
+export function transitNote(order: {
+  status: string; history: {status: string; at: string}[];
+}, now = Date.now()) {
+  if (order.status !== 'shipped') return '';
+  const event = [...order.history].reverse().find(h => h.status === 'shipped');
+  const days = event && Math.floor((now - Date.parse(event.at)) / 86400000);
+  if (days === undefined || !Number.isFinite(days) || days < 0) return '';
+  const age = days === 0 ? 'Dispatched less than a day ago' :
+    days + (days === 1 ? ' day' : ' days') + ' since dispatch';
+  return days >= 7 ? age + ' · Check with courier' : age;
+}

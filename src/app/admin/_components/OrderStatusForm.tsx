@@ -12,6 +12,7 @@ const label = (s: string) => s.replace(/_/g, ' ');
 
 export function OrderStatusForm({ items, instructions, csrfToken, orderId, number, current, allowed }: Props) {
   const router = useRouter();
+  const [verified, setVerified] = useState(false);
   const [next, setNext] = useState('');
   const [carrier, setCarrier] = useState<Shipment['carrier'] | ''>('');
   const [waybill, setWaybill] = useState('');
@@ -31,6 +32,9 @@ export function OrderStatusForm({ items, instructions, csrfToken, orderId, numbe
   const shipping = next === 'shipped';
   const shipment = shipping && carrier ? { carrier, waybill: waybill.trim() } : undefined;
 
+  const acknowledgement = next === 'delivered' ? 'I confirmed delivery with the courier or recipient.' :
+    shipping && !shipment ? 'I understand the customer will receive no tracking number.' : '';
+
   function check(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (shipping && (carrier || waybill.trim()) && !shipmentInfo(shipment)) {
@@ -42,11 +46,12 @@ export function OrderStatusForm({ items, instructions, csrfToken, orderId, numbe
       return;
     }
     setError('');
+    if (acknowledgement && !verified) return;
     if (!locked && allowed.includes(next)) setReview(true);
   }
 
   async function save() {
-    if ((shipping && !packed) || locked || !review || !allowed.includes(next)) return;
+    if ((acknowledgement && !verified) || (shipping && !packed) || locked || !review || !allowed.includes(next)) return;
     setBusy(true);
     const res = await adminFetch<unknown>(csrfToken, 'PATCH', `/api/admin/orders/${orderId}`, { status: next, note: note.trim(), shipment });
     setBusy(false);
@@ -72,7 +77,7 @@ export function OrderStatusForm({ items, instructions, csrfToken, orderId, numbe
           setChecked(old => old.includes(index) ? old.filter(i => i !== index) : [...old, index]);
         }} />}
       <label className="adm-field"><span>New status</span>
-        <select name="status" value={next} onChange={e => { setError(''); setNext(e.target.value); }} disabled={locked} required>
+        <select name="status" value={next} onChange={e => { setError(''); setVerified(false); setNext(e.target.value); }} disabled={locked} required>
           <option value="">Choose a status</option>
           {allowed.map(s => <option key={s} value={s}>{label(s)}</option>)}
         </select>
@@ -81,7 +86,7 @@ export function OrderStatusForm({ items, instructions, csrfToken, orderId, numbe
       {shipping && (
         <>
           <label className="adm-field"><span>Courier (optional)</span>
-            <select name="carrier" value={carrier} disabled={locked} onChange={e => setCarrier(e.target.value as typeof carrier)}>
+            <select name="carrier" value={carrier} disabled={locked} onChange={e => { setVerified(false); setCarrier(e.target.value as typeof carrier); }}>
               <option value="">No tracking details</option>
               {carriers.map(c => <option key={c}>{c}</option>)}
             </select>
@@ -93,12 +98,15 @@ export function OrderStatusForm({ items, instructions, csrfToken, orderId, numbe
           </label>
         </>
       )}
+      {acknowledgement && <label className="adm-alert">
+        <input type="checkbox" checked={verified} disabled={locked} onChange={e => setVerified(e.target.checked)} /> {acknowledgement}
+      </label>}
       <label className="adm-field"><span>Internal note (optional)</span>
         <input name="note" maxLength={200} disabled={locked} value={note} onChange={e => setNote(e.target.value)} />
       </label>
       {error && <p className="adm-alert adm-alert--error" role="alert">{error}</p>}
       {stale ? <button className="adm-btn adm-btn--ghost" type="button" onClick={() => window.location.reload()}>Reload order</button> :
-        <button className="adm-btn adm-btn--primary" type="submit" disabled={locked || !next}>{busy || refreshing ? 'Saving…' : 'Review change'}</button>}
+        <button className="adm-btn adm-btn--primary" type="submit" disabled={locked || !next || (!!acknowledgement && !verified)}>{busy || refreshing ? 'Saving…' : 'Review change'}</button>}
       <ConfirmDialog open={review} title={cancelling ? 'Cancel this order?' : 'Review status change'}
         confirmLabel={cancelling ? 'Cancel ' + number : 'Save status'} danger={cancelling} busy={busy}
         onCancel={() => setReview(false)} onConfirm={save}>

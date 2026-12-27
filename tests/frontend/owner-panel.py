@@ -264,6 +264,8 @@ def check(browser, bundle, width, height):
     assert all(part in slip for part in ['UL-ABCD1234', '2 ×', 'Kraft', 'plain outer packaging'])
     assert all(part not in slip for part in ['₹', '@', '0000000000', 'ढेर सारा प्यार'])
     p.select_option('select[name=status]', 'shipped')
+    expect(p.get_by_text('Review change')).to_be_disabled()
+    p.get_by_label('I understand the customer').check()
     p.get_by_text('Review change').click()
     expect(p.locator('.adm-form [role=alert]')).to_contain_text('Check every item')
     expect(p.locator('dialog[open]')).to_have_count(0)
@@ -286,6 +288,17 @@ def check(browser, bundle, width, height):
     assert len(writes) == 4 and writes[-1] == ('/api/admin/orders/one', {
         'status': 'shipped', 'note': '', 'shipment': {'carrier': 'Delhivery', 'waybill': '1234567890'}})
     assert not errors, errors
+    visit('/orders/one?transit')
+    expect(p.get_by_text('8 days since dispatch', exact=False)).to_be_visible()
+    expect(p.get_by_role('link', name='Open courier tracking')).to_have_attribute('href', 'https://www.delhivery.com/tracking')
+    p.select_option('select[name=status]', 'delivered')
+    expect(p.get_by_text('Review change')).to_be_disabled()
+    p.get_by_label('I confirmed delivery').check()
+    p.get_by_text('Review change').click()
+    expect(p.locator('dialog[open]')).to_contain_text('delivered')
+    p.locator('dialog[open]').get_by_role('button', name='Cancel', exact=True).click()
+    assert len(writes) == 4
+    fits()
     visit('/coupons')
     expect(p.locator('article')).to_contain_text('₹2,700')
     p.get_by_text('Pause', exact=True).click()
