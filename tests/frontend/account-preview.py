@@ -46,7 +46,9 @@ def check(browser, width, height):
     fail_history = True
     fail_saved = False
 
+    ticket = None
     def fixture(route):
+        nonlocal ticket
         req = route.request
         url = urlsplit(req.url)
         if url.hostname != 'local.test':
@@ -54,6 +56,12 @@ def check(browser, width, height):
         path = url.path
         if not path.startswith('/api/'):
             return route.fulfill(path=PREVIEW / path.lstrip('/'))
+        if path == '/api/support':
+            if req.method == 'POST':
+                assert req.post_data_json == dict(orderId='0',topic='Delivery',message='Parcel missing',version=0)
+                ticket = dict(version=1,topic='Delivery',status='Open',entries=[
+                    dict(by='Customer',label='Delivery',message='<b>Parcel missing</b>',at=created)])
+            return route.fulfill(json=dict(ticket=ticket))
         if req.method != 'GET':
             writes.append((req.method, path))
             if req.method == 'DELETE' and path.startswith('/api/favourites/'):
@@ -115,6 +123,16 @@ def check(browser, width, height):
     expect(page.locator('.shipment-card')).to_contain_text('1234567890')
     expect(page.locator('.order-progress')).not_to_contain_text('Delivered')
     fits()
+    page.click('[data-open-support]')
+    page.select_option('[data-support] select','Delivery')
+    page.fill('[data-support] textarea','Parcel missing')
+    page.click('[data-support] [type=submit]')
+    expect(page.locator('[data-thread]')).to_contain_text('<b>Parcel missing</b>')
+    expect(page.locator('[data-thread] b')).to_have_count(0)
+    fits()
+    page.click('[data-action=refresh-order]')
+    page.click('[data-open-support]')
+    expect(page.locator('[data-thread]')).to_contain_text('Delivery · Open')
     orders[0] = order(0, 'delivered')
     page.click('[data-action=refresh-order]')
     expect(page.locator('.order-progress [aria-current=step]')).to_contain_text('Delivered')
@@ -184,6 +202,9 @@ def check(browser, width, height):
     user = None
     page.reload()
     expect(page.locator('#app')).to_contain_text('Log in to see your account')
+    go('#/contact')
+    expect(page.get_by_role('link', name='Open my orders')).to_have_attribute('href', '#/account')
+    fits()
     assert writes == [('DELETE', '/api/favourites/2')] and not errors, (writes, errors)
     page.close()
     print(f'PASS customer account {width}x{height}', flush=True)

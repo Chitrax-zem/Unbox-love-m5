@@ -175,6 +175,80 @@
 
   UL.trackingSummary = o => progress(o) + shipmentCard(o) + deliveryHelp(o);
 
+  function supportBox(o) {
+    const topics = ['Delivery', 'Damaged item', 'Return', 'Refund', 'Other'];
+    if (['confirmed','processing'].includes(o.status)) topics.unshift('Cancellation');
+    return `<details class="form-card" data-support style="margin-block:1rem;min-width:0;overflow-wrap:anywhere">
+      <summary style="cursor:pointer"><strong>Order support · Requests and replies</strong></summary>
+      <p>Ask about ${e(o.orderNumber)}. The store reviews each request. Sending a message won’t cancel an order or issue a refund.</p>
+      <div data-thread></div>
+      <p role="status" data-feedback></p>
+      <button class="link-btn" type="button" data-reload>Refresh replies</button>
+      <form>
+        <label class="field">What do you need help with?
+          <select name="topic" required style="width:100%;padding:.7rem">
+            <option value="">Choose a reason</option>
+            ${topics.map(t => '<option>' + t + '</option>').join('')}
+          </select>
+        </label>
+        <label class="field">Message for the store
+          <textarea name="message" rows="4" minlength="5" maxlength="700" required style="width:100%;padding:.7rem"></textarea>
+        </label>
+        <p class="hint">Include the item and what happened. Keep photos of any damage. Leave out passwords, OTPs and bank details.</p>
+        <button type="submit" disabled class="btn btn-primary btn-block">Send request</button>
+      </form>
+    </details>`;
+  }
+
+  function mountSupport(root, orderId, userId) {
+    const box = root.querySelector('[data-support]');
+    if (!box) return;
+    root.querySelector('[data-open-support]').onclick = () => {
+      box.open = true;
+      box.querySelector('summary').focus();
+      box.scrollIntoView({block:'center'});
+    };
+    const form = box.querySelector('form');
+    const send = form.querySelector('button');
+    const refresh = box.querySelector('[data-reload]');
+    const feedback = box.querySelector('[data-feedback]');
+    let version, busy = false;
+    async function run(write) {
+      if (busy || (write && version === undefined) || UL.auth.user()?.id !== userId) return;
+      const topic = form.elements.topic;
+      const message = form.elements.message;
+      if (write && message.value.trim().length < 5) {
+        feedback.textContent = 'Please add at least five characters.';
+        return;
+      }
+      busy = send.disabled = refresh.disabled = true;
+      message.readOnly = topic.disabled = write;
+      feedback.textContent = write ? 'Sending…' : 'Loading replies…';
+      const result = write
+        ? await UL.net.post('/api/support', {orderId, version, topic:topic.value, message:message.value.trim()})
+        : await UL.net.get('/api/support?orderId=' + encodeURIComponent(orderId));
+      if (!box.isConnected || UL.auth.user()?.id !== userId) return;
+      busy = refresh.disabled = message.readOnly = topic.disabled = false;
+      if (!result.ok || !result.data || (write && !result.data.ticket)) {
+        version = undefined;
+        feedback.textContent = (result.error?.message || 'Could not confirm the request.') + ' Refresh replies before sending again.';
+        return;
+      }
+      const t = result.data.ticket;
+      version = t?.version || 0;
+      box.querySelector('[data-thread]').innerHTML = t ? `<h3>${e(t.topic)} · ${e(t.status)}</h3>` +
+        t.entries.map(m => `<p style="white-space:pre-wrap"><strong>${e(m.by)} · ${e(m.label)}</strong> · ${when(m.at)}<br>${e(m.message)}</p>`).join('') : '';
+      if (write) message.value = '';
+      if (!topic.value && t) topic.value = t.topic;
+      send.disabled = false;
+      send.textContent = t ? 'Send follow-up' : 'Send request';
+      feedback.textContent = write ? 'Message saved. Check here for replies.' : t ? 'Sending a follow-up reopens the request.' : 'No requests yet.';
+    }
+    box.addEventListener('toggle', () => { if (box.open) run(false); });
+    refresh.onclick = () => run(false);
+    form.onsubmit = ev => { ev.preventDefault(); run(true); };
+  }
+
   function orderRow(o, page) {
     const update = orderUpdate(o);
     const first = o.items[0];
@@ -272,6 +346,7 @@
         </div>
         <div id="stock-alerts"></div>
         <div class="customer-heading"><h2>Order history</h2><a href="#/track">Find by number</a></div>
+        <p class="hint">Open an order and choose Get help to send a request or read store replies.</p>
         <div id="my-orders" aria-live="polite" aria-busy="true"><p>Loading your orders…</p></div>
       </div>`,
       mount(root) {
@@ -305,6 +380,7 @@
       : o.status === 'pending_payment' ? 'Payment is awaiting an update. Refresh the status before trying again.'
       : o.status === 'expired' ? 'The payment window closed. Check availability in the shop to order again.' : '';
     return {
+      mount: root => mountSupport(root, o.id, userId),
       title: `${o.orderNumber} — Unbox Love`,
       html: `<div class="page-head"><div class="container">
         <nav class="crumbs"><a href="${back}">← Order history</a></nav>
@@ -319,12 +395,13 @@
         <div class="order-tools">
           <button class="link-btn" type="button" data-action="copy-number" data-number="${e(o.orderNumber)}" aria-label="Copy number for this order">Copy number</button>
           <button class="link-btn" type="button" data-action="refresh-order">Refresh status</button>
-          <a href="#/contact">Help</a>
+          <button class="link-btn" type="button" data-open-support>Get help</button>
         </div>
         <div class="checkout-layout">
         <div class="order-items">
           ${shipmentCard(o)}
           ${deliveryHelp(o)}
+          ${supportBox(o)}
           ${progress(o)}
           <h2>Gifts in this order</h2>
           <div class="cart-lines">${o.items.map((i) => `<div class="line"><div class="line-img">${UL.artFor({ images: [i.image], name: i.name }, null, 'thumb')}</div><div><h3>${e(i.name)}</h3><div class="meta">${UL.formatINR(i.unitPricePaise)} × ${i.quantity}</div></div><div class="line-side"><div class="line-total">${UL.formatINR(i.lineTotalPaise)}</div></div></div>`).join('')}</div>
@@ -396,13 +473,21 @@
     const wa = UL.whatsappUrl('Hi Unbox Love!');
     return {
       title: 'Contact — Unbox Love',
-      html: `<div class="page-head"><div class="container"><h1>Say hello</h1><p>We love hearing from you.</p></div></div>
+      html: `<div class="page-head"><div class="container"><h1>Customer support</h1><p>Get help with an order or ask about a gift.</p></div></div>
       <div class="container static">
+        <section class="note-box">
+          <h2>Orders and returns</h2>
+          <p>Sign in with the account you used at checkout. Open your order and select <strong>Get help</strong> to request a cancellation, return or refund, report damage or read replies.</p>
+          <a class="btn btn-primary" href="#/account">Open my orders</a>
+          <p><a href="#/track">Track a parcel</a> · <a href="#/policy/refunds">Returns and refund policy</a></p>
+        </section>
+        <h2>Other enquiries</h2>
         <ul class="info-list">
-          <li>${UL.icon('insta')}<span><strong>Instagram:</strong> <a href="${e(UL.config.brand.instagramUrl)}" target="_blank" rel="noopener noreferrer">@${e(UL.config.brand.instagramHandle)}</a> — DMs are open.</span></li>
+          <li><a href="${e(UL.config.brand.instagramUrl)}" target="_blank" rel="noopener noreferrer">Instagram · @${e(UL.config.brand.instagramHandle)}</a></li>
+          ${wa ? row('WhatsApp', '+' + c.whatsappNumber, wa) : ''}
+          ${c.email ? row('Email', c.email, 'mailto:' + c.email) : ''}
+          ${c.phone ? row('Phone', c.phone, 'tel:' + c.phone) : ''}
         </ul>
-        <ul>${row('WhatsApp', wa ? '+' + c.whatsappNumber : '', wa)}${row('Email', c.email, c.email && 'mailto:' + c.email)}${row('Phone', c.phone, c.phone && 'tel:' + c.phone)}</ul>
-        <p class="hint">Contact details are configured in <code>js/config.js</code> (later: site settings in the admin). Nothing has been invented here.</p>
         <a class="btn btn-primary" href="#/customize">Send a customisation enquiry</a>
       </div>`,
     };

@@ -20,6 +20,13 @@ def check(browser, bundle, width, height):
         path = req.url.split('owner.test')[1]
         if path.startswith('/api/admin/stock-watch?ids='):
             return r.fulfill(json={'items': []})
+        if path.startswith('/api/admin/support?'):
+            return r.fulfill(json={'items':[dict(number='UL-ABCD1234',orderId='one',version=1,topic='Refund',
+                entries=[dict(by='Customer',label='Refund',message='Please review',at='2026-01-01T00:00:00Z')])], 'more':False})
+        if path == '/api/admin/support':
+            assert req.headers['x-csrf-token'] == 'test-only'
+            assert req.post_data_json == dict(orderId='one',version=1,message='Checking this',status='Reviewing')
+            return r.fulfill(json={})
         if path == '/api/admin/coupons':
             assert req.method == 'POST' and req.headers['x-csrf-token'] == 'test-only'
             writes.append((path, req.post_data_json))
@@ -192,6 +199,13 @@ def check(browser, bundle, width, height):
     expect(photos).to_have_count(8)
     fits()
     visit('/orders?q=abcd1234')
+    p.get_by_text('Customer support', exact=True).click()
+    p.get_by_text('UL-ABCD1234 · Refund', exact=True).click()
+    p.get_by_label('Customer-visible reply').fill('Checking this')
+    fits()
+    p.get_by_text('Save reply').click()
+    expect(p.get_by_text('Reply saved.', exact=False)).to_be_visible()
+    p.get_by_text('Customer support', exact=True).click()
     assert p.evaluate('window.orderSearch') == 'UL-ABCD1234'
     expect(p.get_by_role('link', name='Paid · In preparation')).to_have_attribute('href', '/admin/orders?status=processing&paymentStatus=paid')
     p.click('.adm-lookup summary')
