@@ -733,6 +733,7 @@
         <div class="pdp-price"><span>${UL.formatINR(p.pricePaise)}</span>${p.comparePricePaise ? `<span class="compare">${UL.formatINR(p.comparePricePaise)}</span>` : ''}</div>
         <p><span class="stock ${sold ? 'out' : low ? 'low' : ''}">${sold ? 'Sold out' : low ? `Only ${p.stock} left` : 'In stock'}</span> </p>
         ${(p.variants || []).length ? `<div class="note-box"><strong>Options:</strong> ${(p.variants || []).map((v) => `${e(v.label)}: ${v.options.map(e).join(', ')}`).join(' · ')}<br><small>Choosing an option isn’t recorded by online orders yet — message us on Instagram to confirm yours before you pay.</small></div>` : ''}
+        ${sold ? (UL.auth.user() ? '<div id="watch-gift"></div>' : '<p><a href="#/login">Log in</a> to watch for a restock in My Account.</p>') : ''}
         <div class="buy-row gift-controls">
           ${sold ? '<button class="btn btn-ghost" type="button" disabled>Sold out</button>' : `
           <div class="qty" role="group" aria-label="Quantity">
@@ -833,6 +834,11 @@
         root.querySelector('#crumb-name').textContent = p.name;
         box.innerHTML = `<div class="pdp">${pdpHTML(p)}</div>`;
         UL.discovery.attachGallery(box, p);
+        const watch = box.querySelector('#watch-gift');
+        const customer = UL.auth.user();
+        if (watch && customer?.role === 'customer') {
+          import('./stock-alerts.js').then(m => m.offer(watch,p._id,customer.id)).catch(() => { watch.textContent = 'Stock alerts unavailable.'; });
+        }
         const reviews = root.querySelector('#reviews');
         if (/^[a-f0-9]{24}$/.test(p._id)) {
           import('./reviews.js').then(m => m.detail(reviews,p._id)).catch(() => { reviews.textContent = 'Reviews unavailable.'; });

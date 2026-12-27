@@ -1,0 +1,6 @@
+import { getAuthDeps } from '@/server/auth';
+import { handleStock } from '@/server/shop/stock-alerts';
+
+export function GET(request: Request) {
+  return handleStock(request, getAuthDeps, true);
+}

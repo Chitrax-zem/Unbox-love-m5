@@ -373,7 +373,7 @@ export const mongoShopRepo: ShopRepo = {
 
         for (const it of d.items) {
 
-          const r = await Product.updateOne({ _id: oid(it.productId), stock: { $gte: it.quantity }, status: "published", pricePaise: it.unitPricePaise, $or: [{ variants: { $exists: false } }, { variants: { $size: 0 } }] }, { $inc: { stock: -it.quantity } }, { session });
+          const r = await Product.updateOne({ _id: oid(it.productId), stock: { $gte: it.quantity }, status: "published", pricePaise: it.unitPricePaise, $or: [{ variants: { $exists: false } }, { variants: { $size: 0 } }] }, { $inc: { stock: -it.quantity }, $push: { stockLog: { $each: [{ at: new Date(), reason: 'Checkout reservation', delta: -it.quantity }], $slice: -20 } } }, { session });
 
           if (r.modifiedCount !== 1) throw new Rollback<ReserveResult>({ kind: 'insufficient', productId: it.productId }); // rolls back earlier deductions too
 
@@ -625,7 +625,7 @@ export const mongoShopRepo: ShopRepo = {
 
         for (const it of claimed.items as Lean[]) {
 
-          const r = await Product.updateOne({ _id: it.productId, stock: { $gte: it.quantity } }, { $inc: { stock: -it.quantity } }, { session });
+          const r = await Product.updateOne({ _id: it.productId, stock: { $gte: it.quantity } }, { $inc: { stock: -it.quantity }, $push: { stockLog: { $each: [{ at: new Date(), reason: 'Payment reconciliation', delta: -it.quantity }], $slice: -20 } } }, { session });
 
           if (r.modifiedCount !== 1) throw new Rollback<Lean | null>(null); // not enough stock any more: undo the claim and the deductions
 
@@ -901,7 +901,7 @@ export const mongoShopRepo: ShopRepo = {
 
       for (const it of claimed.items as Lean[]) {
 
-        const r = await Product.updateOne({ _id: it.productId, stock: { $lte: MAX_STOCK - it.quantity } }, { $inc: { stock: it.quantity } }, { session });
+        const r = await Product.updateOne({ _id: it.productId, stock: { $lte: MAX_STOCK - it.quantity } }, { $inc: { stock: it.quantity }, $push: { stockLog: { $each: [{ at: new Date(), reason: 'Reservation released', delta: it.quantity }], $slice: -20 } } }, { session });
 
         if (r.matchedCount !== 1 || r.modifiedCount !== 1) throw new StockRestoreError(orderId, String(it.productId));
 
@@ -1020,7 +1020,7 @@ export const mongoShopRepo: ShopRepo = {
 
       for (const it of claimed.items as Lean[]) {
 
-        const r = await Product.updateOne({ _id: it.productId, stock: { $lte: MAX_STOCK - it.quantity } }, { $inc: { stock: it.quantity } }, { session });
+        const r = await Product.updateOne({ _id: it.productId, stock: { $lte: MAX_STOCK - it.quantity } }, { $inc: { stock: it.quantity }, $push: { stockLog: { $each: [{ at: new Date(), reason: 'Restock approved', delta: it.quantity }], $slice: -20 } } }, { session });
 
         if (r.matchedCount !== 1 || r.modifiedCount !== 1) throw new StockRestoreError(orderId, String(it.productId));
 

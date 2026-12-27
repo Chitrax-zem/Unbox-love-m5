@@ -28,6 +28,7 @@ const productSchema = new Schema(
     occasions: { type: [{ type: String, enum: OCCASIONS }], default: [] },
     pricePaise: { type: Number, required: true, min: 1, max: MAX_PRICE_PAISE, validate: wholeNumber },
     comparePricePaise: { type: Number, default: null, min: 1, max: MAX_PRICE_PAISE, validate: optionalWholeNumber },
+    stockLog: { type: [new Schema({ at: Date, reason: String, delta: Number, balance: Number }, { _id: false })], default: undefined, select: false },
     stock: { type: Number, required: true, default: 0, min: 0, max: MAX_STOCK, validate: wholeNumber },
     status: { type: String, enum: PRODUCT_STATUSES, default: 'draft', required: true },
     featured: { type: Boolean, default: false },

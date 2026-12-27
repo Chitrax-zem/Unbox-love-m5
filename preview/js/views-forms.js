@@ -244,10 +244,15 @@
           <a href="#/favourites"><strong>${UL.wish.ready ? UL.wish.ids.length : '—'}</strong> My favourites</a>
           <a href="#/cart"><strong>${UL.cart.readFailed() ? '—' : UL.cart.count()}</strong> In my box</a>
         </div>
+        <div id="stock-alerts"></div>
         <div class="customer-heading"><h2>Order history</h2><a href="#/track">Find by number</a></div>
         <div id="my-orders" aria-live="polite" aria-busy="true"><p>Loading your orders…</p></div>
       </div>`,
-      mount(root) { void loadHistory(root, u.id, page); },
+      mount(root) {
+        void loadHistory(root, u.id, page);
+        const alerts = root.querySelector('#stock-alerts');
+        if (u.role === 'customer') import('./stock-alerts.js').then(m=>m.account(alerts,u.id)).catch(()=>{ alerts.textContent = 'Stock alerts unavailable.'; });
+      },
     };
   };
 

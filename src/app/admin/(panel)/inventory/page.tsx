@@ -1,3 +1,4 @@
+import { StockWatch } from '../../_components/StockWatch';
 import Link from 'next/link';
 import { LOW_STOCK_THRESHOLD } from '@/lib/catalogue/constants';
 import { listProductsWithCategories } from '@/lib/admin/service';
@@ -31,6 +32,7 @@ export default async function InventoryPage({ searchParams }: { searchParams: Se
     <>
       {header}
       <CatalogueFilters base="/admin/inventory" params={params} categories={categories} total={pagination.total} />
+      <StockWatch items={items.map(({id,name,stock}) => ({id,name,stock}))} />
 
       {params.get('stock') === 'restock' && items.length > 0 && (
         <p className="adm-hint">Lowest stock first. Quantities below show how many more units would clear each alert.</p>

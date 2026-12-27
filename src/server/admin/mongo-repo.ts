@@ -104,7 +104,11 @@ export const mongoAdminRepo: AdminRepo = {
   },
 
   async setStock(id, stock, expectedStock) {
-    const doc = await Product.findOneAndUpdate({ _id: toObjectId(id), ...(expectedStock === undefined ? {} : { stock: expectedStock }) }, { $set: { stock } }, { returnDocument: 'after', runValidators: true }).lean();
+    const doc = await Product.findOneAndUpdate({ _id: toObjectId(id), ...(expectedStock === undefined ? {} : { stock: expectedStock }) }, {
+      $set: { stock },
+      $push: { stockLog: { $each: [{ at: new Date(), reason: 'Owner adjustment', balance: stock,
+        delta: expectedStock === undefined ? undefined : stock - expectedStock }], $slice: -20 } },
+    }, { returnDocument: 'after', runValidators: true }).lean();
     return doc ? storedProduct(doc as Lean) : null;
   },
 
