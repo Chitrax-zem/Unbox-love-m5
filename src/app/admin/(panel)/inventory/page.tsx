@@ -1,3 +1,5 @@
+import { Product } from '@/server/models/product';
+import { formatPaise } from '@/lib/admin/rupees';
 import { StockWatch } from '../../_components/StockWatch';
 import Link from 'next/link';
 import { LOW_STOCK_THRESHOLD } from '@/lib/catalogue/constants';
@@ -26,13 +28,30 @@ export default async function InventoryPage({ searchParams }: { searchParams: Se
   const header = <PageHeader title="Inventory" subtitle={`Low stock means 1–${LOW_STOCK_THRESHOLD} units. Enter available units only. Leave out stock reserved for orders.`} />;
   if (!res.ok) return (<>{header}<div className="adm-alert adm-alert--error" role="alert">{res.message} <Link href="/admin/inventory">Clear filters</Link></div></>);
   const { items, pagination, categories } = res.data;
+  const values = await Product.aggregate<{_id:string; units:number; value:number}>([
+    { $match: { status: { $in: ['published','draft'] } } },
+    { $group: { _id:'$status', units:{$sum:'$stock'}, value:{$sum:{$multiply:['$stock','$pricePaise']}} } },
+  ]).option({maxTimeMS:3000}).catch(()=>null);
   const filtered = ['q', 'category', 'status', 'stock'].some((k) => params.get(k));
 
   return (
     <>
       {header}
+      <section className="adm-card" aria-label="Retail stock value" style={{padding:16,marginBlock:16}}>
+        <h2>Available stock at retail prices</h2>
+        {values ? <div className="adm-insight-grid">
+          {['published','draft'].map(status=>{
+            const row = values.find(v=>v._id===status);
+            return <div key={status} style={{overflowWrap:'anywhere'}}>
+              <strong>{status==='published'?'Published':'Drafts'} · {formatPaise(row?.value ?? 0)}</strong>
+              <div>{row?.units ?? 0} units</div>
+            </div>;
+          })}
+        </div> : <p>Stock value unavailable. Reload to retry.</p>}
+        <p className="adm-hint">All pages at page load, before discounts. Filters apply only below. Archived gifts are excluded.</p>
+      </section>
       <CatalogueFilters base="/admin/inventory" params={params} categories={categories} total={pagination.total} />
-      <StockWatch items={items.map(({id,name,stock}) => ({id,name,stock}))} />
+      <StockWatch items={items.map(({id,name,stock,sku,status,pricePaise}) => ({id,name,stock,sku,status,pricePaise}))} />
 
       {params.get('stock') === 'restock' && items.length > 0 && (
         <p className="adm-hint">Lowest stock first. Quantities below show how many more units would clear each alert.</p>

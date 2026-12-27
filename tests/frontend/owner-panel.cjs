@@ -62,6 +62,10 @@ export const listAllOrders = async (_, filters) => {
 };
 export const Product = {
   aggregate(pipeline) {
+    if (pipeline[1].$group) {
+      window.valueQuery = pipeline;
+      return {option:async()=>[{_id:'published',units:4,value:439600},{_id:'draft',units:1,value:7500}]};
+    }
     window.quietQuery = pipeline;
     return {option:async()=>params.has('empty') ? [] : [{name:'Quiet hamper',stock:11,sku:'Q-1'}]};
   },

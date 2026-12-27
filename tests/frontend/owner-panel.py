@@ -19,7 +19,7 @@ def check(browser, bundle, width, height):
         assert req.url.startswith('https://owner.test/')
         path = req.url.split('owner.test')[1]
         if path.startswith('/api/admin/stock-watch?ids='):
-            return r.fulfill(json={'items': []})
+            return r.fulfill(json={'items': [dict(id=k,stock=2,watching=n,log=[]) for k,n in [('one',6),('two',0)]]})
         if path.startswith('/api/admin/support?'):
             return r.fulfill(json={'items':[dict(number='UL-ABCD1234',orderId='one',version=1,topic='Refund',
                 entries=[dict(by='Customer',label='Refund',message='Please review',at='2026-01-01T00:00:00Z')])], 'more':False})
@@ -164,6 +164,17 @@ def check(browser, bundle, width, height):
     p.click('.adm-stat--warn')
     expect(p.locator('select[name=stock]')).to_have_value('low')
     expect(p.locator('select[name=status]')).to_have_value('active')
+    fits()
+    values = p.locator('[aria-label="Retail stock value"]')
+    expect(values).to_contain_text('Published · ₹4,396')
+    expect(values).to_contain_text('Drafts · ₹75')
+    assert p.evaluate('window.valueQuery[0].$match.status.$in') == ['published','draft']
+    p.get_by_text('Restock plan', exact=False).click()
+    expect(p.get_by_text('2 available · 6 watching · Suggested +4')).to_be_visible()
+    with p.expect_download() as restock:
+        p.get_by_role('button',name='Download restock CSV').click()
+    plan = Path(restock.value.path()).read_text().splitlines()
+    assert len(plan)==3 and plan[1].endswith(',2,6,4,1099.00') and plan[2].endswith(',2,0,2,1099.00')
     fits()
     stepper = p.locator('.adm-stepper').first
     stepper.locator('button').last.click()
