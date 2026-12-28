@@ -214,7 +214,7 @@
 
   // Match the square, centre-cropped photo slots in styles.css. Share widths
   // across views so a category and a product can reuse the same download.
-  const grid = '(max-width: 640px) calc(50vw - 1.6rem), (max-width: 1020px) calc(33.34vw - 1.6rem), ';
+  const grid = '(max-width: 18.5rem) calc(100vw - 2.5rem), (max-width: 640px) calc(50vw - 1.6rem), (max-width: 1020px) calc(33.34vw - 1.6rem), ';
   const slots = {
     card:     [grid + 'min(276px, calc(25vw - 1.6rem))', [192, 320, 384, 640, 960]],
     category: [grid + 'min(222px, calc(20vw - 1.3rem))', [192, 320, 384, 640, 960]],
@@ -232,7 +232,8 @@
     const [sizes, widths] = slots[slot];
     const candidates = widths.map(w =>
       `${match[1]}c_lfill,g_center,h_${w},w_${w}/f_auto/q_auto/${match[2]} ${w}w`);
-    return ` sizes="${slot === 'detail' ? '' : 'auto, '}${sizes}" srcset="${UL.esc(candidates.join(', '))}"`;
+    // Explicit slot sizes avoid a resize loop when a lazy derivative fails.
+    return ` sizes="${sizes}" srcset="${UL.esc(candidates.join(', '))}"`;
   }
 
   // A failed derivative gets one retry using the untouched src. Capture

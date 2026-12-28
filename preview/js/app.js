@@ -519,6 +519,11 @@
       if (mobileNav.classList.contains('open')) return closeMobileNav();
       const { path, query } = parseHash();
       markNav(path, query);
+      // A tall announcement or enlarged preview notice can leave no room for links.
+      const header = document.getElementById('header');
+      if (window.innerHeight - header.getBoundingClientRect().bottom < 160) {
+        header.scrollIntoView({ block: 'start', behavior: 'instant' });
+      }
       mobileNav.classList.add('open');
       mobileNav.scrollTop = 0;
       burger.setAttribute('aria-expanded', 'true');

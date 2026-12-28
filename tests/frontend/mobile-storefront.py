@@ -58,6 +58,33 @@ def check(browser, width, height):
     page.wait_for_selector(".card-title")
     fits()
     y = page.locator(".card").first.bounding_box()["y"]
+    # Text-only scaling must preserve names, actions and keyboard access.
+    for scale in (150, 200):
+        style = page.add_style_tag(content=f"html {{ font-size: {scale}% !important }}")
+        fits()
+        assert page.get_by_role("link", name="Unbox Love", exact=False).first.is_visible()
+        assert page.evaluate("""() => {
+            const name = document.querySelector('.logo-name').getBoundingClientRect();
+            const actions = document.querySelector('.header-actions').getBoundingClientRect();
+            return name.right <= actions.left + 1 && actions.right <= innerWidth + 1;
+        }"""), (width, scale, "brand overlaps controls")
+        if width <= 390:
+            assert page.locator(".card").first.bounding_box()["width"] > width / 2
+            assert page.locator(".toolbar select").first.bounding_box()["width"] > width / 2
+        if mobile:
+            assert page.evaluate("""() => [...document.querySelectorAll('footer a, .header-actions .icon-btn')]
+                .every(a => !a.offsetWidth || (a.offsetHeight >= 44 && a.offsetWidth >= 44))""")
+            page.locator("#burger").focus()
+            page.keyboard.press("Enter")
+            nav = page.locator("#mobile-nav")
+            assert nav.bounding_box()["height"] >= 150
+            page.keyboard.press("Tab")
+            assert nav.locator("a:focus").count() == 1
+            page.keyboard.press("Escape")
+            assert page.locator("#burger:focus").count() == 1
+            assert nav.is_hidden()
+        style.evaluate("el => el.remove()")
+        page.evaluate("window.scrollTo(0, 0)")
     if mobile:
         if height > width:
             assert y < height
@@ -142,6 +169,13 @@ def check(browser, width, height):
     assert page.locator("#f-phone:focus").count() == 1
     page.click('form[data-form="checkout"] button[type="submit"]')
     page.wait_for_selector("#f-phone:focus")
+    if width <= 390:
+        page.add_style_tag(content="html {font-size: 200% !important}")
+        for destination, ready in [("", "#cats-h"), ("customize", "form[data-form=enquiry]"),
+                                   ("contact", ".info-list"), ("policy/refunds", ".policy-meta")]:
+            page.goto("https://local.test/index.html?nosplash#/" + destination)
+            page.wait_for_selector(ready)
+            fits()
     assert writes == [("PATCH", "/api/cart/items/4")] * 2, writes
     assert not errors, errors
     print(f"PASS {width}x{height}, first product at {y:.0f}px", flush=True)

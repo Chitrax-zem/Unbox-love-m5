@@ -35,7 +35,7 @@
 html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
 body {
   margin: 0; background: var(--cream); color: var(--ink);
-  font-family: var(--font-body); font-size: 16px; line-height: 1.6;
+  font-family: var(--font-body); font-size: 1rem; line-height: 1.6;
   -webkit-font-smoothing: antialiased;
 }
 body.no-scroll { overflow: hidden; }
@@ -1133,3 +1133,56 @@ html[data-gift] #splash { display: none; }
   outline: 2px solid var(--maroon); outline-offset: 2px;
 }
 .wish.on, .faq summary::after { color: var(--rose-ink); }
+
+/* Respond to enlarged text as well as screen width. */
+.site-header { container-type: inline-size; }
+.header-actions .icon-btn, .header-row .logo { min-height: 44px; min-width: 44px; }
+.header-actions .icon-btn .icon { max-width: 26px; max-height: 26px; }
+#cart-btn svg.cart-svg { max-width: 30px; max-height: 30px; }
+.badge-count { height: auto; min-height: 19px; }
+@container (max-width: 68rem) {
+  .header-row .nav { display: none; }
+  .header-row .burger { display: inline-grid; }
+}
+@media (max-width: 640px) {
+  .header-row { width: calc(100% - 24px); gap: 8px; }
+  .header-row .logo { container-type: inline-size; }
+  @container (max-width: calc(3.7rem + 32px)) {
+    .logo-mark { display: none; }
+  }
+  @container (max-width: 3.25rem) {
+    .logo-mark { display: block; }
+    /* Keep the home link's full accessible name when only the mark fits. */
+    .logo-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  }
+}
+@media (max-width: 860px), (pointer: coarse) {
+  .footer a { display: flex; align-items: center; min-height: 44px; gap: .35rem; overflow-wrap: anywhere; }
+  .footer ul { gap: 0; }
+  .footer a:focus-visible, .mobile-nav a:focus-visible { outline-offset: -3px; }
+  .footer a:focus-visible { outline-color: white; }
+}
+@media (max-width: 860px) {
+  .shop-head + .container, #results { container-type: inline-size; }
+  @container (max-width: 16rem) {
+    .toolbar, .grid-products { grid-template-columns: minmax(0, 1fr); }
+    .toolbar .search input { padding-inline: 1rem; }
+    .toolbar .search .icon { display: none; }
+    .quick-trigger { max-width: calc(100% - 1rem); }
+  }
+}
+@media (min-width: 641px) and (max-width: 1100px) {
+  .header-actions .icon-btn { width: 44px; height: 44px; padding: 0; }
+  .header-actions { gap: 2px; }
+}
+@media (max-width: 860px) {
+  #app > .section > .container, .hero, #app > .container:has(.form-card) { container-type: inline-size; }
+  .hero-grid, .section, .form-card, .footer { overflow-wrap: anywhere; }
+  .hero-art .ph-tag { max-width: 95%; white-space: normal; text-align: center; }
+  @container (max-width: 16rem) {
+    .grid-cats, .grid-occ, .insta, .hero-grid, .story { grid-template-columns: minmax(0, 1fr); }
+    .form-card, .insta, .faq details { padding-inline: 12px; }
+    .btn { max-width: 100%; padding-inline: 12px; }
+    .toolbar .search input { padding-inline: 12px; }
+  }
+}
