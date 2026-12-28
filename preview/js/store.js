@@ -53,6 +53,12 @@
   const label = c => c.slug === 'jwellery' ? 'Jewellery' : c.name;
   const catArt = (slug, name) => clone(UL.taxonomy.artFor(slug, name));
 
+  // This version of a test upload is an unrelated portrait. Allow its replacement
+  // automatically, even if the shop reuses the product or Cloudinary public ID.
+  const unrelatedUpload = '/v1793977373/unbox-love/products/zufah2xzem7h8amo6cob.jpg';
+  UL.isStorePhoto = photo => typeof photo?.url === 'string' && !!photo.url.trim() &&
+    !photo.url.split(/[?#]/)[0].trim().endsWith(unrelatedUpload);
+
   /** Maps a backend PublicProduct onto the shape the storefront views already render. */
   UL.mapProduct = (p) => {
     const stock = p.availability === 'in_stock' ? UL.config.maxQtyPerLine : p.availability === 'low_stock' && Number.isInteger(p.stockLeft) && p.stockLeft > 0 ? Math.min(p.stockLeft, UL.config.maxQtyPerLine) : 0;
@@ -62,7 +68,7 @@
       pricePaise: p.pricePaise, comparePricePaise: p.comparePricePaise || null,
       stock, // exact stock is private; the server enforces the real limit on every cart write
       status: 'published', featured: !!p.featured, isNew: !!p.isNew, customizable: !!p.customizable,
-      variants: p.variants || [], details: p.details || {}, images: p.images || [], art: catArt(p.category.slug, p.category.name),
+      variants: p.variants || [], details: p.details || {}, images: (p.images || []).filter(UL.isStorePhoto), art: catArt(p.category.slug, p.category.name),
     };
   };
 
@@ -163,7 +169,7 @@
   // A saved cover wins, including on an empty category. Otherwise use its first published photo or artwork.
   UL.categoryImages = (slug) => {
     const cover = UL.db.categories.find((c) => c.slug === slug && c.visible !== false)?.image;
-    if (cover && typeof cover.url === 'string' && /^https:\/\/res\.cloudinary\.com\//i.test(cover.url)) return [cover];
+    if (UL.isStorePhoto(cover) && /^https:\/\/res\.cloudinary\.com\//i.test(cover.url)) return [cover];
     for (const p of UL.db.products) {
       if (p.status !== 'published' || p.categorySlug !== slug) continue;
       const image = (p.images || []).find((i) => i && typeof i.url === 'string' && /^https?:\/\//i.test(i.url.trim()));
