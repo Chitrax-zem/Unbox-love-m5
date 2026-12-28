@@ -58,3 +58,19 @@ it('reports the actual order mail opt-in without claiming delivery', () => {
     assert.match(storeReadiness({ ORDER_EMAILS_ENABLED: value }).orderEmails, /^Disabled/);
   assert.match(storeReadiness({ ORDER_EMAILS_ENABLED: 'true' }).orderEmails, /^Enabled.*test inbox/);
 });
+
+it('isolates missing and malformed payment fields without echoing their contents', () => {
+  const settings = { ...sample, RAZORPAY_KEY_SECRET: 'short-private', RAZORPAY_WEBHOOK_SECRET: ' ' };
+  const result = storeReadiness(settings);
+  assert.match(result.payments, /test key secret \(invalid\), webhook secret \(missing\)/);
+  assert.doesNotMatch(result.payments, /key ID/);
+  assert.doesNotMatch(JSON.stringify(result), /short-private|OnlyFixture|fixture-only/);
+  assert.match(storeReadiness({}).payments, /test key ID \(missing\)/);
+});
+
+it('keeps expiry credentials separate from evidence of a scheduled run', () => {
+  assert.match(storeReadiness({}).expiry, /missing/);
+  assert.match(storeReadiness({ CRON_SECRET: 'short' }).expiry, /Invalid/);
+  assert.match(storeReadiness({ ...sample, NETLIFY: 'true' }).expiry, /do not run automatically/);
+  assert.match(storeReadiness(sample).expiry, /Verify scheduled runs separately/);
+});

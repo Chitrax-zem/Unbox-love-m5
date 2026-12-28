@@ -19,14 +19,26 @@ export function storeReadiness(source: Settings) {
   const preview = usesPreviewDatabase(source);
   const shipping = !fee.ok ? 'Invalid fee. Correct the setting before checkout.'
     : fee.paise === 0 ? 'Free shipping explicitly configured.' : formatPaise(fee.paise) + ' per order. Free from ' + formatPaise(FREE_SHIPPING_MIN_PAISE) + ' before discounts.';
+  const labels = {
+    RAZORPAY_KEY_ID: 'test key ID',
+    RAZORPAY_KEY_SECRET: 'test key secret',
+    RAZORPAY_WEBHOOK_SECRET: 'webhook secret',
+  };
+  const invalid = new Set(payment.problems.map(problem => problem.name));
+  const fixes = Object.entries(labels).filter(([key]) => invalid.has(key)).map(([key, label]) =>
+    label + (source[key]?.trim() ? ' (invalid)' : ' (missing)'));
   const payments = payment.config?.mode === 'test' ? 'Test settings present. Verify a sandbox payment and webhook.'
     : source.RAZORPAY_KEY_ID?.trim().startsWith('rzp_live_') ? 'Live key detected. This storefront requires test keys.'
-    : 'Test payments unavailable. Check the key pair and webhook secret.';
+    : 'Test payments unavailable. Check ' + (fixes.join(', ') || 'test settings') + '.';
+  const cron = parseCronSecret(source);
+  const expiry = !cron.ok
+    ? (source.CRON_SECRET?.trim() ? 'Invalid expiry secret. Use at least 32 characters.' : 'Expiry secret missing.')
+    : preview
+      ? 'Secret configured. Netlify schedules do not run automatically on Deploy Previews. Verify a separate trigger.'
+      : 'Secret configured. Verify scheduled runs separately.';
   return {
-    shipping, payments,
+    shipping, payments, expiry,
     orderEmails: source.ORDER_EMAILS_ENABLED === 'true' ? 'Enabled. Verify delivery in a test inbox.' : 'Disabled. Paid orders will not trigger email updates.',
     database: preview ? 'Preview database selected. Keep test records separate.' : 'Check database target before launch.',
-    expiry: parseCronSecret(source).ok ? 'Secret configured. Verify scheduled runs separately.'
-      : 'Expiry endpoint secret missing or invalid. Check stock release.',
   };
 }

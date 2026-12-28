@@ -108,6 +108,8 @@ def check(browser, bundle, width, height):
     readiness = p.get_by_text('Store readiness · Preview only', exact=True)
     readiness.click()
     expect(p.get_by_text('₹49 per order. Free from ₹599 before discounts.', exact=False)).to_be_visible()
+    expect(p.get_by_text('test key ID (missing)', exact=False)).to_be_visible()
+    expect(p.get_by_text('Expiry secret missing.', exact=False)).to_be_visible()
     expect(p.get_by_text('Disabled. Paid orders will not trigger email updates.', exact=False)).to_be_visible()
     expect(p.get_by_text('Preview database selected.', exact=False)).to_be_visible()
     fits()
