@@ -23,7 +23,7 @@
 
     contact: {
   whatsappNumber: '918737968046',
-  email: 'nmahi3460@gmail.com',
+  email: 'unboxloveofficial.in@gmail.com',
   phone: '8737968046',
 },
 
@@ -32,8 +32,8 @@
       coverage: 'Pan India',
     },
 
-    // Bump whenever the policy text changes. Shown in the checkout acknowledgement only; the backend does not store it yet.
-    policyVersion: 'draft-2',
+    // Bump whenever the policy text changes. Shared by policy pages and checkout.
+    policyVersion: '1.0',
 
     lowStockThreshold: 3,
     maxQtyPerLine: 10,

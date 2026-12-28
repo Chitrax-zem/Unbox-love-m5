@@ -1,6 +1,6 @@
 /*
  * Forms and content pages: customise enquiry, login / register / forgot-password, account,
- * order history + order detail, order tracking, about, contact and policy pages (DRAFT).
+ * order history + order detail, order tracking, about, contact and policy pages.
  * Submit handlers live in forms.js and talk to the real backend.
  */
 (function () {
@@ -495,6 +495,7 @@
           <a class="btn btn-primary" href="#/account">Open my orders</a>
           <p><a href="#/track">Track a parcel</a> · <a href="#/policy/refunds">Returns and refund policy</a></p>
         </section>
+        ${complaints()}
         <h2>Custom gifts and other enquiries</h2><p>Already sent a custom request? Include your enquiry reference when you contact us. You can share a reference photo separately.</p>
         <ul class="info-list">
           <li><a href="${e(UL.config.brand.instagramUrl)}" target="_blank" rel="noopener noreferrer">Instagram · @${e(UL.config.brand.instagramHandle)}</a></li>
@@ -507,8 +508,11 @@
     };
   };
 
-  /* ---------- POLICIES (DRAFT) ---------- */
-  const draftBanner = '<div class="draft-banner"><strong>Preview policy</strong> · Pending store approval. <a href="#/contact">Contact us</a> to confirm details before ordering.</div>';
+  /* ---------- POLICIES ---------- */
+  const supportEmail = () => `<a href="mailto:${e(UL.config.contact.email)}">${e(UL.config.contact.email)}</a>`;
+  const complaints = () => `<h2>Complaints and escalation</h2>
+    <p>Email ${supportEmail()} with your order or enquiry reference, what happened and the outcome you need. You can also email us if you cannot sign in. Never share passwords or verification codes.</p>
+    <p>We will acknowledge complaints within 48 hours and resolve them within one month of receipt.</p>`;
   const POLICIES = {
     shipping: {
       title: 'Shipping policy',
@@ -516,26 +520,36 @@
         <h2>Charges and timing</h2><p data-standard-fee role="status">Check your cart for delivery charges.</p>
         <p>Allow 1–2 days for preparation. Estimated delivery takes 5–7 working days after dispatch.</p>
         <p>Review the final delivery charge and any discounts at checkout. If you need a gift by a particular date, <a href="#/contact">check with us</a> before ordering. A requested date on a custom enquiry is an estimate until confirmed.</p>
+        <h2>Custom orders and delays</h2><p>For personalised items, confirm the preparation time with us before ordering. Delivery depends on courier coverage at your PIN code. If an estimate passes, contact us with your order number so we can check the shipment and discuss <a href="#/policy/refunds">replacement or refund options</a>.</p>
         <h2>Track your gift</h2><p><a href="#/track">Track a parcel</a> or open <a href="#/account">My orders</a> and select Get help if a delivery is late or damaged.</p>`,
     },
     refunds: {
       title: 'Cancellation, return & refund policy',
-      body: () => `<p>Policy version ${e(UL.config.policyVersion)}</p>
+      body: () => `
         <h2>Request help with an order</h2><p>Open <a href="#/account">My orders</a>, choose your order and select <strong>Get help</strong>. Choose the relevant issue and explain what happened. Check the same order for replies.</p>
-        <h2>Changes and cancellations</h2><p>You can request cancellation before dispatch or within 7 days after delivery. Select Cancellation under Get help. We review each request. A request does not automatically cancel an order or issue a refund.</p>
-        <h2>Returns</h2><p>We do not accept change-of-mind returns. This does not limit your rights under applicable law.</p>
-        <h2>Damaged, incorrect or delayed items</h2><p>Please report damage within 48 hours of delivery. Keep the order number and any photos of the item and packaging. If you can’t access your order or need to escalate a concern, <a href="#/contact">contact customer support</a>.</p>`,
+        <h2>Before dispatch</h2><p>Select Cancellation under Get help as soon as possible. For a custom gift, tell us which details you want to change. We will check whether work has started and explain the options before confirming a change or cancellation.</p>
+        <h2>After delivery</h2><p>You may request cancellation within 7 days after delivery. Tell us why and keep the item and packaging if possible. We review each request. Sending a request does not automatically cancel the order or issue a refund. We do not accept change-of-mind returns, including for personalised gifts.</p>
+        <h2>Problems with your order</h2><p>Please report damage within 48 hours of delivery and share photos if available. For missing, damaged, defective, incorrect, misdescribed or late orders, contact us even if the reporting window has passed. These timeframes do not limit your rights under applicable law.</p>
+        <p>We will check the issue and arrange a replacement or refund as appropriate. If we need an item returned because of an order problem, we will provide instructions and cover the return cost. Please contact us before sending anything back.</p>
+        <h2>Approved refunds</h2><p>We aim to initiate refunds to the original payment method within 5 working days of approval. Your bank may take additional time to show the credit. If a refund is missing, contact us with your order number.</p>
+        ${complaints()}`,
     },
     privacy: {
       title: 'Privacy policy',
       body: () => `<h2>Gift enquiries</h2><p>We save your name, phone number, email, request details and contact consent so the store owner can follow up. Leave out passwords, payment details and private information about the recipient.</p>
         <h2>Accounts and orders</h2><p>We use account details for sign-in and email verification, and save favourites and cart items for signed-in customers. Order details include the delivery address, gift message if supplied, payment status and support requests.</p>
+        <h2>How we use and share information</h2><p>We use these details to fulfil orders, provide support and protect accounts. Service providers may process the details needed for hosting, email, payments and delivery. We may also disclose information when required by law. Only share recipient details you have permission to provide.</p>
+        <p>Browser storage helps keep your session, cart and preferences available. Clearing it may sign you out. Approved reviews may be displayed publicly, so keep personal information out of reviews.</p>
+        <h2>Retention and requests</h2><p>We keep information as needed to provide services, maintain records, resolve disputes and meet legal obligations. To request access, correction or deletion, or withdraw consent for follow-up, email ${supportEmail()} from your account address. We may need to verify your identity and explain any records we must retain.</p>
         <p>For questions about your information, <a href="#/contact">contact us</a>.</p>`,
     },
     terms: {
       title: 'Terms & conditions',
       body: () => `<h2>Choosing your gift</h2><p>Review availability, quantity, price, address and delivery charges before placing an order. Check your order status before retrying an interrupted payment.</p>
         <h2>Custom gifts</h2><p>An enquiry starts a conversation. Confirm the design, price and delivery estimate with the store before ordering.</p>
+        <h2>Orders and availability</h2><p>Unbox Love lists prices in Indian rupees. Check your order summary for discounts, shipping and the final total. If we cannot fulfil an order, we will contact you and refund any amount paid for unavailable items. We will ask before substituting a gift.</p>
+        <h2>Your account</h2><p>Keep sign-in details private. Tell us promptly if you notice an unfamiliar order. Provide accurate delivery information and confirm names, spelling and design details for personalised gifts.</p>
+        <p>See our <a href="#/policy/privacy">privacy policy</a> for information about your data. These terms do not limit your rights under applicable law.</p>
         <p>Read about <a href="#/policy/shipping">delivery</a> and <a href="#/policy/refunds">cancellations, returns and refunds</a>.</p>`,
     },
   };
@@ -554,7 +568,7 @@
         if (fee && Number.isSafeInteger(threshold) && threshold > 0)
           line.textContent += ' Free delivery on item subtotals of ' + UL.formatINR(threshold) + ' or more before discounts.';
       },
-      title: `${p.title} — Unbox Love`, html: `<div class="page-head"><div class="container"><h1>${e(p.title)}</h1></div></div><div class="container static">${draftBanner}${p.body()}</div>` };
+      title: `${p.title} — Unbox Love`, html: `<div class="page-head"><div class="container"><h1>${e(p.title)}</h1></div></div><div class="container static"><p class="policy-meta">Unbox Love · Version ${e(UL.config.policyVersion)} · Updated 28 December 2026</p>${p.body()}<aside class="note-box"><strong>Need help?</strong> Email ${supportEmail()} or <a href="#/contact">see all support options</a>.</aside></div>` };
   };
 
   V.notFound = () => ({

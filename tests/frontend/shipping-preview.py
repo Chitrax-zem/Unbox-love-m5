@@ -37,6 +37,17 @@ def check(browser, width):
     for label in ['within 7 days after delivery', 'within 48 hours', 'do not accept change-of-mind returns']:
         expect(page.locator('#app')).to_contain_text(label)
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    email = 'unboxloveofficial.in@gmail.com'
+    for route in ['shipping', 'refunds', 'privacy', 'terms', 'contact']:
+        slug = route if route == 'contact' else 'policy/' + route
+        page.goto('https://local.test/index.html#/' + slug)
+        app = page.locator('#app')
+        expect(app.locator('a[href="mailto:' + email + '"]').first).to_have_text(email)
+        if route != 'contact':
+            expect(app.locator('.policy-meta')).to_contain_text('Version 1.0')
+        assert 'draft' not in app.inner_text().lower()
+        assert 'Pending store approval' not in app.inner_text()
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), route
     assert not errors, errors
     page.close()
     print('PASS shipping policy', width)
