@@ -45,6 +45,9 @@ def check(browser, width, builder=False):
             return route.fulfill(json={'items': []})
         route.fulfill(path=ROOT / url.path.lstrip('/'))
 
+    page.add_init_script('''Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText: async link => { window.hampLink = link; } }
+    })''')
     page.route('**/*', serve)
     page.goto('https://local.test/index.html#/customize')
     if builder:
@@ -93,6 +96,10 @@ def check(browser, width, builder=False):
     assert not pending
     consent.check()
     if builder:
+        page.click('.hamper-share [data-action=copy-gift]')
+        link = page.evaluate('window.hampLink')
+        assert link == 'https://local.test/index.html#/customize?box=gift-0%2Cgift-2%2Cgift-3%2Cgift-4&wrap=ribbon'
+        assert not pending
         notes.fill('X' * 1000)
         submit.click()
         expect(page.locator('#f-notes-err')).to_contain_text('Shorten')
@@ -125,6 +132,22 @@ def check(browser, width, builder=False):
     expect(page.locator('#enquiry-reference')).to_have_text(reference)
     expect(page.locator('#enq-root h2')).to_be_focused()
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    assert not errors, errors
+    if builder:
+        page.goto(link)
+        expect(page.locator('.hamper-price')).to_contain_text('₹1,009')
+        expect(page.locator('.wrap-model')).to_have_attribute('data-wrap', 'ribbon')
+        expect(page.locator('#f-notes')).to_have_value('')
+        expect(page.locator('#f-name')).to_have_value('')
+        expect(page.locator('#f-consent')).not_to_be_checked()
+        page.goto('https://local.test/index.html#/customize?box=gift-0,gift-0,gift-5,gift-6&wrap=bogus')
+        expect(page.locator('.hamper-arrival')).to_contain_text('Some choices are unavailable')
+        expect(page.locator('.hamper-price')).to_contain_text('1 of 4 gifts')
+        expect(page.locator('.wrap-model')).to_have_attribute('data-wrap', 'standard')
+        page.goto('https://local.test/index.html#/customize?box=missing&wrap=ribbon')
+        expect(page.locator('.hamper-arrival')).to_contain_text('This hamper is unavailable')
+        expect(page.locator('.hamper-share')).to_be_hidden()
+        assert len(pending) == 2
     assert not errors, errors
     print('PASS hamper enquiry' if builder else 'PASS enquiry', width)
     page.close()

@@ -10,6 +10,7 @@
   const P = UL.parts;
 
   /* ---------- CUSTOMISE ---------- */
+  const storefront = new URL('../index.html', document.currentScript.src);
   function hamperStudio() {
     return `<fieldset class="hamper-studio" aria-label="Build your hamper">
       <div class="hamper-shelf">
@@ -34,11 +35,19 @@
         <div class="hamper-row hamper-price" role="status"></div>
         <p class="hint">Illustrative preview. We’ll confirm availability, wrapping, delivery and the final price with you.</p>
         <button type="button" class="btn btn-primary" data-review>Review enquiry ↓</button>
+        <div class="hamper-share" hidden>
+          <div class="gift-share" role="group" aria-label="Share this hamper">
+            <button type="button" class="link-btn" data-action="copy-gift">Copy hamper link</button>
+            ${typeof navigator.share === 'function' ? '<button type="button" class="link-btn" data-action="share-gift">Share hamper</button>' : ''}
+            <input hidden readonly aria-label="Hamper link">
+          </div>
+          <small>Only gifts and wrapping are shared. Your notes and contact details stay private.</small>
+        </div>
       </div>
     </fieldset>`;
   }
 
-  function mountHamper(root, gifts) {
+  function mountHamper(root, gifts, query) {
     const studio = root.querySelector('.hamper-studio');
     if (!studio) return;
     const form = root.querySelector('[data-form=enquiry]');
@@ -59,6 +68,21 @@
       }
     }, true);
     const selected = new Set();
+    const share = studio.querySelector('.hamper-share');
+    if (query.box) {
+      const slugs = query.box.length <= 1000 ? query.box.split(',') : [];
+      const wrap = [...studio.querySelectorAll('[name=hamper-paper]')].find(r => r.value === query.wrap);
+      for (const slug of slugs.slice(0, 4)) {
+        const product = gifts.find(p => p.slug === slug);
+        if (product) selected.add(product);
+      }
+      if (wrap && selected.size) wrap.checked = true;
+      const notice = root.querySelector('.hamper-arrival');
+      notice.textContent = !selected.size ? 'This hamper is unavailable. Pick new gifts below.'
+        : selected.size !== slugs.length || !wrap
+          ? 'Some choices are unavailable. Review the gifts, wrapping and current prices below.'
+          : 'Someone picked these gifts for you to see. Prices reflect the current catalogue.';
+    }
     const perPage = 4;
     let page = 0;
 
@@ -91,6 +115,13 @@
     function update() {
       const items = [...selected];
       const wrap = studio.querySelector('input:checked').value;
+      // Rebuild from an allowlist. Never copy the current URL or any enquiry fields.
+      const link = new URL(storefront);
+      link.hash = '/customize?' + new URLSearchParams({ box: items.map(p => p.slug).join(','), wrap });
+      const field = share.querySelector('input');
+      field.hidden = true;
+      field.value = items.length ? link.href : '';
+      share.hidden = !items.length;
       const label = P.wraps.find(([id]) => id === wrap)[1];
       box.dataset.wrap = wrap;
       box.querySelector('.parcel-items').innerHTML = items.map(p =>
@@ -157,9 +188,10 @@
     const wa = UL.whatsappUrl('Hi Unbox Love! I would like to customise a gift.');
     return {
       title: 'Build a hamper — Unbox Love',
-      mount: root => mountHamper(root, gifts),
+      mount: root => mountHamper(root, gifts, ctx.query),
       html: `<div class="page-head"><div class="container"><nav class="crumbs"><a href="#/">Home</a> / Customise</nav><h1>Build a hamper</h1><p>${gifts.length ? 'Choose their favourites, pick a wrap and tell us who it’s for.' : 'Tell us who it’s for and what they love.'}</p></div></div>
       <div class="container" id="enq-root">
+        ${ctx.query.box ? '<p role="status" class="hamper-arrival">This hamper is unavailable. You can still send a custom enquiry.</p>' : ''}
         ${gifts.length ? hamperStudio() : '<p class="center">Have a special gift in mind? Describe it in the form below.</p>'}
         <form class="form-card" data-form="enquiry" novalidate>
           <div class="note-box">💌 <strong>Tell us what you have in mind.</strong> We’ll get back to you with ideas, pricing and a delivery estimate. Sending a request creates no order.</div>
@@ -515,6 +547,21 @@
     };
   };
 
+  // Once per order in this page session. Only the authenticated server receipt qualifies.
+  const celebrated = new Set();
+  function celebrate(root, order) {
+    const receipt = root.querySelector('.order-receipt');
+    if (!receipt || order.status !== 'confirmed' || order.paymentStatus !== 'paid' ||
+        !order.id || celebrated.has(order.id) || UL.reduceMotion()) return;
+    celebrated.add(order.id);
+    const confetti = document.createElement('span');
+    confetti.className = 'receipt-confetti';
+    confetti.setAttribute('aria-hidden', 'true');
+    for (let i = 0; i < 18; i++) confetti.append(document.createElement('i'));
+    receipt.append(confetti);
+    setTimeout(() => confetti.remove(), 1800);
+  }
+
   V.order = async (ctx) => {
     if (!UL.auth.user()) {
       return { title: 'Order — Unbox Love', html: `<div class="container auth-wrap">${P.state({ emoji: '🎀', title: 'Log in to see this order', text: 'Orders are only visible to the account that placed them.', actions: '<a class="btn btn-primary" href="#/login?next=account">Log in</a>' })}</div>` };
@@ -538,7 +585,10 @@
       : o.status === 'pending_payment' ? 'Payment is awaiting an update. Refresh the status before trying again.'
       : o.status === 'expired' ? 'The payment window closed. Check availability in the shop to order again.' : '';
     return {
-      mount: root => mountSupport(root, o.id, userId),
+      mount: root => {
+        mountSupport(root, o.id, userId);
+        celebrate(root, o);
+      },
       title: `${o.orderNumber} — Unbox Love`,
       html: `<div class="page-head"><div class="container">
         <nav class="crumbs"><a href="${back}">← Order history</a></nav>

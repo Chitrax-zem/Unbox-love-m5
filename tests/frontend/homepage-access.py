@@ -36,8 +36,9 @@ def check(browser, width):
     assert held
     held[0].fulfill(path=ROOT / 'js/views-store.js')
     page.wait_for_selector('#cats-h')
-    page.wait_for_function("document.querySelector('.hero-art img')?.naturalWidth === 880")
-    expect(page.locator('.hero-art img')).to_have_attribute('alt', '')
+    page.wait_for_function("document.querySelector('.hero-art .brand-box')?.naturalWidth === 880")
+    expect(page.locator('.hero-art .brand-box')).to_have_attribute('alt', '')
+    expect(page.locator('.hero-art .pip')).to_have_attribute('alt', '')
     expect(page.locator('.insta a')).to_have_attribute('href', 'https://www.instagram.com/_unboxlove26/')
     for label in ['temporary artwork', 'placeholder tiles', 'in the admin']:
         expect(page.locator('#app')).not_to_contain_text(label)
@@ -131,6 +132,8 @@ def check_surprises(browser, width):
     page.keyboard.press('Escape')
     expect(trigger).to_be_focused()
 
+    page.click('[data-postcard]')
+    expect(page.locator('#note-heading')).to_be_focused()
     page.fill('.stationery input', 'Rose <A>')
     expect(page.locator('.note-to')).to_have_text('Dear Rose <A>,')
     page.get_by_role('button', name='Birthday', exact=True).click()
@@ -149,7 +152,24 @@ def check_surprises(browser, width):
     page.evaluate('() => { navigator.clipboard.writeText = async () => { throw Error() } }')
     page.click('[data-copy]')
     assert words.inner_text() in page.evaluate('getSelection().toString()')
+    page.get_by_role('button', name='Write my own').click()
+    expect(page.locator('[data-save-card]')).to_be_disabled()
+    draft = 'तुम्हारे लिए ♡ <em>With love</em> ' + 'W' * 105
+    page.fill('.write-note textarea', draft)
+    expect(words).to_have_text(draft)
+    expect(words.locator('em')).to_have_count(0)
+    for paper in ['honey', 'rose', 'lilac', 'mint']:
+        page.click(f'button[data-paper="{paper}"]')
+        expect(page.locator('.note-paper')).to_have_attribute('data-paper', paper)
     page.fill('.stationery input', 'W' * 40)
+    with page.expect_download() as saved:
+        page.click('[data-save-card]')
+    card = saved.value
+    assert card.suggested_filename == 'Unbox-Love-card.png'
+    header = card.path().read_bytes()[:24]
+    assert header.startswith(b'\x89PNG') and int.from_bytes(header[16:20], 'big') == 1080
+    assert int.from_bytes(header[20:24], 'big') >= 1350
+    assert draft not in page.evaluate('JSON.stringify([localStorage,sessionStorage])')
     page.evaluate("document.documentElement.style.fontSize = '200%'")
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     page.evaluate("document.documentElement.style.fontSize = ''")
@@ -159,6 +179,16 @@ def check_surprises(browser, width):
     page.wait_for_url('**#/product/pick-0')
     expect(page.locator('.gift-pick')).to_have_count(0)
     expect(page.locator('#app h1')).to_have_text('Roses')
+    assert not errors, errors
+    if width == 390:
+        for stamp, theme in [('2027-01-01T18:29:00Z', 'lilac'), ('2027-01-01T18:30:00Z', ''),
+                             ('2027-02-13T20:00:00Z', 'rose'), ('2027-08-11T12:00:00Z', 'honey'),
+                             ('2027-10-25T12:00:00Z', 'honey'), ('2027-12-24T12:00:00Z', 'mint')]:
+            page.clock.set_fixed_time(stamp)
+            page.goto('https://local.test/index.html?nosplash#/')
+            expect(page.locator('.hero')).to_have_attribute('data-season', theme)
+            page.goto('https://local.test/index.html?nosplash#/customize')
+            page.wait_for_selector('#enq-root')
     assert not errors, errors
     print('PASS gift picker and note card', width)
     page.close()

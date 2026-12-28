@@ -205,7 +205,7 @@
     actions: '<button type="button" class="btn btn-primary" data-action="retry-cart">Try again</button>',
   });
   const emptyBox = () => P.state({
-    emoji: UL.icon('gift', 'box-sketch'), title: 'Your box is empty', text: 'Start with a favourite or explore the gift collection.',
+    emoji: pip(), title: 'Your box is empty', text: 'Start with a favourite or explore the gift collection.',
     actions: '<a class="btn btn-primary btn-sm" href="#/shop" data-action="drawer-close">Shop gifts</a><a class="btn btn-ghost btn-sm" href="#/favourites" data-action="drawer-close">My favourites</a>',
   });
 
@@ -247,10 +247,32 @@
 
   /* ---------- HOME ---------- */
   // Resolve from the storefront script even when the entry URL is a shared gift.
+  const pipURL = new URL('../pip.webp', document.currentScript.src).href;
+  const pip = () => `<img src="${e(pipURL)}" class="pip" width="420" height="420" alt="" loading="lazy" decoding="async">`;
+  const seasons = {
+    'new-year': ['lilac', 'A little sparkle for the New Year', 'Here’s to another year of making the ordinary days worth remembering. Happy New Year!'],
+    'valentines-week': ['rose', 'A little love for Valentine’s Day', 'Of all the little things I look forward to, seeing you is my favourite. Happy Valentine’s Day!'],
+    'raksha-bandhan': ['honey', 'A surprise for your sibling this Rakhi', 'For the secrets we kept, the snacks we stole and the times we stood up for each other. Happy Rakhi!'],
+    diwali: ['honey', 'A little glow for Diwali', 'May your home be full of light, your sweet box full of favourites and your table full of friends. Happy Diwali!'],
+    holi: ['lilac', 'A splash of colour for Holi', 'Thank you for bringing so much colour to my days. Happy Holi!'],
+    christmas: ['mint', 'Something cosy for Christmas', 'Wishing you a slow morning, a full stocking and your favourite people close by. Merry Christmas!'],
+  };
+  function activeSeason(now = new Date()) {
+    const calendar = UL.occasionCalendar;
+    const today = calendar.istDate(now);
+    const event = calendar.seasonal(now).find(item => item.showFrom <= today &&
+      today <= item.festivalDate && Object.hasOwn(seasons, item.slug));
+    if (!event) return null;
+    const [paper, greeting, line] = seasons[event.slug];
+    return { paper, greeting, line, label: event.name };
+  }
+
+
   const boxArt = new URL('../gift-box.webp', document.currentScript.src).href;
   P.brandArt = () => `<img class="brand-box" src="${e(boxArt)}" width="880" height="880"
     alt="" fetchpriority="high" decoding="async">`;
   document.addEventListener('error', event => {
+    if (event.target.matches?.('img.pip')) event.target.hidden = true;
     if (event.target.matches?.('img.brand-box')) {
       event.target.outerHTML = UL.art.hamper({ hero: true, bg: '#FFF8F1' });
     }
@@ -328,28 +350,37 @@
     ],
   };
 
-  function noteStudio() {
+  function noteStudio(season) {
+    const styles = { rose: 'Rose', lilac: 'Lilac', honey: 'Honey', mint: 'Mint' };
+    const options = [...(season ? [season.label] : []), ...Object.keys(notes), 'Write my own'];
     return `<section class="section note-studio" aria-labelledby="note-heading">
       <div class="container stationery">
         <div>
-          <p class="eyebrow">The finishing touch</p>
-          <h2 id="note-heading">A note just <em>for them</em></h2>
-          <p>Pick a feeling, add their name and copy the note for your gift message.</p>
+          <p class="eyebrow">Pip’s little post office</p>
+          <h2 id="note-heading" tabindex="-1">A note just <em>for them</em></h2>
+          <p>Pick a message or write your own. Save a card to send, or copy the words for your gift.</p>
           <div class="note-moods" role="group" aria-label="Note style">
-          ${Object.keys(notes).map((m,i) => `<button type="button" aria-pressed="${!i}">${e(m)}</button>`).join('')}
+            ${options.map((m,i) => `<button type="button" aria-pressed="${!i}">${e(m)}</button>`).join('')}
           </div>
           <label>Their name <span class="muted">(optional)</span>
             <input type="text" maxlength="40" autocomplete="off" placeholder="Someone special"></label>
+          <div class="write-note" hidden>
+            <label>Message<textarea rows="3" maxlength="180" autocomplete="off" placeholder="Something only the two of you would understand…"></textarea></label>
+          </div>
+          <div class="paper-options" role="group" aria-label="Card colour">
+            ${Object.entries(styles).map(([id, label]) => `<button type="button" data-paper="${id}" aria-pressed="${id === (season?.paper || 'rose')}">${label}</button>`).join('')}
+          </div>
         </div>
         <div class="note-desk">
-          <div class="note-paper">
+          <div class="note-paper" data-paper="${season?.paper || 'rose'}">
             <div class="note-stamp" aria-hidden="true">${UL.icon('heart')}</div>
-            <p class="note-to"></p>
-            <p class="note-words" aria-live="polite"></p>
-            <span aria-hidden="true">♡</span>
+            <p class="note-to" dir="auto"></p>
+            <p class="note-words" aria-live="polite" dir="auto"></p>
+            <div class="postmark">${pip()} Unbox Love</div>
           </div>
           <div class="note-tools">
-            <button class="btn btn-primary" type="button" data-copy>Copy note</button>
+            <button class="btn btn-primary" type="button" data-save-card>Save card</button>
+            <button class="link-btn" type="button" data-copy>Copy note</button>
             <button class="link-btn" type="button" data-next-note>Another idea</button>
           </div>
           <small role="status"></small>
@@ -358,10 +389,16 @@
     </section>`;
   }
 
-  function mountHome(root, previousDesk) {
+  function mountHome(root, previousDesk, season) {
     const trigger = root.querySelector('[data-surprise]');
     trigger.disabled = false;
     trigger.onclick = () => openSurprise(trigger);
+    const jump = root.querySelector('[data-postcard]');
+    jump.disabled = false;
+    jump.onclick = () => {
+      root.querySelector('#note-heading').focus({ preventScroll: true });
+      root.querySelector('.stationery').scrollIntoView({ block: 'start', behavior: UL.reduceMotion() ? 'instant' : 'smooth' });
+    };
     const desk = root.querySelector('.stationery');
     // A background stock refresh should leave an in-progress note intact.
     if (previousDesk) {
@@ -369,31 +406,67 @@
       return;
     }
     const input = desk.querySelector('input');
+    const custom = desk.querySelector('textarea');
+    const paper = desk.querySelector('.note-paper');
     const greeting = desk.querySelector('.note-to');
     const words = desk.querySelector('.note-words');
     const feedback = desk.querySelector('[role=status]');
     const moods = desk.querySelectorAll('.note-moods button');
-    let lines = notes['Just because'], index = 0;
+    const colours = desk.querySelectorAll('button[data-paper]');
+    const more = desk.querySelector('[data-next-note]');
+    const save = desk.querySelector('[data-save-card]');
+    const copy = desk.querySelector('[data-copy]');
+    const ideas = { ...notes };
+    if (season) ideas[season.label] = [season.line, 'This little gift comes with my favourite wish for you. More time for whatever makes you happiest.'];
+    let lines = ideas[moods[0].textContent], index = 0;
     function update() {
+      const text = lines ? lines[index] : custom.value.trim();
       greeting.textContent = input.value.trim() ? 'Dear ' + input.value.trim() + ',' : '';
-      words.textContent = lines[index];
+      words.textContent = text || 'Your words will appear here.';
+      save.disabled = copy.disabled = !text;
       feedback.textContent = '';
     }
-    input.oninput = update;
+    input.oninput = custom.oninput = update;
     moods.forEach(button => {
       button.onclick = () => {
         moods.forEach(b => b.setAttribute('aria-pressed', String(b === button)));
-        lines = notes[button.textContent];
+        lines = ideas[button.textContent];
         index = 0;
+        more.hidden = !lines;
+        desk.querySelector('.write-note').hidden = !!lines;
+        if (!lines) custom.focus();
         update();
       };
     });
-    desk.querySelector('[data-next-note]').onclick = () => {
+    colours.forEach(button => {
+      button.onclick = () => {
+        colours.forEach(b => b.setAttribute('aria-pressed', String(b === button)));
+        paper.dataset.paper = button.dataset.paper;
+        feedback.textContent = '';
+      };
+    });
+    more.onclick = () => {
       index = (index + 1) % lines.length;
       update();
     };
     const message = () => [greeting.textContent, words.textContent].filter(Boolean).join('\n');
-    desk.querySelector('[data-copy]').onclick = async () => {
+    save.onclick = async () => {
+      if (save.getAttribute('aria-busy') === 'true') return;
+      const before = message(), theme = paper.dataset.paper;
+      save.setAttribute('aria-busy', 'true');
+      try {
+        const { downloadCard } = await import('./card-export.js');
+        if (!desk.isConnected || message() !== before || theme !== paper.dataset.paper) return;
+        await downloadCard(paper, greeting.textContent, words.textContent);
+        feedback.textContent = 'Card ready. Check your downloads for the PNG.';
+      } catch {
+        feedback.textContent = 'Couldn’t save the image. Try again or use Copy note.';
+      } finally {
+        save.removeAttribute('aria-busy');
+      }
+    };
+
+    copy.onclick = async () => {
       const value = message();
       try {
         await navigator.clipboard.writeText(value);
@@ -412,11 +485,11 @@
     update();
   }
 
-  P.homeHero = () => `
-      <section class="hero" aria-labelledby="hero-title">
+  P.homeHero = (season = activeSeason()) => `
+      <section class="hero" data-season="${season?.paper || ''}" aria-labelledby="hero-title">
         <div class="container hero-grid">
           <div>
-            <p class="hero-kicker">${UL.icon('sparkle')} ${e(UL.config.brand.bioLine)}</p>
+            <p class="hero-kicker">${UL.icon('sparkle')} ${e(season?.greeting || UL.config.brand.bioLine)}</p>
             <h1 id="hero-title">A little box,<br><em>a lot of love.<svg aria-hidden="true" viewBox="0 0 200 14"><path d="M3 11Q70 -2 194 6Q138 5 102 12" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="3"/></svg></em></h1>
             <p class="lead">Pick a gift or build a hamper around their favourite things. Add a note in your own words.</p>
             <div class="hero-cta">
@@ -432,6 +505,7 @@
               <path fill="#df9440" d="M28 0Q30 26 56 30Q30 32 28 60Q25 33 0 30Q25 26 28 0"/>
               <path fill="#d4607e" d="M60 42Q61 57 76 59Q62 61 60 76Q58 61 44 59Q58 56 60 42"/>
             </svg>
+            <button type="button" data-postcard disabled aria-label="Make a card with Pip">${pip()}<span>Make a card</span></button>
             <button type="button" data-surprise aria-haspopup="dialog" disabled>
               <span aria-hidden="true">${UL.icon('gift')}</span>Surprise me
             </button>
@@ -440,6 +514,7 @@
       </section>`;
 
   V.home = ({ heroReady = false } = {}) => {
+    const season = activeSeason();
     const previousDesk = document.querySelector('#app .stationery');
     const gifts = availableGifts();
     const featured = gifts.filter(p => p.featured).slice(0, 4);
@@ -449,8 +524,8 @@
 
     return {
       title: 'Unbox Love — a little box, a lot of love',
-      mount: root => mountHome(root, previousDesk),
-      html: `${heroReady ? '' : P.homeHero()}
+      mount: root => mountHome(root, previousDesk, season),
+      html: `${heroReady ? '' : P.homeHero(season)}
       ${UL.catalogue.error ? `<div class="container" style="padding-top:1rem">${P.state({ error: true, emoji: '😿', title: 'Couldn’t load the shop', text: UL.catalogue.error, actions: '<button class="btn btn-primary btn-sm" type="button" onclick="location.reload()">Try again</button>' })}</div>` : ''}
 
 
@@ -485,7 +560,7 @@
 
       ${UL.discovery.historyHTML()}
 
-      ${noteStudio()}
+      ${noteStudio(season)}
 
       <section class="section" aria-labelledby="story-h">
         <div class="container story">
