@@ -221,10 +221,21 @@
   };
 
   /* Scroll-reveal */
-  let revealObserver;
+  let revealObserver, ratingObserver;
   UL.initReveal = () => {
-    if (document.querySelector('[data-rating]:empty:not([data-loading])')) {
-      import('./reviews.js').then(m => m.cards()).catch(() => { /* Ratings are optional. */ });
+    ratingObserver?.disconnect();
+    const scores = document.querySelectorAll('[data-rating]:empty:not([data-loading])');
+    if (scores.length) {
+      const loadRatings = () => import('./reviews.js').then(m => m.cards()).catch(() => { /* Optional. */ });
+      // Keep the existing batched request, but wait until a shopper approaches a card.
+      if (document.getElementById('hero-title') && 'IntersectionObserver' in window) {
+        ratingObserver = new IntersectionObserver((entries, observer) => {
+          if (observer !== ratingObserver || !entries.some(e => e.isIntersecting && e.target.isConnected)) return;
+          observer.disconnect();
+          loadRatings();
+        }, { rootMargin: '300px 0px' });
+        scores.forEach(el => ratingObserver.observe(el));
+      } else loadRatings();
     }
     revealObserver?.disconnect();
     const els = document.querySelectorAll('.reveal:not(.in)');

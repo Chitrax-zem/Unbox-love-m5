@@ -19,7 +19,7 @@ def check(browser, width):
         if u.hostname != 'local.test':
             return route.abort()
         assert route.request.method == 'GET'
-        if u.path == '/js/views-forms.js':
+        if u.path == '/js/views-store.js':
             held.append(route)
             return
         if u.path == '/api/auth/me':
@@ -34,7 +34,7 @@ def check(browser, width):
         page.goto('https://local.test/index.html#/', wait_until='commit')
     page.wait_for_function('window.UL?.auth && !document.querySelector("#hero-title")')
     assert held
-    held[0].fulfill(path=ROOT / 'js/views-forms.js')
+    held[0].fulfill(path=ROOT / 'js/views-store.js')
     page.wait_for_selector('#cats-h')
     assert reads == ['/api/auth/me']
     # Keep the pointer away from the independent pause-on-hover region.

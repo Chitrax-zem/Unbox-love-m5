@@ -10,6 +10,29 @@
   const P = UL.parts;
   const $app = document.getElementById('app');
 
+  // Keep account and form scripts off the initial browsing path. Resolve from
+  // app.js so shared /gifts/ links load the same assets as /preview/index.html.
+  const scriptBase = document.currentScript.src;
+  const loadedScripts = new Map();
+  function loadScript(name) {
+    if (!loadedScripts.has(name)) {
+      const request = new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = new URL(name, scriptBase).href;
+        script.onload = () => resolve();
+        script.onerror = () => {
+          script.remove();
+          loadedScripts.delete(name);
+          reject(new Error('Could not load ' + name));
+        };
+        document.head.append(script);
+      });
+      loadedScripts.set(name, request);
+    }
+    return loadedScripts.get(name);
+  }
+  const formViews = new Set(['login', 'register', 'forgot', 'customize', 'track', 'checkout', 'order']);
+
   /* ---------- routes ---------- */
   const ROUTES = [
     ['/', 'home'], ['/shop', 'shop'], ['/product/:slug', 'product'], ['/cart', 'cart'], ['/checkout', 'checkout'],
@@ -96,6 +119,11 @@
     const ctx = { path, query, params, earlyRead, catalogueReady, heroReady: !!pending };
     let res;
     try {
+      const scripts = [];
+      if (!V[viewName] || viewName === 'favourites') scripts.push(loadScript('views-forms.js'));
+      if (formViews.has(viewName)) scripts.push(loadScript('forms.js'));
+      if (scripts.length) await Promise.all(scripts);
+      if (my !== token) return;
       res = await Promise.resolve(V[viewName](ctx));
     } catch (err) {
       console.error(err);
@@ -552,7 +580,7 @@
     const f = ev.target.closest('form[data-form]');
     if (!f) return;
     ev.preventDefault();
-    const h = UL.forms[f.dataset.form];
+    const h = UL.forms?.[f.dataset.form];
     if (h) h(f);
   });
 
@@ -586,7 +614,7 @@
       const focus = captureCartFocus($app);
       UL.router.refresh().then(focus);
     } else if (!booting && current?.viewName === 'checkout' && parseHash().path === '/checkout') {
-      UL.checkout.refresh($app);
+      UL.checkout?.refresh($app);
     }
   });
   UL.on('auth', async () => {
@@ -678,7 +706,7 @@
     setTimeout(() => s.remove(), 2200);
   }
 
-  try { if (!sessionStorage.getItem('ul_note')) document.getElementById('preview-note').hidden = false; } catch (er) { document.getElementById('preview-note').hidden = false; }
+  try { document.getElementById('preview-note').hidden = !!sessionStorage.getItem('ul_note'); } catch (er) { document.getElementById('preview-note').hidden = false; }
   renderLogo();
   renderAnnounce();
   renderFooter();
