@@ -52,3 +52,9 @@ it('waives shipping from ₹599 including the boundary and excludes unavailable 
   assert.equal(totalsOf([line(29950),line(29950)],25000).shippingPaise,0);
   assert.equal(totalsOf([],25000).totalPaise,0);
 });
+
+it('reports the actual order mail opt-in without claiming delivery', () => {
+  for (const value of [undefined, 'false', '1', 'TRUE'])
+    assert.match(storeReadiness({ ORDER_EMAILS_ENABLED: value }).orderEmails, /^Disabled/);
+  assert.match(storeReadiness({ ORDER_EMAILS_ENABLED: 'true' }).orderEmails, /^Enabled.*test inbox/);
+});

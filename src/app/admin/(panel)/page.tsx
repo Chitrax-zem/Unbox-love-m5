@@ -51,6 +51,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
         <ul>
           <li><strong>Standard shipping</strong> · {checks.shipping}</li>
           <li><strong>Razorpay</strong> · {checks.payments}</li>
+          <li><strong>Order emails</strong> · {checks.orderEmails}</li>
           <li><strong>Data</strong> · {checks.database}</li>
           <li><strong>Unpaid stock reservations</strong> · {checks.expiry}</li>
         </ul>

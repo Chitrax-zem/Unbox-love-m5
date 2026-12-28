@@ -6,7 +6,8 @@ import { getMyOrder, updateOrderStatus } from '../../src/lib/shop/orders';
 import { parseStatusUpdate } from '../../src/lib/shop/schemas';
 import { shipmentInfo, transitNote } from '../../src/lib/shop/shipment';
 import { shopWorld } from './helpers/shop-fixtures';
-import { placeOrder } from './helpers/shop-flow';
+import { handleVerifyPayment, handleWebhook } from '../../src/lib/shop/handlers';
+import { placeOrder, signedCheckout, webhookRequest } from './helpers/shop-flow';
 
 const shipment = { carrier: 'Delhivery', waybill: '1234567890' } as const;
 
@@ -107,4 +108,35 @@ it('explains untracked dispatch without a courier link', async () => {
   await flush();
   assert.match(sent[2].text, /No tracking number was recorded/);
   assert.doesNotMatch(sent[2].text, /https:/);
+});
+
+it('keeps one confirmation and one stock deduction when callback and webhook repeat', async () => {
+  for (const [pricePaise, total, webhookFirst] of [[59800, 84800, true], [59900, 59900, false]] as const) {
+    const w = await shopWorld({ shippingFeePaise: 25000 });
+    const product = w.mem.addProduct({ pricePaise, stock: 3 });
+    const sent: EmailMessage[] = [];
+    const queue: (() => Promise<void>)[] = [];
+    w.deps.repo = withOrderNotifications(w.mem.repo,
+      { name: 'fixture', async send(msg) { sent.push(msg); } },
+      work => queue.push(work), label => assert.fail(label));
+    const order = await placeOrder(w, w.userA.id, product.id);
+    assert.equal(order.totalPaise, total);
+    assert.equal(w.rzp.calls[0].body.amount, total);
+    assert.equal(w.mem.stockOf(product.id), 2);
+    const body = signedCheckout(order, undefined, w);
+    const callback = () => handleVerifyPayment(w.provider, w.request('/api/payments/verify', { body }));
+    const hook = () => handleWebhook(w.provider, webhookRequest(w, {
+      event: 'payment.captured', rzpOrderId: order.razorpayOrderId, amount: total,
+    }).request);
+    for (const event of webhookFirst ? [hook, callback, hook] : [callback, hook, callback])
+      assert.equal((await event()).status, 200);
+    assert.equal(queue.length, 1);
+    await queue[0]();
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].to, order.customer.email);
+    assert.ok(sent[0].text.includes('₹' + total / 100));
+    assert.equal((await w.mem.repo.findOrder(order.id))?.status, 'confirmed');
+    assert.equal(w.mem.stockOf(product.id), 2);
+    assert.equal(w.mem.orders.size, 1);
+  }
 });

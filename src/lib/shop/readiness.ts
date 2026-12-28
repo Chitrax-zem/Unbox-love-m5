@@ -24,6 +24,7 @@ export function storeReadiness(source: Settings) {
     : 'Test payments unavailable. Check the key pair and webhook secret.';
   return {
     shipping, payments,
+    orderEmails: source.ORDER_EMAILS_ENABLED === 'true' ? 'Enabled. Verify delivery in a test inbox.' : 'Disabled. Paid orders will not trigger email updates.',
     database: preview ? 'Preview database selected. Keep test records separate.' : 'Check database target before launch.',
     expiry: parseCronSecret(source).ok ? 'Secret configured. Verify scheduled runs separately.'
       : 'Expiry endpoint secret missing or invalid. Check stock release.',

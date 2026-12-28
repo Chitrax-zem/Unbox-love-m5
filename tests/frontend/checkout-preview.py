@@ -255,6 +255,7 @@ def check(browser, width, height):
     other.close()
     page.wait_for_function("async () => !(await navigator.locks.query()).held.some(l => l.name === 'ul_checkout_fixture')")
     submit.evaluate("b => { b.form.requestSubmit(); b.form.requestSubmit(); }")
+    expect(page.locator("[data-form-error]")).to_contain_text("We couldn’t confirm your order")
     expect(page.locator('[data-check-orders]')).to_be_visible()
     assert len(posts) == 1 and posts[0]['phone'] == '9876543210'
     assert 'gift' not in posts[0]
