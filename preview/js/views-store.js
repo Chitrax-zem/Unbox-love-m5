@@ -200,6 +200,16 @@
     `<div class="section-head reveal"><div><p class="eyebrow">${e(eyebrow)}</p><h2>${title}</h2>${sub ? `<p>${sub}</p>` : ''}</div>${link ? `<a class="btn btn-ghost btn-sm" href="${link[0]}">${link[1]}</a>` : ''}</div>`;
 
   /* ---------- HOME ---------- */
+  // Resolve from the storefront script even when the entry URL is a shared gift.
+  const boxArt = new URL('../gift-box.webp', document.currentScript.src).href;
+  P.brandArt = () => `<img class="brand-box" src="${e(boxArt)}" width="880" height="880"
+    alt="" fetchpriority="high" decoding="async">`;
+  document.addEventListener('error', event => {
+    if (event.target.matches?.('img.brand-box')) {
+      event.target.outerHTML = UL.art.hamper({ hero: true, bg: '#FFF8F1' });
+    }
+  }, true);
+
   P.homeHero = () => `
       <section class="hero" aria-labelledby="hero-title">
         <div class="hero-floaters-bg" aria-hidden="true"><span style="top:12%;left:46%">✨</span><span style="top:70%;left:44%;animation-delay:-3s">🎀</span><span style="top:84%;left:6%;animation-delay:-5s">💗</span></div>
@@ -207,7 +217,7 @@
           <div>
             <p class="script hero-kicker">${e(UL.config.brand.bioLine)} 🎀</p>
             <h1 id="hero-title">A little box,<br><em>a lot of love.</em></h1>
-            <p class="lead">Hampers made with ✨love &amp; a little chaos✨. Customised · cute · unforgettable — delivered ${e(UL.config.shipping.coverage)}.</p>
+            <p class="lead">Pick a gift or build a hamper around their favourite things. Add a note in your own words.</p>
             <div class="hero-cta">
               <a class="btn btn-primary" href="#/shop">Shop gifts</a>
               <a class="btn btn-ghost" href="#/customize">Customise a hamper</a>
@@ -215,11 +225,8 @@
             </div>
             <ul class="trust"><li>📦 ${e(UL.config.shipping.coverage)} delivery</li><li>🎁 Hampers made with love</li><li>💌 Customised on request</li></ul>
           </div>
-          <div class="hero-art">
-            <span class="floater f1" aria-hidden="true">💗</span><span class="floater f2" aria-hidden="true">🎀</span><span class="floater f3" aria-hidden="true">✨</span>
-            <span class="floater f4" aria-hidden="true">🍓</span><span class="floater f5" aria-hidden="true">💖</span><span class="floater f6" aria-hidden="true">✨</span>
-            <div class="frame">${UL.art.hamper({ hero: true, bg: '#FFF8F1' })}</div>
-            <span class="ph-tag">temporary artwork — real photos coming</span>
+          <div class="hero-art" aria-hidden="true">
+            <div class="frame">${P.brandArt()}</div>
           </div>
         </div>
       </section>`;
@@ -229,7 +236,6 @@
     const featured = pub.filter((p) => p.featured).slice(0, 4);
     const fresh = pub.filter((p) => p.isNew).slice(0, 4);
     const cats = UL.db.categories.filter((c) => c.visible).sort((a, b) => a.order - b.order);
-    const tiles = pub.slice(0, 6).map((p) => `<div>${UL.artFor(p, null, 'tile')}</div>`).join('');
     const handle = UL.config.brand.instagramHandle;
 
     return {
@@ -241,23 +247,24 @@
       <section class="section" aria-labelledby="cats-h">
         <div class="container">
           ${sectionHead('Shop by category', '<span id="cats-h">Find the perfect little something</span>')}
+          ${!cats.length && !UL.catalogue.error ? '<a class="btn btn-ghost" href="#/customize">Tell us about your occasion</a>' : ''}
           <div class="grid-cats">${cats.map((c, i) => `<a class="cat-tile reveal" style="--d:${i * 70}ms" href="#/shop?cat=${e(c.slug)}"><div class="cat-art">${UL.artFor({ art: c.art, name: c.name, images: UL.categoryImages(c.slug) }, null, 'category')}</div><span class="cat-name">${e(c.name)}</span></a>`).join('')}</div>
         </div>
       </section>
 
-      <section class="section tint" aria-labelledby="feat-h">
+      ${featured.length ? `<section class="section tint" aria-labelledby="feat-h">
         <div class="container">
           ${sectionHead('Featured picks', '<span id="feat-h">Cute things, hand-picked</span>', 'Chosen by the Unbox Love team.', ['#/shop', 'See everything'])}
-          ${featured.length ? `<div class="grid-products">${featured.map(P.productCard).join('')}</div>` : P.state({ emoji: '🎀', title: 'No featured items yet', text: 'Mark products as featured in the admin to show them here.' })}
+          <div class="grid-products">${featured.map(P.productCard).join('')}</div>
         </div>
-      </section>
+      </section>` : ''}
 
-      <section class="section" aria-labelledby="new-h">
+      ${fresh.length ? `<section class="section" aria-labelledby="new-h">
         <div class="container">
           ${sectionHead('Fresh in the box', '<span id="new-h">New arrivals</span>', '', ['#/shop?sort=newest', 'View new'])}
-          ${fresh.length ? `<div class="grid-products">${fresh.map(P.productCard).join('')}</div>` : P.state({ emoji: '🆕', title: 'Nothing new right now', text: 'Check back soon!' })}
+          <div class="grid-products">${fresh.map(P.productCard).join('')}</div>
         </div>
-      </section>
+      </section>` : ''}
 
       <section class="section tint" aria-labelledby="occ-h">
         <div class="container">
@@ -301,10 +308,9 @@
             <div>
               <p class="eyebrow">Follow along</p>
               <h2 id="ig-h">@${e(handle)}</h2>
-              <p>New hampers, behind-the-scenes and gifting ideas live on Instagram. Say hi — DMs are open!</p>
-              <a class="btn" href="${e(UL.config.brand.instagramUrl)}" target="_blank" rel="noopener noreferrer">${UL.icon('insta')} Open Instagram</a>
+              <p>Explore gift ideas and see how we put our hampers together. Send us a message about your occasion.</p>
             </div>
-            <div><div class="insta-tiles" aria-hidden="true">${tiles}</div><p class="hint" style="color:#fff;text-align:center;margin-top:.8rem">placeholder tiles — not your real posts</p></div>
+            <a class="btn" href="${e(UL.config.brand.instagramUrl)}" target="_blank" rel="noopener noreferrer">${UL.icon('insta')} Open Instagram</a>
           </div>
         </div>
       </section>

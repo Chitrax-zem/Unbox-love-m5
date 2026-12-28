@@ -50,6 +50,17 @@
   const sharedEntry = () => sharedSlug && location.pathname === '/gifts/' + sharedSlug && !location.hash;
   const description = document.querySelector('meta[name="description"]');
   const storeSummary = sharedSlug ? 'Unbox Love: gift hampers, jewellery and cute gifts with Pan India delivery.' : description?.content;
+  const pageSummaries = new Map([
+    ['/shop', 'Browse Unbox Love gift hampers, jewellery and handmade gifts by occasion, budget and availability.'],
+    ['/customize', 'Request a personalised Unbox Love hamper. Share your occasion, budget and preferred delivery date.'],
+    ['/finder', 'Find a thoughtful gift by occasion, recipient and budget with the Unbox Love gift finder.'],
+    ['/contact', 'Contact Unbox Love for order support, delivery questions or help creating a custom gift.'],
+    ['/about', 'Meet Unbox Love and discover our approach to personalised gifting across India.'],
+    ['/policy/shipping', 'Check delivery coverage, shipping charges, preparation time and tracking for Unbox Love orders.'],
+    ['/policy/refunds', 'Learn how to request a cancellation, report a delivery problem or follow up on a refund.'],
+    ['/policy/privacy', 'Learn how Unbox Love handles account, order and gift enquiry information.'],
+    ['/policy/terms', 'Read the terms for ordering, customising and receiving gifts from Unbox Love.'],
+  ]);
   const parseHash = () => {
     const raw = location.hash.slice(1) || (sharedEntry() ? '/product/' + sharedSlug : '/');
     const [path, qs] = raw.split('?');
@@ -135,7 +146,7 @@
     document.title = res.title;
     if (!sharedEntry()) {
       document.querySelectorAll('[data-gift-meta]').forEach(tag => tag.remove());
-      if (description) description.content = storeSummary;
+      if (description) description.content = pageSummaries.get(path) || storeSummary;
     } else if (!document.querySelector('[data-gift-meta]')) {
       document.head.append(...initialTags);
     }
@@ -718,7 +729,7 @@
     let skip = sharedSlug || matchMedia('(max-width: 860px)').matches || parseHash().path === '/' || /nosplash/.test(location.search) || UL.reduceMotion();
     try { if (sessionStorage.getItem('ul_splash')) skip = true; sessionStorage.setItem('ul_splash', '1'); } catch (er) { /* ignore */ }
     if (skip) { s.remove(); return; }
-    document.getElementById('splash-art').innerHTML = UL.art.hamper({ hero: true, bg: '#FCE7EA' });
+    document.getElementById('splash-art').innerHTML = P.brandArt();
     setTimeout(() => s.remove(), 2200);
   }
 

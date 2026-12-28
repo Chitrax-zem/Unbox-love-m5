@@ -19,7 +19,7 @@ def check(browser, width):
         if u.hostname != 'local.test':
             return route.abort()
         assert route.request.method == 'GET'
-        if u.path == '/js/views-store.js':
+        if u.path == '/js/views-store.js' and not held:
             held.append(route)
             return
         if u.path == '/api/auth/me':
@@ -36,6 +36,11 @@ def check(browser, width):
     assert held
     held[0].fulfill(path=ROOT / 'js/views-store.js')
     page.wait_for_selector('#cats-h')
+    page.wait_for_function("document.querySelector('.hero-art img')?.naturalWidth === 880")
+    expect(page.locator('.hero-art img')).to_have_attribute('alt', '')
+    expect(page.locator('.insta a')).to_have_attribute('href', 'https://www.instagram.com/_unboxlove26/')
+    for label in ['temporary artwork', 'placeholder tiles', 'in the admin']:
+        expect(page.locator('#app')).not_to_contain_text(label)
     assert reads == ['/api/auth/me']
     # Keep the pointer away from the independent pause-on-hover region.
     page.mouse.move(100, 400)
@@ -55,6 +60,10 @@ def check(browser, width):
     expect(track).to_have_css('animation-name', 'none')
     expect(track).to_have_attribute('tabindex', '0')
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    page.route('**/gift-box.webp', lambda route: route.abort())
+    page.reload()
+    page.wait_for_selector('.hero-art .frame svg')
+    assert page.locator('.hero-cta a').count() == 3
     assert not errors, errors
     print('PASS homepage', width)
     page.close()
