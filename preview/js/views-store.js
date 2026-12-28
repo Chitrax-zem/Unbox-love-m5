@@ -159,7 +159,7 @@
     actions: '<button type="button" class="btn btn-primary" data-action="retry-cart">Try again</button>',
   });
   const emptyBox = () => P.state({
-    emoji: '🎁', title: 'Your box is empty', text: 'Start with a favourite or explore the gift collection.',
+    emoji: UL.icon('gift', 'box-sketch'), title: 'Your box is empty', text: 'Start with a favourite or explore the gift collection.',
     actions: '<a class="btn btn-primary btn-sm" href="#/shop" data-action="drawer-close">Shop gifts</a><a class="btn btn-ghost btn-sm" href="#/favourites" data-action="drawer-close">My favourites</a>',
   });
 
@@ -210,28 +210,186 @@
     }
   }, true);
 
+  // Only recommend gifts from visible collections, using the same paise prices as the shop.
+  function openSurprise(trigger) {
+    trigger.focus({ preventScroll: true });
+    UL.modal.open(`<section class="gift-pick">
+      <p class="eyebrow">A little surprise</p>
+      <label>Gift budget
+        <select autofocus><option value="">Any price</option>${UL.budgets.map(x =>
+          `<option value="${x}">Up to ${UL.formatINR(Number(x) * 100)}</option>`).join('')}</select>
+      </label>
+      <div class="pick-result" aria-live="polite" aria-atomic="true"></div>
+      <button class="btn btn-ghost" type="button" data-another>${UL.icon('sparkle')} Show another</button>
+    </section>`, 'Surprise me');
+    const panel = document.querySelector('#modal-root .gift-pick');
+    const limit = panel.querySelector('select');
+    const result = panel.querySelector('.pick-result');
+    const another = panel.querySelector('[data-another]');
+    const seen = new Set();
+    let previous;
+    function draw() {
+      const cap = limit.value ? Number(limit.value) * 100 : Infinity;
+      const categories = new Set(UL.db.categories.filter(c => c.visible).map(c => c.slug));
+      const gifts = UL.db.products.filter(p => categories.has(p.categorySlug) &&
+        UL.isPurchasable(p) && p.pricePaise <= cap);
+      another.hidden = gifts.length < 2;
+      if (!gifts.length) {
+        result.innerHTML = `<h2>${limit.value ? 'No picks in this budget' : 'No picks available right now'}</h2>
+          <p>${limit.value ? 'Try another budget or tell us what you have in mind.' : 'Tell us about the person you’re shopping for.'}</p>
+          <a class="btn btn-primary" href="#/customize">Customise a hamper</a>`;
+        return;
+      }
+      let pool = gifts.filter(p => !seen.has(p._id));
+      if (!pool.length) { seen.clear(); pool = gifts.filter(p => p._id !== previous); }
+      const gift = pool[Math.floor(Math.random() * pool.length)] || gifts[0];
+      seen.add(gift._id);
+      previous = gift._id;
+      result.innerHTML = `<div class="pick-photo" aria-hidden="true">${UL.artFor(gift, null, 'detail')}</div>
+        <h2>${e(gift.name)}</h2><strong>${UL.formatINR(gift.pricePaise)}</strong>
+        <a class="btn btn-primary" data-gift-link href="/gifts/${encodeURIComponent(gift.slug)}">View gift</a>`;
+    }
+    limit.onchange = () => { seen.clear(); draw(); };
+    another.onclick = draw;
+    draw();
+  }
+
+  const notes = {
+    'Just because': [
+      'I saw this and thought of you. That’s the whole occasion.',
+      'A little something for making ordinary days feel special.',
+      'No big reason. Just a small reminder that you’re loved.',
+    ],
+    Birthday: [
+      'I hope this year brings you more of the things you lose track of time doing. Happy birthday!',
+      'Save me a slice of cake. I’m saving you the biggest hug. Happy birthday!',
+      'Here’s to another year of stories we’ll still be laughing about when we’re old.',
+    ],
+    Thanks: [
+      'You made a hard day easier. I haven’t forgotten. Thank you.',
+      'For all the little things you do, even the ones you think nobody notices.',
+      'Thank you for showing up for me. This is a tiny piece of my gratitude.',
+    ],
+    Love: [
+      'I still get excited when I see your name on my phone.',
+      'My favourite part of the day is telling you about it.',
+      'If I could wrap up all our little moments, I’d need a much bigger box.',
+    ],
+  };
+
+  function noteStudio() {
+    return `<section class="section note-studio" aria-labelledby="note-heading">
+      <div class="container stationery">
+        <div>
+          <p class="eyebrow">The finishing touch</p>
+          <h2 id="note-heading">A note just <em>for them</em></h2>
+          <p>Pick a feeling, add their name and copy the note for your gift message.</p>
+          <div class="note-moods" role="group" aria-label="Note style">
+          ${Object.keys(notes).map((m,i) => `<button type="button" aria-pressed="${!i}">${e(m)}</button>`).join('')}
+          </div>
+          <label>Their name <span class="muted">(optional)</span>
+            <input type="text" maxlength="40" autocomplete="off" placeholder="Someone special"></label>
+        </div>
+        <div class="note-desk">
+          <div class="note-paper">
+            <div class="note-stamp" aria-hidden="true">${UL.icon('heart')}</div>
+            <p class="note-to"></p>
+            <p class="note-words" aria-live="polite"></p>
+            <span aria-hidden="true">♡</span>
+          </div>
+          <div class="note-tools">
+            <button class="btn btn-primary" type="button" data-copy>Copy note</button>
+            <button class="link-btn" type="button" data-next-note>Another idea</button>
+          </div>
+          <small role="status"></small>
+        </div>
+      </div>
+    </section>`;
+  }
+
+  function mountHome(root, previousDesk) {
+    const trigger = root.querySelector('[data-surprise]');
+    trigger.disabled = false;
+    trigger.onclick = () => openSurprise(trigger);
+    const desk = root.querySelector('.stationery');
+    // A background stock refresh should leave an in-progress note intact.
+    if (previousDesk) {
+      desk.replaceWith(previousDesk);
+      return;
+    }
+    const input = desk.querySelector('input');
+    const greeting = desk.querySelector('.note-to');
+    const words = desk.querySelector('.note-words');
+    const feedback = desk.querySelector('[role=status]');
+    const moods = desk.querySelectorAll('.note-moods button');
+    let lines = notes['Just because'], index = 0;
+    function update() {
+      greeting.textContent = input.value.trim() ? 'Dear ' + input.value.trim() + ',' : '';
+      words.textContent = lines[index];
+      feedback.textContent = '';
+    }
+    input.oninput = update;
+    moods.forEach(button => {
+      button.onclick = () => {
+        moods.forEach(b => b.setAttribute('aria-pressed', String(b === button)));
+        lines = notes[button.textContent];
+        index = 0;
+        update();
+      };
+    });
+    desk.querySelector('[data-next-note]').onclick = () => {
+      index = (index + 1) % lines.length;
+      update();
+    };
+    const message = () => [greeting.textContent, words.textContent].filter(Boolean).join('\n');
+    desk.querySelector('[data-copy]').onclick = async () => {
+      const value = message();
+      try {
+        await navigator.clipboard.writeText(value);
+        if (message() === value) feedback.textContent = 'Copied! Paste it into your gift message.';
+      } catch {
+        if (!desk.isConnected || message() !== value) return;
+        const range = document.createRange();
+        range.setStartBefore(greeting);
+        range.setEndAfter(words);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        feedback.textContent = 'Select and copy the note above.';
+      }
+    };
+    update();
+  }
+
   P.homeHero = () => `
       <section class="hero" aria-labelledby="hero-title">
-        <div class="hero-floaters-bg" aria-hidden="true"><span style="top:12%;left:46%">✨</span><span style="top:70%;left:44%;animation-delay:-3s">🎀</span><span style="top:84%;left:6%;animation-delay:-5s">💗</span></div>
         <div class="container hero-grid">
           <div>
-            <p class="script hero-kicker">${e(UL.config.brand.bioLine)} 🎀</p>
-            <h1 id="hero-title">A little box,<br><em>a lot of love.</em></h1>
+            <p class="hero-kicker">${UL.icon('sparkle')} ${e(UL.config.brand.bioLine)}</p>
+            <h1 id="hero-title">A little box,<br><em>a lot of love.<svg aria-hidden="true" viewBox="0 0 200 14"><path d="M3 11Q70 -2 194 6Q138 5 102 12" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="3"/></svg></em></h1>
             <p class="lead">Pick a gift or build a hamper around their favourite things. Add a note in your own words.</p>
             <div class="hero-cta">
               <a class="btn btn-primary" href="#/shop">Shop gifts</a>
               <a class="btn btn-ghost" href="#/customize">Customise a hamper</a>
               <a class="finder-link" href="#/finder">${UL.icon('sparkle')} Gift finder</a>
             </div>
-            <ul class="trust"><li>📦 ${e(UL.config.shipping.coverage)} delivery</li><li>🎁 Hampers made with love</li><li>💌 Customised on request</li></ul>
+            <ul class="trust"><li>${UL.icon('truck')} ${e(UL.config.shipping.coverage)} delivery</li><li>${UL.icon('heart')} Made with love</li><li>${UL.icon('edit')} Personal notes</li></ul>
           </div>
-          <div class="hero-art" aria-hidden="true">
-            <div class="frame">${P.brandArt()}</div>
+          <div class="hero-art">
+            <div class="frame" aria-hidden="true">${P.brandArt()}</div>
+            <svg class="star-pair" aria-hidden="true" viewBox="0 0 76 76">
+              <path fill="#df9440" d="M28 0Q30 26 56 30Q30 32 28 60Q25 33 0 30Q25 26 28 0"/>
+              <path fill="#d4607e" d="M60 42Q61 57 76 59Q62 61 60 76Q58 61 44 59Q58 56 60 42"/>
+            </svg>
+            <button type="button" data-surprise aria-haspopup="dialog" disabled>
+              <span aria-hidden="true">${UL.icon('gift')}</span>Surprise me
+            </button>
           </div>
         </div>
       </section>`;
 
   V.home = ({ heroReady = false } = {}) => {
+    const previousDesk = document.querySelector('#app .stationery');
     const pub = UL.db.products.filter((p) => p.status === 'published');
     const featured = pub.filter((p) => p.featured).slice(0, 4);
     const fresh = pub.filter((p) => p.isNew).slice(0, 4);
@@ -240,6 +398,7 @@
 
     return {
       title: 'Unbox Love — a little box, a lot of love',
+      mount: root => mountHome(root, previousDesk),
       html: `${heroReady ? '' : P.homeHero()}
       ${UL.catalogue.error ? `<div class="container" style="padding-top:1rem">${P.state({ error: true, emoji: '😿', title: 'Couldn’t load the shop', text: UL.catalogue.error, actions: '<button class="btn btn-primary btn-sm" type="button" onclick="location.reload()">Try again</button>' })}</div>` : ''}
 
@@ -274,6 +433,8 @@
       </section>
 
       ${UL.discovery.historyHTML()}
+
+      ${noteStudio()}
 
       <section class="section" aria-labelledby="story-h">
         <div class="container story">
@@ -411,7 +572,7 @@
 
         if (!ids.length) {
           content = P.state({
-            emoji: '♡',
+            emoji: UL.icon('heart', 'box-sketch'),
             title: 'No favourites yet',
             text: 'Tap a heart on a gift to save it here.',
             actions: '<a class="btn btn-primary" href="#/shop">Explore gifts</a>',

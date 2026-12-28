@@ -61,6 +61,8 @@ def check(browser, width):
     expect(track).to_have_attribute('tabindex', '0')
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     page.route('**/gift-box.webp', lambda route: route.abort())
+    page.click('[data-surprise]')
+    expect(page.locator('.pick-result h2')).to_have_text('No picks available right now')
     page.reload()
     page.wait_for_selector('.hero-art .frame svg')
     assert page.locator('.hero-cta a').count() == 3
@@ -69,9 +71,99 @@ def check(browser, width):
     page.close()
 
 
+def check_surprises(browser, width):
+    page = browser.new_page(viewport=dict(width=width, height=800), reduced_motion='reduce')
+    page.set_default_timeout(5000)
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    category = dict(slug='gifts', name='Gifts')
+    hidden = dict(slug='cloudinary-test', name='Test')
+    gifts = [dict(id=str(i), slug=f'pick-{i}', category=hidden if i == 3 else category,
+                  name=name, pricePaise=price, availability=stock, images=[])
+             for i, (name, price, stock) in enumerate([
+                 ('Roses', 50000, 'in_stock'), ('Daisies', 75000, 'in_stock'),
+                 ('Sold', 10000, 'sold_out'), ('Hidden', 10000, 'in_stock')])]
+
+    def serve(route):
+        u = urlsplit(route.request.url)
+        if route.request.method != 'GET':
+            errors.append(route.request.method)
+            return route.abort()
+        if u.hostname != 'local.test':
+            return route.abort()
+        if u.path == '/api/auth/me':
+            return route.fulfill(status=401, json={})
+        if u.path == '/api/categories':
+            return route.fulfill(json={'items': [category, hidden]})
+        if u.path == '/api/products':
+            return route.fulfill(json={'items': gifts})
+        if u.path == '/api/products/pick-0':
+            return route.fulfill(json={'product': gifts[0]})
+        if u.path.startswith('/api/'):
+            return route.fulfill(json={'items': []})
+        route.fulfill(path=ROOT / u.path.lstrip('/'))
+
+    page.route('**/*', serve)
+    page.add_init_script("""Object.defineProperty(navigator, 'clipboard', {
+      value: {writeText: async value => { window.testCopy = value; }}
+    })""")
+    page.goto('https://local.test/index.html?nosplash#/')
+    trigger = page.locator('[data-surprise]')
+    trigger.click()
+    budget = page.locator('.gift-pick select')
+    expect(budget).to_be_focused()
+    pick = page.locator('.pick-result h2')
+    first = pick.inner_text()
+    expect(page.locator('.pick-photo')).to_have_css('animation-name', 'none')
+    page.click('[data-another]')
+    assert {first, pick.inner_text()} == {'Roses', 'Daisies'}
+    page.click('[data-another]')
+    expect(pick).to_have_text(first)
+    budget.select_option('500')
+    expect(pick).to_have_text('Roses')
+    expect(page.locator('[data-another]')).to_be_hidden()
+    assert page.locator('.modal').evaluate('el => el.scrollWidth <= el.clientWidth')
+    budget.select_option('300')
+    expect(pick).to_have_text('No picks in this budget')
+    expect(page.locator('.pick-result a')).to_have_attribute('href', '#/customize')
+    page.keyboard.press('Escape')
+    expect(trigger).to_be_focused()
+
+    page.fill('.stationery input', 'Rose <A>')
+    expect(page.locator('.note-to')).to_have_text('Dear Rose <A>,')
+    page.get_by_role('button', name='Birthday', exact=True).click()
+    words = page.locator('.note-words')
+    previous = words.inner_text()
+    page.click('[data-next-note]')
+    expect(words).not_to_have_text(previous)
+    message = 'Dear Rose <A>,\n' + words.inner_text()
+    page.evaluate('UL.router.refreshAvailability(true)')
+    page.click('[data-copy]')
+    expect(page.locator('.note-desk [role=status]')).to_contain_text('Copied!')
+    assert page.evaluate('window.testCopy') == message
+    assert 'Rose <A>' not in page.evaluate('JSON.stringify([localStorage,sessionStorage])')
+    page.evaluate('() => { navigator.clipboard.writeText = async () => { throw Error() } }')
+    page.click('[data-copy]')
+    assert words.inner_text() in page.evaluate('getSelection().toString()')
+    page.fill('.stationery input', 'W' * 40)
+    page.evaluate("document.documentElement.style.fontSize = '200%'")
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    page.evaluate("document.documentElement.style.fontSize = ''")
+    trigger.click()
+    budget.select_option('500')
+    page.click('.pick-result a')
+    page.wait_for_url('**#/product/pick-0')
+    expect(page.locator('.gift-pick')).to_have_count(0)
+    expect(page.locator('#app h1')).to_have_text('Roses')
+    assert not errors, errors
+    print('PASS gift picker and note card', width)
+    page.close()
+
+
 if __name__ == '__main__':
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
         for width in (320, 390, 1280):
             check(browser, width)
+            check_surprises(browser, width)
         browser.close()
