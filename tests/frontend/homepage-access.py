@@ -170,8 +170,12 @@ def check_surprises(browser, width):
     assert header.startswith(b'\x89PNG') and int.from_bytes(header[16:20], 'big') == 1080
     assert int.from_bytes(header[20:24], 'big') >= 1350
     assert draft not in page.evaluate('JSON.stringify([localStorage,sessionStorage])')
-    page.evaluate("document.documentElement.style.fontSize = '200%'")
-    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    for size in ('100%', '200%'):
+        page.evaluate('size => document.documentElement.style.fontSize = size', size)
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        tag = page.locator('[data-postcard]').bounding_box()
+        surprise = trigger.bounding_box()
+        assert tag['x'] + tag['width'] <= surprise['x'] or tag['y'] + tag['height'] <= surprise['y'], (width, size)
     page.evaluate("document.documentElement.style.fontSize = ''")
     trigger.click()
     budget.select_option('500')
