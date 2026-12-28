@@ -248,7 +248,12 @@
         if (!stage.contains(image)) return;
         setZoom(false);
         zoom.disabled = true;
-        stage.innerHTML = '<p role="status">Photo unavailable</p>';
+        stage.innerHTML = '<p role="status">Photo unavailable</p><p><button type="button" class="btn btn-soft" data-retry-photo>Retry photo</button></p>';
+        stage.querySelector('[data-retry-photo]').onclick = () => {
+          stage.focus({ preventScroll: true });
+          select(index);
+          show();
+        };
       });
       stage.replaceChildren(image);
       zoom.disabled = false;

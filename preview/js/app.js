@@ -82,7 +82,15 @@
     let viewName = 'notFound';
     for (const r of ROUTES) {
       const m = r.re.exec(path);
-      if (m) { viewName = r.view; r.keys.forEach((k, i) => (params[k] = decodeURIComponent(m[i + 1]))); break; }
+      if (!m) continue;
+      try {
+        params = Object.fromEntries(r.keys.map((key, i) => [key, decodeURIComponent(m[i + 1])]));
+        viewName = r.view;
+      } catch (err) {
+        // A truncated percent escape in a shared link should render the normal not-found page.
+        if (!(err instanceof URIError)) throw err;
+      }
+      break;
     }
     current = { path, query, params, viewName };
     const ctx = { path, query, params, earlyRead, catalogueReady, heroReady: !!pending };
