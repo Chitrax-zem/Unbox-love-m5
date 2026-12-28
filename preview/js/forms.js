@@ -35,15 +35,25 @@
     const consentBox = form.querySelector('#f-consent');
     const consentErr = form.querySelector('#f-consent-err');
     const ok = UL.showErrors(form, errors);
+    consentBox.setAttribute('aria-describedby', consentErr.id);
+    consentBox.setAttribute('aria-invalid', String(!consentBox.checked));
     consentErr.textContent = consentBox.checked ? '' : 'Please tick to let us contact you about this enquiry.';
     form.querySelector('[data-field=consent]').classList.toggle('invalid', !consentBox.checked);
     if (!ok || !consentBox.checked) { if (ok) consentBox.focus(); return; }
 
     form.dataset.requestId ||= crypto.randomUUID();
+    // Keep the visible details in sync with the submitted snapshot, even on slow connections.
+    const controls = [...form.querySelectorAll('input:enabled, select:enabled, textarea:enabled')];
+    controls.forEach(control => { control.disabled = true; });
     busy(form, true, 'Sending…');
-    const r = await UL.net.post('/api/enquiries', { ...f, consent: true, requestId: form.dataset.requestId });
+    let r;
+    try {
+      r = await UL.net.post('/api/enquiries', { ...f, consent: true, requestId: form.dataset.requestId });
+    } finally {
+      controls.forEach(control => { control.disabled = false; });
+      busy(form, false);
+    }
     if (!form.isConnected) return;
-    busy(form, false);
     if (!r.ok || !/^ULG-[A-F0-9]{24}$/.test(r.data?.reference || '')) {
       formError(form, r.error?.message || 'Could not confirm your enquiry. Please retry with the same details.');
       return;
