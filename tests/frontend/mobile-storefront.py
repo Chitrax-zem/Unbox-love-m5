@@ -165,6 +165,13 @@ def check(browser, width, height):
     assert "Gift" in last_line and "₹1,299 × 3" in last_line and "₹3,897" in last_line, last_line
     assert "9,093" in details.inner_text()
     assert page.locator("#f-state").bounding_box()["width"] < width
+    page.check('[name=sendGift]')
+    for style in ("standard", "ribbon", "kraft"):
+        page.select_option('#f-giftWrap', style)
+        assert page.locator('.wrap-sample .wrap-model').get_attribute('data-wrap') == style
+        fits()
+    page.uncheck('[name=sendGift]')
+    assert page.locator('.wrap-sample').is_hidden()
     page.click("[data-return-delivery]")
     assert page.locator("#f-phone:focus").count() == 1
     page.click('form[data-form="checkout"] button[type="submit"]')

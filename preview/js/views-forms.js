@@ -10,27 +10,170 @@
   const P = UL.parts;
 
   /* ---------- CUSTOMISE ---------- */
+  function hamperStudio() {
+    return `<fieldset class="hamper-studio" aria-label="Build your hamper">
+      <div class="hamper-shelf">
+        <div class="hamper-row"><h2>Pick your gifts</h2><button type="button" class="link-btn" data-skip>Skip to enquiry ↓</button></div>
+        <p>Pick up to four favourites to preview. You can ask for more in your notes.</p>
+        <input type="search" placeholder="Search gifts" aria-label="Search hamper gifts" autocomplete="off">
+        <button type="button" class="hamper-jump link-btn"></button>
+        <div class="hamper-choices"></div>
+        <div class="hamper-row hamper-pages">
+          <button type="button" class="link-btn" data-prev>← Back</button>
+          <span role="status"></span>
+          <button type="button" class="link-btn" data-next>Next →</button>
+        </div>
+      </div>
+      <div class="hamper-desk" tabindex="-1">
+        <p class="eyebrow">${UL.icon('sparkle')} Your little box</p>
+        ${P.wrapPreview(true)}
+        <div class="hamper-picked"></div>
+        <div role="group" aria-label="Choose wrapping" class="hamper-wraps">
+          ${P.wraps.map(([id, name], i) => `<label><input type="radio" name="hamper-paper" value="${id}" ${i === 0 ? 'checked' : ''}><span>${name}</span></label>`).join('')}
+        </div>
+        <div class="hamper-row hamper-price" role="status"></div>
+        <p class="hint">Illustrative preview. We’ll confirm availability, wrapping, delivery and the final price with you.</p>
+        <button type="button" class="btn btn-primary" data-review>Review enquiry ↓</button>
+      </div>
+    </fieldset>`;
+  }
+
+  function mountHamper(root, gifts) {
+    const studio = root.querySelector('.hamper-studio');
+    if (!studio) return;
+    const form = root.querySelector('[data-form=enquiry]');
+    const search = studio.querySelector('input[type=search]');
+    const shelf = studio.querySelector('.hamper-choices');
+    const pages = studio.querySelector('.hamper-pages');
+    const back = pages.querySelector('[data-prev]');
+    const next = pages.querySelector('[data-next]');
+    const box = studio.querySelector('.wrap-model');
+    const picked = studio.querySelector('.hamper-picked');
+    const summary = form.querySelector('[data-hamper-summary]');
+    const notes = form.elements.notes;
+    // A failed original photo should leave a usable, labelled gift choice.
+    studio.addEventListener('error', event => {
+      const img = event.target;
+      if (img.matches?.('img.photo') && img.complete && !img.naturalWidth) {
+        img.outerHTML = UL.art.hamper({});
+      }
+    }, true);
+    const selected = new Set();
+    const perPage = 4;
+    let page = 0;
+
+    function showShelf() {
+      const q = search.value.trim().toLowerCase();
+      const matches = gifts.filter(p => (p.name + ' ' + p.categoryName).toLowerCase().includes(q));
+      const count = Math.ceil(matches.length / perPage);
+      const start = page * perPage;
+      shelf.innerHTML = matches.slice(start, start + perPage).map(p => `
+        <button type="button" class="hamper-choice" data-pick="${gifts.indexOf(p)}" aria-pressed="${selected.has(p)}">
+          <span class="hamper-photo" aria-hidden="true">${UL.artFor(p)}</span>
+          <span>${e(p.name)}<strong>${UL.formatINR(p.pricePaise)}</strong></span>
+          <span class="hamper-tick">${UL.icon('plus')}${UL.icon('check')}</span>
+        </button>`).join('') || '<p>No matching gifts. Try another name or describe your idea below.</p>';
+      pages.querySelector('[role=status]').textContent = count ? `Page ${page + 1} of ${count}` : 'No matches';
+      back.hidden = next.hidden = count <= 1;
+      back.disabled = page === 0;
+      next.disabled = page + 1 >= count;
+      syncChoices();
+    }
+
+    function syncChoices() {
+      for (const b of shelf.querySelectorAll('button')) {
+        const active = selected.has(gifts[b.dataset.pick]);
+        b.setAttribute('aria-pressed', String(active));
+        b.disabled = !active && selected.size >= 4;
+      }
+    }
+
+    function update() {
+      const items = [...selected];
+      const wrap = studio.querySelector('input:checked').value;
+      const label = P.wraps.find(([id]) => id === wrap)[1];
+      box.dataset.wrap = wrap;
+      box.querySelector('.parcel-items').innerHTML = items.map(p =>
+        `<span>${UL.artFor(p, '', 'thumb')}</span>`).join('') || UL.icon('heart');
+      picked.innerHTML = items.map((p, i) => `<button type="button" data-remove="${i}" aria-label="Remove ${e(p.name)}">
+        ${e(p.name)} ${UL.icon('close')}</button>`).join('');
+      const total = items.reduce((sum, p) => sum + p.pricePaise, 0);
+      studio.querySelector('.hamper-jump').textContent = `Preview box · ${items.length}/4 · ${UL.formatINR(total)} ↓`;
+      studio.querySelector('.hamper-price').innerHTML = `<span>${items.length} of 4 gifts · Item estimate</span><strong>${UL.formatINR(total)}</strong>`;
+      // The summary stays separate from the customer's editable text until submission.
+      const lines = items.length ? ['Hamper ideas', ...items.map(p => '• ' + p.name)] : [];
+      if (items.length || wrap !== 'standard') lines.push('Wrapping request — ' + label);
+      summary.textContent = lines.join('\n');
+      summary.hidden = !lines.length;
+      notes.required = !items.length;
+      form.querySelector('label[for=f-notes]').textContent = items.length ? 'More ideas (optional)' : 'Personalisation ideas *';
+      form.querySelector('#f-notes-hint').textContent = lines.length
+        ? 'Up to ' + Math.max(0, 998 - summary.textContent.length) + ' more characters. Your selection above is included.'
+        : 'Tell us about their favourite colours, interests or the message you’d like to add.';
+      syncChoices();
+    }
+
+    studio.querySelector('.hamper-jump').onclick = () => {
+      const desk = studio.querySelector('.hamper-desk');
+      desk.focus({ preventScroll: true });
+      desk.scrollIntoView({ block: 'start', behavior: UL.reduceMotion() ? 'instant' : 'smooth' });
+    };
+    search.oninput = () => { page = 0; showShelf(); };
+    back.onclick = () => { page--; showShelf(); shelf.querySelector('button:enabled')?.focus(); };
+    next.onclick = () => { page++; showShelf(); shelf.querySelector('button:enabled')?.focus(); };
+    shelf.onclick = event => {
+      const button = event.target.closest('button[data-pick]');
+      if (!button || button.disabled) return;
+      const product = gifts[button.dataset.pick];
+      if (selected.has(product)) selected.delete(product);
+      else selected.add(product);
+      update();
+    };
+    picked.onclick = event => {
+      const button = event.target.closest('button[data-remove]');
+      if (!button) return;
+      const index = Number(button.dataset.remove);
+      selected.delete([...selected][index]);
+      update();
+      (picked.children[index] || picked.lastElementChild || search).focus();
+    };
+    studio.querySelector('.hamper-wraps').onchange = update;
+    for (const b of studio.querySelectorAll('[data-review],[data-skip]')) {
+      b.onclick = () => {
+        form.elements.name.focus({ preventScroll: true });
+        form.scrollIntoView({ block: 'start', behavior: UL.reduceMotion() ? 'instant' : 'smooth' });
+      };
+    }
+    showShelf();
+    update();
+  }
+
+
   V.customize = (ctx) => {
-    const pre = UL.db.products.find((p) => p.slug === ctx.query.product);
-    const options = [['', 'Not sure yet — surprise me'], ...UL.db.products.filter((p) => p.status === 'published' && p.customizable).map((p) => [p.name, p.name])];
+    const gifts = P.availableGifts();
+    const pre = gifts.find(p => p.slug === ctx.query.product && p.customizable);
+    const options = [['', 'No specific product'], ...gifts.filter(p => p.customizable).map((p) => [p.name, p.name])];
     const today = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
     const wa = UL.whatsappUrl('Hi Unbox Love! I would like to customise a gift.');
     return {
-      title: 'Customise a hamper — Unbox Love',
-      html: `<div class="page-head"><div class="container"><nav class="crumbs"><a href="#/">Home</a> / Customise</nav><h1>Customise a hamper</h1><p>Customised · cute · unforgettable. Tell us who it’s for and we’ll make it special.</p></div></div>
-      <div class="container" style="max-width:820px;padding:2rem 0 4rem" id="enq-root">
+      title: 'Build a hamper — Unbox Love',
+      mount: root => mountHamper(root, gifts),
+      html: `<div class="page-head"><div class="container"><nav class="crumbs"><a href="#/">Home</a> / Customise</nav><h1>Build a hamper</h1><p>${gifts.length ? 'Choose their favourites, pick a wrap and tell us who it’s for.' : 'Tell us who it’s for and what they love.'}</p></div></div>
+      <div class="container" id="enq-root">
+        ${gifts.length ? hamperStudio() : '<p class="center">Have a special gift in mind? Describe it in the form below.</p>'}
         <form class="form-card" data-form="enquiry" novalidate>
           <div class="note-box">💌 <strong>Tell us what you have in mind.</strong> We’ll get back to you with ideas, pricing and a delivery estimate. Sending a request creates no order.</div>
+          <p data-hamper-summary hidden></p>
           <p class="hint">We’ll save your request and contact details for follow-up. <a href="#/policy/privacy" target="_blank" rel="noopener">Privacy details</a></p>
           <div class="form-grid">
             ${UL.field({ name: 'name', label: 'Your name', required: true, autocomplete: 'name', attrs: 'maxlength="80"' })}
             ${UL.field({ name: 'phone', label: 'Mobile number', required: true, type: 'tel', autocomplete: 'tel' })}
             <div class="full">${UL.field({ name: 'email', label: 'Email', required: true, type: 'email', autocomplete: 'email' })}</div>
-            <div class="full">${UL.field({ name: 'product', label: 'Product or hamper of interest', options, value: pre ? pre.name : '' })}</div>
+            <div class="full">${UL.field({ name: 'product', label: 'Product inspiration (optional)', options, value: pre ? pre.name : '' })}</div>
             ${UL.field({ name: 'occasion', label: 'Occasion', required: true, options: [['', 'Select…'], ...UL.db.occasions.map((o) => [o.name, o.name]), ['Other', 'Something else']] })}
             ${UL.field({ name: 'deliveryDate', label: 'Needed by', type: 'date', attrs: `min="${today}"`, required: true })}
             <div class="full">${UL.field({ name: 'budget', label: 'Budget range (optional)', options: [['', 'No preference'], ['Under ₹1,000', 'Under ₹1,000'], ['₹1,000 – ₹2,500', '₹1,000 – ₹2,500'], ['₹2,500 – ₹5,000', '₹2,500 – ₹5,000'], ['₹5,000+', '₹5,000+']] })}</div>
-            <div class="full">${UL.field({ name: 'notes', label: 'Personalisation ideas', required: true, rows: 5, attrs: 'maxlength="1000"', placeholder: 'Their favourite colours, a name or message, things they love… ✨', hint: 'The more you tell us, the cuter it gets.' })}</div>
+            <div class="full">${UL.field({ name: 'notes', label: 'Personalisation ideas', required: true, rows: 5, attrs: 'maxlength="1000"', placeholder: 'A name, a message or any other details…', hint: 'The more you tell us, the cuter it gets.' })}</div>
           </div>
           <label class="check" data-field="consent"><input type="checkbox" name="consent" id="f-consent"><span>I agree to be contacted about this enquiry by phone, WhatsApp or email.</span></label>
           <p class="field-error" id="f-consent-err" role="alert"></p>

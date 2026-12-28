@@ -67,6 +67,21 @@ def check(browser, width, height):
     page.goto(BASE + 'shop')
     titles = page.locator('.card-title')
     expect(titles).to_have_count(3)
+    angle = page.locator('.angle-toggle')
+    expect(angle).to_have_count(1)
+    expect(page.locator('.other-angle')).to_have_count(0)
+    if width >= 900:
+        page.locator('.card-media').first.hover()
+        expect(page.locator('.other-angle')).to_have_css('opacity', '1')
+        page.mouse.move(0, 0)
+        expect(page.locator('.other-angle')).to_have_css('opacity', '0')
+    angle.tap() if width < 900 else angle.click()
+    expect(angle).to_have_attribute('aria-pressed', 'true')
+    expect(page.locator('.other-angle')).to_have_css('opacity', '1')
+    expect(page.locator('.other-angle')).to_have_attribute('src', 'https://local.test/mark.svg?two')
+    angle.press('Enter')
+    expect(page.locator('.other-angle')).to_have_css('opacity', '0')
+    assert not writes
     page.check('#shop-stock')
     expect(titles).to_have_count(2)
     page.fill('#shop-search', 'Tulip')
@@ -118,6 +133,10 @@ def check(browser, width, height):
         expect(page.locator('#app')).to_contain_text('This page wandered off', timeout=1800)
         page.click('#app a[href="#/shop"]')
         expect(titles).to_have_count(3)
+    fail_photo = True
+    angle.click()
+    expect(angle).to_have_count(0)
+    expect(page.locator('.card-media .photo').first).to_have_attribute('src', 'https://local.test/mark.svg?one')
     assert not errors, errors
     print('PASS recovery', width, flush=True)
     page.close()

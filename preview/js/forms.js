@@ -31,7 +31,12 @@
     if (!f.occasion) errors.occasion = 'Pick an occasion.';
     if (!f.deliveryDate) errors.deliveryDate = 'When do you need it by?';
     else if (f.deliveryDate < new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10)) errors.deliveryDate = 'Choose today or a future date.';
-    if (String(f.notes || '').trim().length < 10) errors.notes = 'Give us a little more detail (at least 10 characters).';
+    const summary = form.querySelector('[data-hamper-summary]')?.textContent || '';
+    if (form.elements.notes.required && String(f.notes || '').trim().length < 10) {
+      errors.notes = 'Give us a little more detail (at least 10 characters).';
+    }
+    if (summary) f.notes = [summary, f.notes].filter(Boolean).join('\n\n');
+    if (f.notes.length > 1000) errors.notes = 'Shorten your ideas by ' + (f.notes.length - 1000) + ' characters to include your hamper.';
     const consentBox = form.querySelector('#f-consent');
     const consentErr = form.querySelector('#f-consent-err');
     const ok = UL.showErrors(form, errors);
@@ -44,12 +49,15 @@
     form.dataset.requestId ||= crypto.randomUUID();
     // Keep the visible details in sync with the submitted snapshot, even on slow connections.
     const controls = [...form.querySelectorAll('input:enabled, select:enabled, textarea:enabled')];
+    const studio = form.closest('#enq-root')?.querySelector('.hamper-studio');
+    if (studio) studio.disabled = true;
     controls.forEach(control => { control.disabled = true; });
     busy(form, true, 'Sending…');
     let r;
     try {
       r = await UL.net.post('/api/enquiries', { ...f, consent: true, requestId: form.dataset.requestId });
     } finally {
+      if (studio) studio.disabled = false;
       controls.forEach(control => { control.disabled = false; });
       busy(form, false);
     }
@@ -611,6 +619,7 @@
       return;
     }
     panel.querySelector('#f-giftMessage-hint').textContent = f.giftMessage.value.length + ' / 240 · Up to 8 lines';
+    panel.querySelector('.wrap-model').dataset.wrap = gift.wrap;
     panel.querySelector('[data-card-preview]').innerHTML = UL.parts.giftCard(gift);
   }
 

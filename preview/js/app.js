@@ -697,7 +697,7 @@
     if (booting) return; // boot renders the latest hash when its reads finish
     let earlyRead, catalogueReady;
     try {
-      if (path === '/' || path === '/shop' || path === '/favourites' || path.startsWith('/product/') ||
+      if (path === '/' || path === '/shop' || path === '/customize' || path === '/favourites' || path.startsWith('/product/') ||
           (path === '/finder' && parseHash().query.show === 'ideas')) {
         // The product endpoint always checks this item's price and stock. Only
         // recommendations need the full catalogue, which can span many pages.

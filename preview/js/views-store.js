@@ -24,6 +24,51 @@
     return `<button data-product-name="${e(p.name)}" class="wish ${wished ? 'on' : ''}" type="button" data-action="wish" data-id="${e(p._id)}" aria-pressed="${wished}" aria-label="${wished ? 'Remove' : 'Save'} ${e(p.name)} ${wished ? 'from' : 'to'} favourites">${UL.icon('heart')}</button>`;
   }
 
+  // The second photo stays inert until the shopper looks for another angle.
+  function otherAngle(p) {
+    const second = p.images?.find(photo => photo?.url && photo.url !== p.images[0]?.url);
+    if (!p.images?.[0]?.url || !second) return '';
+    return `<template>${UL.artFor({ name: p.name, images: [second] })}</template>
+      <button type="button" class="angle-toggle" aria-label="Second photo of ${e(p.name)}" aria-pressed="false">
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+          <rect x="7" y="3" width="14" height="15" rx="3"/><path d="M3 7v11q0 3 3 3h11M7 14l4-4 4 4 2-2 4 4"/><circle cx="16.5" cy="7.5" r="1"/>
+        </svg>
+      </button>`;
+  }
+
+  function revealAngle(shot) {
+    const template = shot.querySelector('template');
+    if (!template) return;
+    const image = template.content.firstElementChild;
+    const button = shot.querySelector('.angle-toggle');
+    image.classList.add('other-angle');
+    image.setAttribute('aria-hidden', 'true');
+    image.onload = () => image.classList.add('loaded');
+    image.onerror = () => {
+      if (image.hasAttribute('srcset') || !image.complete || image.naturalWidth) return;
+      image.remove();
+      if (button.getAttribute('aria-pressed') === 'true') UL.toast('Second photo unavailable.', 'info');
+      if (button === document.activeElement) shot.querySelector('.card-media').focus();
+      button.remove();
+    };
+    shot.querySelector('.card-media').prepend(image);
+    template.remove();
+  }
+  document.addEventListener('pointerover', event => {
+    if (event.pointerType !== 'mouse') return;
+    const link = event.target.closest('.card-media');
+    if (link && !link.contains(event.relatedTarget) && link.parentElement.querySelector('.angle-toggle')) {
+      revealAngle(link.parentElement);
+    }
+  });
+  document.addEventListener('click', event => {
+    const button = event.target.closest('.angle-toggle');
+    if (!button) return;
+    const shot = button.closest('.card-shot');
+    revealAngle(shot);
+    button.setAttribute('aria-pressed', String(button.getAttribute('aria-pressed') !== 'true'));
+  });
+
   P.productCard = (p, i = 0) => {
     const cat = UL.catBySlug(p.categorySlug);
     const sold = p.stock <= 0;
@@ -34,6 +79,7 @@
       <div class="card-shot"><a class="card-media" data-gift-link href="/gifts/${encodeURIComponent(p.slug)}" aria-label="${e([p.name, ...badges].join(' '))}">${UL.artFor(p)}
         <span class="badges">${p.isNew ? '<span class="badge b-new">New</span>' : ''} ${sold ? '<span class="badge b-sold">Sold out</span>' : low ? `<span class="badge b-low">Only ${p.stock} left</span>` : ''}</span>
       </a>
+        ${otherAngle(p)}
         <button class="quick-trigger" type="button" data-action="quick-look" data-id="${e(p._id)}" data-slug="${e(p.slug)}" aria-haspopup="dialog" aria-label="Quick view of ${e(p.name)}">Quick view</button>
       </div>
       ${wishButton(p)}
@@ -211,10 +257,12 @@
   }, true);
 
   // Only recommend gifts from visible collections, using the same paise prices as the shop.
-  function homeGifts() {
+  function availableGifts() {
     const visible = new Set(UL.db.categories.filter(c => c.visible).map(c => c.slug));
     return UL.db.products.filter(p => visible.has(p.categorySlug) && UL.isPurchasable(p));
   }
+
+  P.availableGifts = availableGifts;
 
   function openSurprise(trigger) {
     trigger.focus({ preventScroll: true });
@@ -235,7 +283,7 @@
     let previous;
     function draw() {
       const cap = limit.value ? Number(limit.value) * 100 : Infinity;
-      const gifts = homeGifts().filter(p => p.pricePaise <= cap);
+      const gifts = availableGifts().filter(p => p.pricePaise <= cap);
       another.hidden = gifts.length < 2;
       if (!gifts.length) {
         result.innerHTML = `<h2>${limit.value ? 'No picks in this budget' : 'No picks available right now'}</h2>
@@ -373,7 +421,7 @@
             <p class="lead">Pick a gift or build a hamper around their favourite things. Add a note in your own words.</p>
             <div class="hero-cta">
               <a class="btn btn-primary" href="#/shop">Shop gifts</a>
-              <a class="btn btn-ghost" href="#/customize">Customise a hamper</a>
+              <a class="btn btn-ghost" href="#/customize">Build a hamper</a>
               <a class="finder-link" href="#/finder">${UL.icon('sparkle')} Gift finder</a>
             </div>
             <ul class="trust"><li>${UL.icon('truck')} ${e(UL.config.shipping.coverage)} delivery</li><li>${UL.icon('heart')} Made with love</li><li>${UL.icon('edit')} Personal notes</li></ul>
@@ -393,7 +441,7 @@
 
   V.home = ({ heroReady = false } = {}) => {
     const previousDesk = document.querySelector('#app .stationery');
-    const gifts = homeGifts();
+    const gifts = availableGifts();
     const featured = gifts.filter(p => p.featured).slice(0, 4);
     const fresh = gifts.filter(p => p.isNew && !featured.includes(p)).slice(0, 4);
     const cats = UL.db.categories.filter((c) => c.visible).sort((a, b) => a.order - b.order);
@@ -1064,6 +1112,13 @@
 
   /* ---------- CHECKOUT (POST /api/checkout; payment is a separate step on the order page) ---------- */
   const wraps = [['standard', 'Standard packaging'], ['ribbon', 'Ribbon wrap'], ['kraft', 'Kraft paper wrap']];
+  P.wraps = wraps;
+  P.wrapPreview = (open = false) => `<div class="wrap-model ${open ? 'is-open' : ''}" data-wrap="standard" aria-hidden="true">
+    <div class="parcel">
+      ${open ? '<div class="parcel-items"></div>' : ''}
+      <div class="parcel-front"><span class="parcel-band"></span><span class="parcel-seal">${UL.icon('heart')}</span></div>
+    </div>
+  </div>`;
   P.giftCard = g => `<div class="ul-note-card" dir="auto">
     <span aria-hidden="true">— ♡ —</span>
     <strong>Dear ${e(g.recipient || '…')},</strong>
@@ -1088,6 +1143,7 @@
         <p class="eyebrow">Card preview</p>
         <div data-card-preview></div>
         ${UL.field({ name: 'giftWrap', label: 'Wrapping request', options: wraps, hint: 'No extra charge. Subject to availability.' })}
+        <div class="wrap-sample">${P.wrapPreview()}<span>Wrapping preview</span></div>
         <label class="check"><input type="checkbox" name="surprise"><span>Keep it a surprise<small>Use a plain outer parcel. The courier may contact the recipient.</small></span></label>
         <label class="check"><input type="checkbox" name="hidePrices" checked><span>Leave prices out of the box<small>Required for surprises. Your order summary still shows the total.</small></span></label>
       </div>
