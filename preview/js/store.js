@@ -325,4 +325,10 @@
       return r;
     },
   };
+  // Start the existing session read while deferred view scripts are still downloading.
+  if (typeof document !== 'undefined' && document.currentScript?.hasAttribute('data-start-catalogue')) {
+    UL.auth.initialRead = UL.auth.load().then(() => undefined, () => {
+      UL.auth.loadError = 'Could not check your session. Please try again.';
+    });
+  }
 })();

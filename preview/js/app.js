@@ -165,12 +165,31 @@
     const mark = b.logoSrc
       ? `<img class="logo-mark" src="${e(b.logoSrc)}" alt="" width="44" height="44">`
       : `<svg class="logo-mark" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="21" fill="#FCE7EA" stroke="#F6C1CC" stroke-width="2"/><rect x="11" y="23" width="22" height="12" rx="2.5" fill="#F6C1CC"/><rect x="9" y="18" width="26" height="6" rx="2.5" fill="#D4607E"/><rect x="20" y="18" width="4" height="17" fill="#FFF8F1"/><path d="M22 18c-1-5-6-6-7-3.5s3 3.5 7 3.5zM22 18c1-5 6-6 7-3.5s-3 3.5-7 3.5z" fill="#8C2F4B"/></svg>`;
-    document.getElementById('logo-link').innerHTML = `${mark}<span class="logo-text"><span class="logo-name">Unbox <b>Love</b></span><span class="logo-tag">${e(b.tagline)}</span></span>`;
+    document.getElementById('logo-link').removeAttribute('aria-label');
+    document.getElementById('logo-link').innerHTML = `${mark}<span class="logo-text"><span class="logo-name">Unbox <b>Love</b></span> <span class="logo-tag">${e(b.tagline)}</span></span><span class="sr"> — home</span>`;
   }
 
   function renderAnnounce() {
     const items = [`📦 ${UL.config.shipping.coverage} delivery`, '🎁 Hampers made with love & a little chaos', '💌 Customised · cute · unforgettable', `🎀 ${UL.config.brand.bioLine}`];
     const track = document.getElementById('announce-track');
+    const motion = matchMedia('(prefers-reduced-motion: reduce)');
+    function syncMotion() {
+      track.tabIndex = motion.matches ? 0 : -1;
+      track.scrollLeft = 0;
+    }
+    syncMotion();
+    motion.addEventListener?.('change', syncMotion);
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'announce-toggle';
+    function pause(paused) {
+      track.style.animationPlayState = paused ? 'paused' : '';
+      toggle.textContent = paused ? '▶' : 'Ⅱ';
+      toggle.setAttribute('aria-label', paused ? 'Resume announcements' : 'Pause announcements');
+    }
+    pause(false);
+    toggle.addEventListener('click', () => pause(track.style.animationPlayState !== 'paused'));
+    track.after(toggle);
     const html = items.map((t) => `<span>${e(t)}</span>`).join('');
     track.innerHTML = html + `<span aria-hidden="true" style="display:contents">${html}</span>`;
   }
@@ -672,7 +691,7 @@
     const catalogueReady = UL.catalogue.initialRead || Promise.resolve().then(() => UL.catalogue.load()).catch(() => false);
     const earlyRead = readRoute();
     try {
-      await UL.auth.load();
+      await (UL.auth.initialRead || UL.auth.load());
     } catch (_) {
       UL.auth.loadError = 'Could not check your session. Please try again.';
     }

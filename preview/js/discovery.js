@@ -186,7 +186,7 @@
     const photos = p.images.filter(x => x?.url);
     if (!photos.length) return `<div class="pdp-media">${UL.artFor(p, null, 'detail')}</div>`;
     return `<div class="gallery" role="group" aria-label="Product photos">
-      <button type="button" class="pdp-media" aria-label="Enlarge photo of ${e(p.name)}">
+      <button type="button" class="pdp-media" aria-label="Enlarge photo of ${e(p.name)}, 1 / ${photos.length}">
         ${UL.artFor({ ...p, images: photos }, null, 'detail')}
         <span class="photo-counter" aria-hidden="true">${UL.icon('search')}<span>1 / ${photos.length}</span></span>
       </button>
@@ -298,7 +298,7 @@
         img.replaceWith(Object.assign(document.createElement('span'), {
           className: 'missing-photo', textContent: 'Photo unavailable',
         }));
-        main.setAttribute('aria-label', 'Retry photo ' + (current + 1) + ' in viewer');
+        main.setAttribute('aria-label', `Photo unavailable, ${current + 1} / ${photos.length}. Retry in viewer`);
       }
     }, true);
 
@@ -307,7 +307,7 @@
       const photo = photos[current];
       main.querySelector('img, .missing-photo').outerHTML = UL.artFor({ ...p, images: [photo] }, p.name + ', photo ' + (current + 1), 'detail');
       main.querySelector('.photo-counter span').textContent = `${current + 1} / ${photos.length}`;
-      main.setAttribute('aria-label', 'Enlarge ' + (photo.alt?.trim() || p.name) + ', photo ' + (current + 1));
+      main.setAttribute('aria-label', 'Enlarge ' + (photo.alt?.trim() || p.name) + ', photo ' + (current + 1) + ' / ' + photos.length);
       buttons.forEach((b, i) => b.setAttribute('aria-pressed', String(i === current)));
       const strip = gallery.querySelector('.photo-strip');
       if (strip) {

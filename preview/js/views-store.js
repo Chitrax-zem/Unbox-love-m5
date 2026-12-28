@@ -28,10 +28,11 @@
     const cat = UL.catBySlug(p.categorySlug);
     const sold = p.stock <= 0;
     const low = !sold && p.stock <= UL.config.lowStockThreshold;
+    const badges = [p.isNew && 'New', sold ? 'Sold out' : low && `Only ${p.stock} left`].filter(Boolean);
     const hasVariants = (p.variants || []).length > 0;
     return `<article class="card reveal" style="--d:${(i % 4) * 70}ms">
-      <div class="card-shot"><a class="card-media" data-gift-link href="/gifts/${encodeURIComponent(p.slug)}" aria-label="${e(p.name)}">${UL.artFor(p)}
-        <span class="badges">${p.isNew ? '<span class="badge b-new">New</span>' : ''}${sold ? '<span class="badge b-sold">Sold out</span>' : low ? `<span class="badge b-low">Only ${p.stock} left</span>` : ''}</span>
+      <div class="card-shot"><a class="card-media" data-gift-link href="/gifts/${encodeURIComponent(p.slug)}" aria-label="${e([p.name, ...badges].join(' '))}">${UL.artFor(p)}
+        <span class="badges">${p.isNew ? '<span class="badge b-new">New</span>' : ''} ${sold ? '<span class="badge b-sold">Sold out</span>' : low ? `<span class="badge b-low">Only ${p.stock} left</span>` : ''}</span>
       </a>
         <button class="quick-trigger" type="button" data-action="quick-look" data-id="${e(p._id)}" data-slug="${e(p.slug)}" aria-haspopup="dialog" aria-label="Quick view of ${e(p.name)}">Quick view</button>
       </div>

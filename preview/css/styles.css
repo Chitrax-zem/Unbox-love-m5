@@ -86,9 +86,14 @@ button { cursor: pointer; }
 .link-btn { background: none; border: 0; padding: 0; color: var(--maroon); text-decoration: underline; text-underline-offset: 3px; }
 
 /* ---------- announcement + preview note ---------- */
-.announce { background: var(--maroon); color: #FFE9EE; font-size: .84rem; overflow: hidden; white-space: nowrap; }
+.announce { position: relative; background: var(--maroon); color: #FFE9EE; font-size: .84rem; overflow: hidden; white-space: nowrap; }
 .announce-track { display: inline-flex; gap: 3rem; padding: .5rem 0; animation: marquee 32s linear infinite; }
-.announce:hover .announce-track { animation-play-state: paused; }
+.announce-track:hover { animation-play-state: paused; }
+.announce-toggle {
+  position: absolute; right: 0; inset-block: 0; width: 44px; background: var(--maroon);
+  color: white; border: 0; border-left: 1px solid #fff5; font-weight: 700;
+}
+.announce-toggle:focus-visible { outline: 2px solid white; outline-offset: -4px; }
 .announce span { display: inline-flex; gap: .5rem; align-items: center; }
 @keyframes marquee { to { transform: translateX(-50%); } }
 .preview-note { background: #FFF3C9; color: #5B4300; font-size: .85rem; padding: .5rem 0; border-bottom: 1px solid #F0DD9A; }
@@ -102,7 +107,7 @@ button { cursor: pointer; }
 .logo-mark { width: 44px; height: 44px; flex: none; }
 .logo-text { display: flex; flex-direction: column; line-height: 1; }
 .logo-name { font-family: var(--font-display); font-size: 1.45rem; font-weight: 700; letter-spacing: .01em; }
-.logo-name b { color: var(--rose); font-family: var(--font-script); font-weight: 400; font-size: 1.35rem; }
+.logo-name b { color: var(--rose-ink); font-family: var(--font-script); font-weight: 400; font-size: 1.35rem; }
 .logo-tag { font-size: .62rem; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); margin-top: 3px; }
 .logo:hover .logo-mark { animation: wiggle .6s; }
 .nav { display: flex; gap: .25rem; }
@@ -448,7 +453,7 @@ html[data-gift] #splash { display: none; }
 #splash { position: fixed; inset: 0; z-index: 300; background: var(--blush); display: grid; place-items: center; text-align: center; animation: splashOut .5s ease 1.5s forwards; }
 #splash .box { width: 190px; margin: 0 auto .4rem; }
 #splash .name { font-family: var(--font-display); font-size: 2.1rem; color: var(--maroon); font-weight: 700; }
-#splash .tag { font-family: var(--font-script); color: var(--rose); font-size: 1.1rem; animation: fade .8s ease .5s both; }
+#splash .tag { font-family: var(--font-script); color: var(--rose-ink); font-size: 1.1rem; animation: fade .8s ease .5s both; }
 @keyframes splashOut { to { opacity: 0; visibility: hidden; } }
 
 /* ---------- art animation hooks (SVG) ---------- */
@@ -524,7 +529,8 @@ html[data-gift] #splash { display: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
   .reveal { opacity: 1; transform: none; }
-  .announce-track { overflow-x: auto; }
+  .announce-toggle, .announce-track [aria-hidden] { display: none !important; }
+  .announce-track { max-width: 100%; overflow-x: auto; vertical-align: top; }
   #splash { display: none; }
 }
 
