@@ -318,11 +318,13 @@
     },
     async signOut() {
       const r = await UL.net.post('/api/auth/logout');
-      // Whatever the server said, this browser no longer treats itself as signed in.
+      // Hide local account data even if the session cookie may still be valid.
+      const confirmed = r.ok && r.status === 200 && r.data?.ok === true;
       me = null; UL.net.setCsrf(null);
-      UL.auth.loadError = null;
+      UL.auth.loadError = confirmed ? null :
+        'We couldn’t confirm logout. You may still be signed in. Choose Try again to check your account, then log out if it reopens.';
       UL.emit('auth');
-      return r;
+      return confirmed ? r : authError(UL.auth.loadError);
     },
   };
   // Start the existing session read while deferred view scripts are still downloading.

@@ -1,4 +1,4 @@
-"""Offline account UI tests. All requests are intercepted, including favourite edits."""
+"""Offline account, session, address and support journeys. All requests are intercepted."""
 import os
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -13,8 +13,11 @@ def check(browser, width, height):
     page.set_default_timeout(5000)
     errors, lookups, writes = [], [], []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    user = dict(id="customer", name="Test Customer", role="customer", emailVerified=True,
+    customer = dict(id="customer", name="Test Customer", role="customer", emailVerified=True,
                 email="shopper@example.test")
+    user = None
+    logout_attempts = 0
+    addresses = []
     gifts = [dict(id=str(i), name=name, slug=f'gift-{i}', pricePaise=price, images=[],
                   availability=stock, category=dict(name="Gifts", slug="gifts"))
              for i, (name, price, stock) in enumerate([
@@ -32,7 +35,7 @@ def check(browser, width, height):
                   else ['pending_payment', 'expired'])
         return dict(id=str(i), orderNumber=f'UL-TEST{i:04d}', status=status, items=[item],
                     paymentStatus="pending" if status in ['pending_payment', 'expired'] else "paid",
-                    customer=dict(name=user['name'], phone='9876543210'),
+                    customer=dict(name=customer['name'], phone='9876543210'),
                     address=dict(line1="4 Garden Road", city="Lucknow", state="Uttar Pradesh", pincode="226001"),
                     subtotalPaise=259800, totalPaise=264800, shippingPaise=5000, createdAt=created,
                     history=[dict(status=s, at=f'2026-12-{18 + j}T09:45:00Z') for j, s in enumerate(events)],
@@ -48,7 +51,7 @@ def check(browser, width, height):
 
     ticket = None
     def fixture(route):
-        nonlocal ticket
+        nonlocal ticket, user, logout_attempts
         req = route.request
         url = urlsplit(req.url)
         if url.hostname != 'local.test':
@@ -56,8 +59,38 @@ def check(browser, width, height):
         path = url.path
         if not path.startswith('/api/'):
             return route.fulfill(path=PREVIEW / path.lstrip('/'))
+        if path == '/api/auth/register':
+            return route.fulfill(status=202, json=dict(otpRequired=True, challenge='a' * 96))
+        if path in ['/api/auth/verification/confirm', '/api/auth/login']:
+            user = customer
+            return route.fulfill(json=dict(user=user, verified=True))
+        if path == '/api/auth/logout':
+            assert req.method == 'POST' and req.headers.get('x-csrf-token') == 'fixture-token'
+            logout_attempts += 1
+            if logout_attempts == 1:
+                return route.fulfill(status=503, json={})
+            if logout_attempts == 2:
+                return route.fulfill(status=200, body='<html>Unavailable</html>')
+            user = None
+            return route.fulfill(json={'ok': True})
+        if path == '/api/account/addresses':
+            if req.method == 'POST':
+                body = req.post_data_json
+                assert body['action'] in ['save', 'remove']
+                if body['action'] == 'save':
+                    addresses.append(body['entry'])
+                else:
+                    addresses.remove(body['entry'])
+            return route.fulfill(json=dict(customerId=customer['id'], entries=addresses))
         if path == '/api/support':
             if req.method == 'POST':
+                if req.post_data_json['topic'] == 'Cancellation':
+                    assert req.post_data_json == dict(orderId='0', topic='Cancellation',
+                        message='Please review my cancellation', version=2)
+                    ticket['entries'].append(dict(by='Customer', label='Cancellation',
+                        message=req.post_data_json['message'], at=created))
+                    ticket.update(version=3, topic='Cancellation', status='Open')
+                    return route.fulfill(json=dict(ticket=ticket))
                 assert req.post_data_json == dict(orderId='0',topic='Delivery',message='Parcel missing',version=0)
                 ticket = dict(version=1,topic='Delivery',status='Open',entries=[
                     dict(by='Customer',label='Delivery',message='<b>Parcel missing</b>',at=created)])
@@ -84,8 +117,12 @@ def check(browser, width, height):
             return route.fulfill(json=dict(order=orders[int(path.split('/')[-1])]))
         if path == '/api/favourites' and fail_saved:
             return route.fulfill(status=503, json=dict(error=dict(message="Unavailable")))
-        data = {'/api/auth/me': dict(user=user), '/api/favourites': dict(ids=ids),
-                '/api/cart': dict(lines=[]), '/api/products': dict(items=gifts),
+        if path == '/api/auth/me' and not user:
+            return route.fulfill(status=401, json={})
+        data = {'/api/auth/me': dict(user=user, csrfToken='fixture-token'), '/api/favourites': dict(ids=ids),
+                '/api/cart': dict(lines=[dict(productId='2', name='Pearl Bracelet', slug='gift-2',
+                    quantity=1, stock=3, unitPricePaise=55000, lineTotalPaise=55000)],
+                    subtotalPaise=55000, shippingPaise=0, totalPaise=55000, canCheckout=True), '/api/products': dict(items=gifts),
                 '/api/categories': dict(items=[])}.get(path, {})
         route.fulfill(json=data)
 
@@ -96,7 +133,17 @@ def check(browser, width, height):
         page.evaluate('route => location.hash = route', route)
 
     page.route('**/*', fixture)
-    page.goto("https://local.test/index.html?nosplash#/account")
+    page.goto("https://local.test/index.html?nosplash#/register?next=account")
+    submit = page.locator('#app form [type=submit]')
+    page.fill('#f-name', customer['name'])
+    page.fill('#f-email', customer['email'])
+    page.fill('#f-password', 'example only 123')
+    page.fill('#f-confirm', 'example only 123')
+    submit.click()
+    expect(page.locator('#f-code')).to_be_focused()
+    assert user is None
+    page.fill('#f-code', '123456')
+    submit.click()
     expect(page.locator('#my-orders')).to_contain_text('Couldn’t load your orders')
     expect(page.locator('#order-count')).to_have_text('—')
     fail_history = False
@@ -133,15 +180,31 @@ def check(browser, width, height):
     page.click('[data-action=refresh-order]')
     page.click('[data-open-support]')
     expect(page.locator('[data-thread]')).to_contain_text('Delivery · Open')
+    expect(page.locator('[data-support] option', has_text='Cancellation')).to_have_count(0)
+    ticket['entries'].append(dict(by='Store', label='Delivery', message='Checking with courier', at=created))
+    ticket.update(version=2, status='Resolved')
+    page.click('[data-reload]')
+    expect(page.locator('[data-thread]')).to_contain_text('Checking with courier')
+    expect(page.locator('[data-thread]')).to_contain_text('Delivery · Resolved')
     orders[0] = order(0, 'delivered')
+    orders[0]['history'][-1]['at'] = page.evaluate('new Date(Date.now() - 86400000).toISOString()')
     page.click('[data-action=refresh-order]')
     expect(page.locator('.order-progress [aria-current=step]')).to_contain_text('Delivered')
     expect(page.locator('.shipment-card')).to_have_count(0)
+    page.click('[data-open-support]')
+    page.select_option('[data-support] select', 'Cancellation')
+    page.fill('[data-support] textarea', 'Please review my cancellation')
+    page.click('[data-support] [type=submit]')
+    expect(page.locator('[data-thread]')).to_contain_text('Cancellation · Open')
+    expect(page.locator('.order-progress [aria-current=step]')).to_contain_text('Delivered')
+    orders[0]['history'][-1]['at'] = page.evaluate('new Date(Date.now() - 8 * 86400000).toISOString()')
     orders[0]['shipment'] = dict(carrier='Other', waybill='A' * 40, url='javascript:alert(1)')
     page.click('[data-action=refresh-order]')
     expect(page.locator('.shipment-card strong')).to_have_text('A' * 40)
     expect(page.locator('.shipment-card a')).to_have_count(0)
     fits()
+    page.click('[data-open-support]')
+    expect(page.locator('[data-support] option', has_text='Cancellation')).to_have_count(0)
     go('#/order/1')
     expect(page.locator('[data-action=pay-order]')).to_be_visible()
     expect(page.locator('.order-progress')).not_to_contain_text("Confirmed")
@@ -199,6 +262,45 @@ def check(browser, width, height):
     expect(page.locator('#my-orders')).to_contain_text('No orders yet')
     expect(page.locator('.account-counts a').first).to_contain_text('2')
     assert page.evaluate("!JSON.stringify([sessionStorage,localStorage]).includes('Garden Road')")
+    go('#/checkout')
+    for key, value in [('phone', '9876543210'), ('line1', '4 Garden Road'), ('city', 'Lucknow'), ('pin', '226001')]:
+        page.fill('#f-' + key, value)
+    page.select_option('#f-state', label='Uttar Pradesh')
+    page.click('[data-save-address]')
+    expect(page.locator('[data-save-note]')).to_contain_text('Saved to your account')
+    page.reload()
+    expect(page.locator('#f-line1')).to_have_value('')
+    page.click('[data-address-toggle]')
+    page.click('[data-use]')
+    expect(page.locator('#f-line1')).to_have_value('4 Garden Road')
+    page.click('[data-address-toggle]')
+    page.once('dialog', lambda dialog: dialog.accept())
+    page.click('[data-remove]')
+    expect(page.locator('[data-book-note]')).to_contain_text('Removed')
+    assert not addresses
+    go('#/account')
+    for _ in range(2):
+        page.click('[data-action=logout]')
+        expect(page.locator('#app')).to_contain_text('may still be signed in')
+        expect(page.locator('#app')).not_to_contain_text(customer['email'])
+        expect(page.locator('#cart-count')).to_be_empty()
+        fits()
+        page.click('[data-action=refresh-session]')
+        expect(page.locator('.account-counts a').first).to_contain_text('2')
+    page.click('[data-action=logout]')
+    page.wait_for_url('**#/')
+    assert logout_attempts == 3 and user is None
+    expect(page.locator('#cart-count')).to_be_empty()
+    go('#/account')
+    expect(page.locator('#app')).to_contain_text('Log in to see your account')
+    page.reload()
+    expect(page.locator('#app')).to_contain_text('Log in to see your account')
+    go('#/login?next=account')
+    page.fill('#f-email', customer['email'])
+    page.fill('#f-password', 'example only 123')
+    submit.click()
+    expect(page.locator('.verified-email')).to_have_text('Email verified')
+    assert page.evaluate("! /Garden Road|example only|fixture-token/.test(JSON.stringify([sessionStorage,localStorage]))")
     user = None
     page.reload()
     expect(page.locator('#app')).to_contain_text('Log in to see your account')

@@ -549,13 +549,24 @@
       el.disabled = true;
       try {
         await UL.auth.load();
-        updateChrome();
-        UL.drawer.render();
         if (UL.auth.loadError) { UL.toast(UL.auth.loadError, 'error'); return; }
-        await UL.router.refresh();
+        // Rebuild account counts and cart from the newly confirmed session.
+        UL.emit('auth');
       } finally { el.disabled = false; }
     },
-    async logout() { await UL.auth.signOut(); UL.cart.reset(); UL.toast('Logged out', 'info'); location.hash = '#/'; },
+    async logout(el) {
+      if (el.disabled) return;
+      el.disabled = true;
+      el.textContent = 'Logging out…';
+      const result = await UL.auth.signOut();
+      if (!result.ok) {
+        UL.toast(result.error.message, 'error');
+        if (parseHash().path !== '/account') location.hash = '#/account';
+        return;
+      }
+      UL.toast('Logged out', 'info');
+      location.hash = '#/';
+    },
   };
 
   document.addEventListener('click', (ev) => {
