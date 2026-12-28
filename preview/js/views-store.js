@@ -211,6 +211,11 @@
   }, true);
 
   // Only recommend gifts from visible collections, using the same paise prices as the shop.
+  function homeGifts() {
+    const visible = new Set(UL.db.categories.filter(c => c.visible).map(c => c.slug));
+    return UL.db.products.filter(p => visible.has(p.categorySlug) && UL.isPurchasable(p));
+  }
+
   function openSurprise(trigger) {
     trigger.focus({ preventScroll: true });
     UL.modal.open(`<section class="gift-pick">
@@ -230,9 +235,7 @@
     let previous;
     function draw() {
       const cap = limit.value ? Number(limit.value) * 100 : Infinity;
-      const categories = new Set(UL.db.categories.filter(c => c.visible).map(c => c.slug));
-      const gifts = UL.db.products.filter(p => categories.has(p.categorySlug) &&
-        UL.isPurchasable(p) && p.pricePaise <= cap);
+      const gifts = homeGifts().filter(p => p.pricePaise <= cap);
       another.hidden = gifts.length < 2;
       if (!gifts.length) {
         result.innerHTML = `<h2>${limit.value ? 'No picks in this budget' : 'No picks available right now'}</h2>
@@ -390,9 +393,9 @@
 
   V.home = ({ heroReady = false } = {}) => {
     const previousDesk = document.querySelector('#app .stationery');
-    const pub = UL.db.products.filter((p) => p.status === 'published');
-    const featured = pub.filter((p) => p.featured).slice(0, 4);
-    const fresh = pub.filter((p) => p.isNew).slice(0, 4);
+    const gifts = homeGifts();
+    const featured = gifts.filter(p => p.featured).slice(0, 4);
+    const fresh = gifts.filter(p => p.isNew && !featured.includes(p)).slice(0, 4);
     const cats = UL.db.categories.filter((c) => c.visible).sort((a, b) => a.order - b.order);
     const handle = UL.config.brand.instagramHandle;
 

@@ -79,7 +79,7 @@ def check_surprises(browser, width):
     category = dict(slug='gifts', name='Gifts')
     hidden = dict(slug='cloudinary-test', name='Test')
     gifts = [dict(id=str(i), slug=f'pick-{i}', category=hidden if i == 3 else category,
-                  name=name, pricePaise=price, availability=stock, images=[])
+                  name=name, pricePaise=price, availability=stock, images=[], isNew=True, featured=i != 1)
              for i, (name, price, stock) in enumerate([
                  ('Roses', 50000, 'in_stock'), ('Daisies', 75000, 'in_stock'),
                  ('Sold', 10000, 'sold_out'), ('Hidden', 10000, 'in_stock')])]
@@ -108,6 +108,8 @@ def check_surprises(browser, width):
       value: {writeText: async value => { window.testCopy = value; }}
     })""")
     page.goto('https://local.test/index.html?nosplash#/')
+    expect(page.locator('[aria-labelledby="feat-h"] .card-title')).to_have_text(['Roses'])
+    expect(page.locator('[aria-labelledby="new-h"] .card-title')).to_have_text(['Daisies'])
     trigger = page.locator('[data-surprise]')
     trigger.click()
     budget = page.locator('.gift-pick select')
@@ -137,7 +139,9 @@ def check_surprises(browser, width):
     page.click('[data-next-note]')
     expect(words).not_to_have_text(previous)
     message = 'Dear Rose <A>,\n' + words.inner_text()
+    gifts[1]['featured'] = True
     page.evaluate('UL.router.refreshAvailability(true)')
+    expect(page.locator('[aria-labelledby="new-h"]')).to_have_count(0)
     page.click('[data-copy]')
     expect(page.locator('.note-desk [role=status]')).to_contain_text('Copied!')
     assert page.evaluate('window.testCopy') == message
