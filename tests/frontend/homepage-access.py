@@ -185,12 +185,22 @@ def check_surprises(browser, width):
     expect(page.locator('#app h1')).to_have_text('Roses')
     assert not errors, errors
     if width == 390:
-        for stamp, theme in [('2027-01-01T18:29:00Z', 'lilac'), ('2027-01-01T18:30:00Z', ''),
+        # Seasonal stationery and greetings must keep the original dotted blush hero.
+        baseline = None
+        for stamp, theme in [('2027-01-01T18:30:00Z', ''), ('2027-01-01T18:29:00Z', 'lilac'),
                              ('2027-02-13T20:00:00Z', 'rose'), ('2027-08-11T12:00:00Z', 'honey'),
                              ('2027-10-25T12:00:00Z', 'honey'), ('2027-12-24T12:00:00Z', 'mint')]:
             page.clock.set_fixed_time(stamp)
             page.goto('https://local.test/index.html?nosplash#/')
             expect(page.locator('.hero')).to_have_attribute('data-season', theme)
+            background = page.locator('.hero').evaluate("""el => [
+                getComputedStyle(el).backgroundImage, getComputedStyle(el, '::before').backgroundImage
+            ]""")
+            if not theme:
+                baseline = background
+                assert 'rgb(255, 240, 238)' in baseline[0] and 'rgb(251, 221, 229)' in baseline[0]
+                assert 'radial-gradient' in baseline[1]
+            assert background == baseline, (stamp, theme, background)
             page.goto('https://local.test/index.html?nosplash#/customize')
             page.wait_for_selector('#enq-root')
     assert not errors, errors

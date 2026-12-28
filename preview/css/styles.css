@@ -1369,11 +1369,7 @@ html[data-gift] #splash { display: none; }
 }
 
 
-/* Seasonal accents and Pip, the gift bunny. Keep the main shopping controls stationary. */
-.hero[data-season="lilac"] { background:radial-gradient(ellipse at 72% 46%,#fff5df,transparent 52%),linear-gradient(114deg,#fff0ef,#f5e3fa 60%,#ebdeff); }
-.hero[data-season="rose"] { background:radial-gradient(ellipse at 74% 30%,#ffeedc,transparent 51%),linear-gradient(115deg,#fff2eb,#ffcddd); }
-.hero[data-season="honey"] { background:radial-gradient(ellipse at 74% 30%,#fff5cd,transparent 50%),linear-gradient(110deg,#ffefed,#ffdfb0); }
-.hero[data-season="mint"] { background:radial-gradient(ellipse at 74% 30%,#fff4e1,transparent 50%),linear-gradient(105deg,#f6fce9,#d6eee3); }
+/* Keep the original blush background all year. Seasonal colours belong on the cards. */
 .pip { display:block; object-fit:contain; }
 .pip[hidden], .note-tools [hidden], .hamper-share[hidden] { display:none; }
 .state .pip { margin:auto; width:120px; height:120px; }
