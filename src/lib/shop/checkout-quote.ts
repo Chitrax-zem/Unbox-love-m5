@@ -5,6 +5,9 @@ export type QuoteLine = {
 };
 
 export type CheckoutQuote = {
+  couponCode?: string;
+  productOffPaise?: number;
+  shippingOffPaise?: number;
   items: QuoteLine[];
   shippingPaise: number;
   totalPaise: number;
@@ -28,6 +31,11 @@ function normalize(input: unknown): CheckoutQuote | null {
     return null;
   }
 
+  const productOffPaise = q.productOffPaise ?? 0;
+  const shippingOffPaise = q.shippingOffPaise ?? 0;
+  if (!validMoney(productOffPaise) || !validMoney(shippingOffPaise) ||
+      (q.couponCode !== undefined && typeof q.couponCode !== 'string') ||
+      (!!q.couponCode !== (productOffPaise + shippingOffPaise > 0))) return null;
   const items: QuoteLine[] = [];
   const seen = new Set<string>();
   let subtotal = 0;
@@ -59,7 +67,7 @@ function normalize(input: unknown): CheckoutQuote | null {
 
   if (
     !Number.isSafeInteger(subtotal + q.shippingPaise) ||
-    subtotal + q.shippingPaise !== q.totalPaise
+    productOffPaise > subtotal || subtotal - productOffPaise + q.shippingPaise !== q.totalPaise
   ) return null;
 
   items.sort((a, b) =>
@@ -68,6 +76,7 @@ function normalize(input: unknown): CheckoutQuote | null {
   );
 
   return {
+    couponCode: q.couponCode, productOffPaise, shippingOffPaise,
     items,
     shippingPaise: q.shippingPaise,
     totalPaise: q.totalPaise,
@@ -84,6 +93,8 @@ export function matchesCheckoutQuote(
   if (!a || !b) return false;
 
   return (
+    a.couponCode === b.couponCode && a.productOffPaise === b.productOffPaise &&
+    a.shippingOffPaise === b.shippingOffPaise &&
     a.shippingPaise === b.shippingPaise &&
     a.totalPaise === b.totalPaise &&
     a.items.length === b.items.length &&

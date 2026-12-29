@@ -9,6 +9,7 @@
  * session cookie + CSRF + Origin checks work from a real browser. What it does NOT prove: MongoDB persistence,
  * Next.js route wiring, or Razorpay itself. Those need the real stack (see docs/FRONTEND.md, manual tests).
  */
+import { submitGift, type GiftEnquiry } from '../../src/lib/shop/enquiries';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
@@ -29,6 +30,7 @@ const ORIGIN = `http://localhost:${PORT}`;
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json', '.png': 'image/png', '.jpg': 'image/jpeg' };
 
 async function main() {
+  const gifts = new Map<string, GiftEnquiry>();
   const world = await shopWorld({ shippingFeePaise: 5000 });
   // Stand-in for a Vercel unique deployment host: APP_ORIGIN is `localhost`, and 127.0.0.1 is the "deployment's own host" (exact match, like deploymentOrigins()).
   world.auth.deps.config.appOrigin = ORIGIN;
@@ -53,6 +55,12 @@ async function main() {
     const request = new Request(ORIGIN + path, { method: req.method, headers, body: req.method === 'GET' || req.method === 'HEAD' ? undefined : body });
     const m = req.method ?? 'GET';
     let x: RegExpMatchArray | null;
+    if (path === '/api/enquiries' && m === 'POST') {
+      const result = await submitGift(request, auth, {
+        async save(row) { if (!gifts.has(row.reference)) gifts.set(row.reference, row); },
+      });
+      return { status: result.status, body: await result.json(), headers: Object.fromEntries(result.headers) };
+    }
     if (path === '/api/auth/register' && m === 'POST') return handleRegister(auth, request);
     if (path === '/api/auth/verification/resend' && m === 'POST') return handleResendEmailVerification(auth, request);
     if (path === '/api/auth/verification/confirm' && m === 'POST') return handleConfirmEmailVerification(auth, request);

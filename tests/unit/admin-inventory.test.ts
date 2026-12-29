@@ -93,3 +93,17 @@ describe('inventory stock updates', () => {
     assert.equal(w.mem.products.get(id)!.stock, 6);
   });
 });
+
+it('allows just one simultaneous change from a reviewed count and keeps stock out of product edits', async () => {
+  const w = await adminWorld();
+  const id = await made(w, { stock: 4 });
+  const changes = await Promise.all([0, 3].map(stock => setStock(w, id, { expectedStock: 4, stock })));
+  assert.deepEqual(changes.map(result => result.status).sort(), [200, 409]);
+  const saved = w.mem.products.get(id)!.stock;
+  assert.equal(saved, body(changes.find(result => result.status === 200)!).product!.stock);
+  const edit = (data: unknown) => h.handleUpdateProduct(w.provider,
+    w.request('/api/admin/products/' + id, { method: 'PATCH', body: data }), id);
+  assert.equal((await edit({ name: 'New gift name', stock: 4 })).status, 400);
+  assert.equal((await edit({ name: 'New gift name' })).status, 200);
+  assert.equal(w.mem.products.get(id)!.stock, saved);
+});

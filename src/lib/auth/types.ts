@@ -41,9 +41,9 @@ export interface AuthRepo {
   createOwner(input: { name: string; email: string; passwordHash: string }): Promise<CreateUserResult<'email_taken' | 'owner_exists'>>;
   findUserByEmail(email: string): Promise<UserWithHash | null>;
   findUserById(id: string): Promise<UserRecord | null>;
-  updatePasswordHash(userId: string, passwordHash: string): Promise<void>;
+  updatePasswordHash(userId: string, passwordHash: string, previous?: string): Promise<void>;
   countOwners(): Promise<number>;
-  createSession(input: { userId: string; tokenHash: string; now: Date; expiresAt: Date }): Promise<SessionRecord>;
+  createSession(input: { expectedHash?: string; userId: string; tokenHash: string; now: Date; expiresAt: Date }): Promise<SessionRecord>;
   findSessionByTokenHash(tokenHash: string): Promise<SessionRecord | null>;
   touchSession(sessionId: string, at: Date): Promise<void>;
   revokeSessionByTokenHash(tokenHash: string, at: Date): Promise<void>;

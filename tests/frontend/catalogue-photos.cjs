@@ -1,0 +1,23 @@
+/** Offline regression check for a misassigned test image and future replacements. */
+const assert = require('node:assert/strict');
+global.window = {};
+for (const name of ['config', 'taxonomy', 'store', 'art', 'ui']) require('../../preview/js/' + name + '.js');
+const { UL } = window;
+const portrait = { url: 'https://res.cloudinary.com/demo/image/upload/v1793977373/unbox-love/products/zufah2xzem7h8amo6cob.jpg' };
+const replacement = { url: portrait.url.replace('v1793977373', 'v1793977374'), alt: 'Candle holder' };
+const category = { name: 'Handmade gifts', slug: 'handmade-gifts', image: portrait, visible: true };
+const product = { name: 'Crochet Flower Candle Holder', category, availability: 'in_stock', images: [portrait] };
+UL.db.categories = [category];
+UL.db.products = [UL.mapProduct(product)];
+assert.deepEqual(UL.db.products[0].images, []);
+assert.deepEqual(UL.categoryImages(category.slug), []);
+assert.match(UL.artFor(UL.db.products[0]), /^<svg/);
+assert.match(UL.artFor(product), /^<svg/);
+assert.equal(UL.isStorePhoto({ url: portrait.url + '?v=1' }), false);
+product.images.push(replacement);
+UL.db.products = [UL.mapProduct(product)];
+assert.deepEqual(UL.db.products[0].images, [replacement]);
+assert.deepEqual(UL.categoryImages(category.slug), [replacement]);
+assert.ok(UL.artFor(product).includes(replacement.url));
+assert.ok(!UL.artFor(product).includes(portrait.url));
+console.log('PASS catalogue, cover, snapshot and replacement photos');

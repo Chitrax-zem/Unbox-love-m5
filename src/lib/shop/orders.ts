@@ -1,3 +1,4 @@
+import { shipmentInfo } from './shipment';
 import { checkRefundEvidence, type RefundEvidenceReader } from './refund-evidence';
 /** Order reads (customer and owner), DTOs, and the owner's status transitions. */
 import { ADMIN_TRANSITIONS, type OrderStatus } from './constants';
@@ -13,8 +14,11 @@ export type CustomerRefund = {
 };
 
 export type CustomerOrder = {
+  shipment?: ReturnType<typeof shipmentInfo>;
   refund: CustomerRefund;
   id: string; orderNumber: string; status: OrderStatus; paymentStatus: OrderRecord['paymentStatus'];
+  gift?: OrderRecord['gift'];
+  coupon?: OrderRecord['coupon'];
   items: OrderItem[]; subtotalPaise: number; shippingPaise: number; totalPaise: number;
   customer: { name: string; phone: string }; address: OrderRecord['address'];
   history: { status: OrderStatus; at: string }[]; createdAt: string; paidAt: string | null;
@@ -90,8 +94,10 @@ function customerRefund(o: OrderRecord): CustomerRefund {
 
 export function toCustomerOrder(o: OrderRecord, now: Date): CustomerOrder {
   return {
+    ...(o.status === 'shipped' || o.status === 'delivered' ? { shipment: shipmentInfo(o.shipment) } : {}),
     refund: customerRefund(o), id: o.id, orderNumber: o.orderNumber, status: o.status, paymentStatus: o.paymentStatus, items: o.items,
-    subtotalPaise: o.subtotalPaise, shippingPaise: o.shippingPaise, totalPaise: o.totalPaise,
+    ...(o.coupon && { coupon: o.coupon }), subtotalPaise: o.subtotalPaise, shippingPaise: o.shippingPaise, totalPaise: o.totalPaise,
+    ...(o.gift && { gift: { ...o.gift } }),
     customer: { name: o.customer.name, phone: o.customer.phone }, address: o.address,
     history: o.history.map((h) => ({ status: h.status, at: h.at.toISOString() })), createdAt: o.createdAt.toISOString(), paidAt: iso(o.paidAt),
     reservationExpiresAt: o.status === 'pending_payment' ? o.reservationExpiresAt.toISOString() : null, canPay: isPayable(o, now), canResumePayment: canResumePayment(o, now),
@@ -115,7 +121,7 @@ export type OrdersCtx = { repo: ShopRepo; now: () => Date; refundEvidenceReader?
 export async function listMyOrders(ctx: OrdersCtx, userId: string, params: URLSearchParams): Promise<Result<{ items: CustomerOrder[]; pagination: Pagination }>> {
   const q = parseOrderListQuery(params, false);
   if (!q.ok) return invalid(q.problems, 'invalid_query', 'One or more query parameters are invalid.');
-  const { items, total } = await ctx.repo.listOrders({ userId, skip: (q.value.page - 1) * q.value.limit, limit: q.value.limit });
+  const { items, total } = await ctx.repo.listOrders({ userId, orderNumber: q.value.orderNumber, skip: (q.value.page - 1) * q.value.limit, limit: q.value.limit });
   const now = ctx.now();
   return done({ items: items.map((o) => toCustomerOrder(o, now)), pagination: buildPagination(q.value.page, q.value.limit, total) });
 }
@@ -156,7 +162,7 @@ export async function updateOrderStatus(ctx: OrdersCtx, rawId: string, input: un
   if (p.value.status === 'cancelled' && current.paymentStatus !== 'paid') {
     return conflict('paid_order_required', 'Only a paid order can be cancelled through this owner workflow.');
   }
-  const updated = await ctx.repo.transitionOrder({ orderId: id, from: [current.status], to: p.value.status, note: p.value.note, now });
+  const updated = await ctx.repo.transitionOrder({ orderId: id, from: [current.status], to: p.value.status, shipment: p.value.shipment, note: p.value.note, now });
   if (!updated) return conflict('order_changed', 'This order was changed by someone else. Reload and try again.');
   return done({ order: toAdminOrder(updated, now) });
 }

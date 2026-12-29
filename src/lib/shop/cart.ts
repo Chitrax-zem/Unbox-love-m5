@@ -3,7 +3,7 @@ import { MAX_CART_LINES, MAX_LINE_QTY } from './constants';
 import { priceLines, totalsOf, type PricedLine, type Totals } from './pricing';
 import { parseAddToCart, parseSetQuantity } from './schemas';
 import { conflict, done, invalid, notFound, type Result } from './result';
-import type { ShopRepo } from './types';
+import type { CartLineRecord, SaleProduct, ShopRepo } from './types';
 import { normaliseOrderId } from './schemas';
 
 export type CartView = Totals & { lines: PricedLine[]; canCheckout: boolean; version: number };
@@ -13,9 +13,13 @@ export async function viewCart(ctx: CartCtx, userId: string): Promise<CartView> 
   const cart = await ctx.repo.getCart(userId);
   const items = cart?.items ?? [];
   const products = items.length ? await ctx.repo.findProducts(items.map((i) => i.productId)) : [];
+  return cartView(ctx, items, products, cart?.version ?? 0);
+}
+
+function cartView(ctx: CartCtx, items: CartLineRecord[], products: SaleProduct[], version: number): CartView {
   const lines = priceLines(items, products);
   const totals = totalsOf(lines, ctx.shippingFeePaise);
-  return { lines, ...totals, canCheckout: lines.length > 0 && lines.every((l) => l.issue === null), version: cart?.version ?? 0 };
+  return { lines, ...totals, canCheckout: lines.length > 0 && lines.every((l) => l.issue === null), version };
 }
 
 const CART_WRITE_ATTEMPTS = 24;
@@ -27,7 +31,11 @@ export async function addItem(ctx: CartCtx, userId: string, input: unknown): Pro
 
   for (let attempt = 0; attempt < CART_WRITE_ATTEMPTS; attempt++) {
     const cart = await ctx.repo.getCart(userId);
-    const [product] = await ctx.repo.findProducts([productId]);
+    // Fetch each line once per attempt. A version conflict discards this snapshot.
+    const ids = new Set(cart?.items.map(i => i.productId));
+    ids.add(productId);
+    const products = await ctx.repo.findProducts([...ids]);
+    const product = products.find(item => item.id === productId);
 
     if (!product || !product.purchasable) {
       return conflict('product_unavailable', 'This product is not available.');
@@ -57,7 +65,7 @@ export async function addItem(ctx: CartCtx, userId: string, input: unknown): Pro
     }
 
     if (await ctx.repo.compareAndSetCart(userId, cart?.version ?? null, items)) {
-      return done(await viewCart(ctx, userId));
+      return done(cartView(ctx, items, products, (cart?.version ?? 0) + 1));
     }
   }
 
@@ -78,7 +86,8 @@ export async function setQuantity(ctx: CartCtx, userId: string, rawProductId: st
       return notFound('Cart item');
     }
 
-    const [product] = await ctx.repo.findProducts([productId]);
+    const products = await ctx.repo.findProducts(cart.items.map(i => i.productId));
+    const product = products.find(item => item.id === productId);
 
     if (!product || !product.purchasable) {
       return conflict('product_unavailable', 'This product is not available.');
@@ -95,7 +104,7 @@ export async function setQuantity(ctx: CartCtx, userId: string, rawProductId: st
     );
 
     if (await ctx.repo.compareAndSetCart(userId, cart.version, items)) {
-      return done(await viewCart(ctx, userId));
+      return done(cartView(ctx, items, products, cart.version + 1));
     }
   }
 
