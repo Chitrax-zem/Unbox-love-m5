@@ -3,9 +3,40 @@
  * Pure — no framework imports.
  */
 
-/** Gifting occasions. Mirrors `UL.seed.occasions` in the preview; extend here when the owner adds one. */
-export const OCCASIONS = ['birthday', 'diwali', 'navratri', 'friendship', 'anniversary'] as const;
+// Stored IDs stay stable even when a campaign changes its display name.
+export const OCCASIONS = [
+  'birthday', 'friendship', 'anniversary', 'christmas',
+  'new-year', 'lohri-sankranti', 'vasant-panchami', 'valentines-week',
+  'womens-day', 'holi', 'mothers-day', 'fathers-day',
+  'hariyali-teej', 'raksha-bandhan', 'janmashtami', 'ganesh-chaturthi',
+  'navratri', 'dussehra', 'karwa-chauth', 'diwali',
+  'bhai-dooj', 'wedding-season',
+] as const;
 export type Occasion = (typeof OCCASIONS)[number];
+export const OCCASION_LABEL: Record<Occasion, string> = {
+  'birthday': "Birthday",
+  'friendship': "Bestie Gifts (Friendship Day)",
+  'anniversary': "Love & Anniversary",
+  'christmas': "Christmas",
+  'new-year': "New Year",
+  'lohri-sankranti': "Lohri & Sankranti",
+  'vasant-panchami': "Vasant Panchami",
+  'valentines-week': "Valentine's Week",
+  'womens-day': "Women's Day",
+  'holi': "Holi",
+  'mothers-day': "Mother's Day",
+  'fathers-day': "Father's Day",
+  'hariyali-teej': "Hariyali Teej",
+  'raksha-bandhan': "Raksha Bandhan",
+  'janmashtami': "Janmashtami",
+  'ganesh-chaturthi': "Ganesh Chaturthi",
+  'navratri': "Navratri & Dandiya",
+  'dussehra': "Dussehra",
+  'karwa-chauth': "Karwa Chauth",
+  'diwali': "Diwali",
+  'bhai-dooj': "Bhai Dooj",
+  'wedding-season': "Wedding Season",
+};
 
 export const PRODUCT_STATUSES = ['draft', 'published', 'archived'] as const;
 export type ProductStatus = (typeof PRODUCT_STATUSES)[number];

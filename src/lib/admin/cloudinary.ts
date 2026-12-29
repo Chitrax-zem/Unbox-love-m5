@@ -11,12 +11,12 @@
  *    save an arbitrary external URL and bypass the upload validation.
  *  - Cloudinary requests use the SHA-1 signature, which is Cloudinary's default scheme.
  */
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod/v4';
 import type { Problem } from '../catalogue/schemas';
 import { CLOUDINARY_ALLOWED_FORMATS, CLOUDINARY_FOLDER, type AllowedImageType } from './constants';
 
-export type CloudinaryConfig = { cloudName: string; apiKey: string; apiSecret: string };
+export type CloudinaryConfig = { cloudName: string; apiKey: string; apiSecret: string; preview?: boolean };
 
 /** The three server-only variables (names are listed in .env.example and checked by its test). */
 export const cloudinaryEnvSchema = z.object({
@@ -58,9 +58,14 @@ export function signParams(params: Record<string, string | number>, apiSecret: s
 }
 
 export class CloudinaryError extends Error {
-  constructor(readonly kind: 'rejected' | 'unreachable' | 'bad_response') {
+  readonly code: string;
+  constructor(readonly kind: 'rejected' | 'unreachable' | 'bad_response',
+    detail: 'network' | 'timeout' | 'json' | 'id' | 'url' | 'key' | 'signature' | 'cloud' | 'format' | 'size' | 'other' = 'other',
+    status?: number) {
     super(`cloudinary ${kind}`); // never includes a response body, URL or credential
     this.name = 'CloudinaryError';
+    // The admin logger prints code. Never forward provider text or request parameters.
+    this.code = [kind, detail, status].filter(v => v !== undefined).join('_');
   }
 }
 
@@ -68,29 +73,34 @@ type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 const TIMEOUT_MS = 20_000;
 
 export const imageUrlPrefix = (cloudName: string) => `https://res.cloudinary.com/${cloudName}/image/upload/`;
+const PREVIEW_FOLDER = 'unbox-love-preview/products';
 const PUBLIC_ID_RE = /^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/;
 
 /** True when `{url, publicId}` really points into OUR cloud and the product-image folder. */
-export function isOwnedImage(img: { url: string; publicId?: string }, cloudName: string): boolean {
+export function isOwnedImage(img: { url: string; publicId?: string }, cloudName: string, preview = false): boolean {
   const id = img.publicId;
-  if (!id || !PUBLIC_ID_RE.test(id) || !id.startsWith(CLOUDINARY_FOLDER + '/')) return false;
+  if (!id || !isManagedPublicId(id, preview)) return false;
   if (!img.url.startsWith(imageUrlPrefix(cloudName))) return false;
   if (/[?#\\]/.test(img.url) || img.url.includes('..')) return false;
+  if (preview) {
+    const path = img.url.slice(imageUrlPrefix(cloudName).length).replace(/^v[0-9]+\//, '');
+    return ['jpg', 'jpeg', 'png', 'webp'].some(ext => path === id + '.' + ext);
+  }
   return img.url.includes('/' + id + '.');
 }
 
-export type ImagePolicy = { cloudName: string | null };
+export type ImagePolicy = { cloudName: string | null; preview?: boolean };
 
 /**
  * Problems (field + fixed reason) for images that are not acceptable. Images already stored on the
- * product (same url) pass untouched, so editing other fields never trips on older data.
+ * product (same URL, plus matching public ID in preview) pass untouched, so editing other fields never trips on older data.
  */
-export function checkImages(images: { url: string; publicId?: string }[], existingUrls: ReadonlySet<string>, policy: ImagePolicy): Problem[] {
+export function checkImages(images: { url: string; publicId?: string }[], existing: readonly { url: string; publicId?: string }[], policy: ImagePolicy): Problem[] {
   const problems: Problem[] = [];
   images.forEach((img, i) => {
-    if (existingUrls.has(img.url)) return;
+    if (existing.some(old => old.url === img.url && (!policy.preview || old.publicId === img.publicId))) return;
     if (!policy.cloudName) problems.push({ field: `images.${i}.url`, reason: 'image uploads are not configured on the server' });
-    else if (!isOwnedImage(img, policy.cloudName)) problems.push({ field: `images.${i}.url`, reason: 'must be an image uploaded through the dashboard' });
+    else if (!isOwnedImage(img, policy.cloudName, policy.preview)) problems.push({ field: `images.${i}.url`, reason: 'must be an image uploaded through the dashboard' });
   });
   return problems;
 }
@@ -105,11 +115,19 @@ async function post(url: string, form: FormData, fetchImpl: FetchLike): Promise<
   let res: Response;
   try {
     res = await fetchImpl(url, { method: 'POST', body: form, signal: AbortSignal.timeout(TIMEOUT_MS), redirect: 'error' });
-  } catch {
-    throw new CloudinaryError('unreachable');
+  } catch (err) {
+    throw new CloudinaryError('unreachable', err instanceof Error && err.name === 'TimeoutError' ? 'timeout' : 'network');
   }
-  if (!res.ok) throw new CloudinaryError('rejected');
-  try { return await res.json(); } catch { throw new CloudinaryError('bad_response'); }
+  if (!res.ok) {
+    const hint = res.headers?.get('x-cld-error') ?? '';
+    const detail = /api[ _-]?key/i.test(hint) ? 'key'
+      : /signature|timestamp/i.test(hint) ? 'signature'
+      : /cloud name/i.test(hint) ? 'cloud'
+      : /format|invalid image/i.test(hint) ? 'format'
+      : /too large|file size/i.test(hint) ? 'size' : 'other';
+    throw new CloudinaryError('rejected', detail, res.status);
+  }
+  try { return await res.json(); } catch { throw new CloudinaryError('bad_response', 'json', res.status); }
 }
 
 const EXT: Record<AllowedImageType, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
@@ -118,7 +136,11 @@ const EXT: Record<AllowedImageType, string> = { 'image/jpeg': 'jpg', 'image/png'
 export async function uploadImage(
   cfg: CloudinaryConfig, bytes: Uint8Array, type: AllowedImageType, fetchImpl: FetchLike = fetch, nowSec: number = Math.floor(Date.now() / 1000),
 ): Promise<{ url: string; publicId: string }> {
-  const signed = { allowed_formats: CLOUDINARY_ALLOWED_FORMATS, folder: CLOUDINARY_FOLDER, timestamp: nowSec };
+  const requestedId = cfg.preview ? PREVIEW_FOLDER + '/' + randomUUID() : undefined;
+  const signed: Record<string, string | number> = requestedId
+    ? { allowed_formats: CLOUDINARY_ALLOWED_FORMATS, asset_folder: PREVIEW_FOLDER,
+        public_id: requestedId, overwrite: 'false', timestamp: nowSec }
+    : { allowed_formats: CLOUDINARY_ALLOWED_FORMATS, folder: CLOUDINARY_FOLDER, timestamp: nowSec };
   const form = new FormData();
   form.set('file', new Blob([bytes as BlobPart], { type }), `upload.${EXT[type]}`);
   form.set('api_key', cfg.apiKey);
@@ -128,7 +150,8 @@ export async function uploadImage(
   const body = (await post(`https://api.cloudinary.com/v1_1/${cfg.cloudName}/image/upload`, form, fetchImpl)) as { secure_url?: unknown; public_id?: unknown };
   const url = typeof body?.secure_url === 'string' ? body.secure_url : '';
   const publicId = typeof body?.public_id === 'string' ? body.public_id : '';
-  if (!isOwnedImage({ url, publicId }, cfg.cloudName)) throw new CloudinaryError('bad_response'); // never trust the remote reply blindly
+  if (requestedId && publicId !== requestedId) throw new CloudinaryError('bad_response', 'id');
+  if (!isOwnedImage({ url, publicId }, cfg.cloudName, cfg.preview)) throw new CloudinaryError('bad_response', 'url'); // never trust the remote reply blindly
   return { url, publicId };
 }
 
@@ -138,7 +161,8 @@ export async function uploadImage(
  * so the caller keeps the asset and reports the cleanup as pending. Only ever touches our own folder.
  */
 export async function destroyImage(cfg: CloudinaryConfig, publicId: string, fetchImpl: FetchLike = fetch, nowSec: number = Math.floor(Date.now() / 1000)): Promise<boolean> {
-  if (!PUBLIC_ID_RE.test(publicId) || !publicId.startsWith(CLOUDINARY_FOLDER + '/')) return false;
+  // Preview data cannot establish whether the live shop uses a shared asset.
+  if (cfg.preview || !isManagedPublicId(publicId)) return false;
   try {
     const signed = { public_id: publicId, timestamp: nowSec };
     const form = new FormData();
@@ -153,4 +177,5 @@ export async function destroyImage(cfg: CloudinaryConfig, publicId: string, fetc
   }
 }
 
-export const isManagedPublicId = (id: string): boolean => PUBLIC_ID_RE.test(id) && id.startsWith(CLOUDINARY_FOLDER + '/');
+export const isManagedPublicId = (id: string, preview = false): boolean =>
+  PUBLIC_ID_RE.test(id) && id.startsWith((preview ? PREVIEW_FOLDER : CLOUDINARY_FOLDER) + '/');

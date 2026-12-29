@@ -29,7 +29,9 @@ export async function cleanupImages(repo: AdminRepo, cfg: CloudinaryConfig | nul
   const out: ImageCleanup = { requested: 0, removed: 0, retainedShared: 0, pending: 0 };
   const pendingIds: string[] = [];
   for (const id of new Set(publicIds)) {
-    if (!isManagedPublicId(id)) continue;
+    if (!isManagedPublicId(id, cfg?.preview)) continue;
+    // Leave preview assets for manual removal, without calling the destroy API.
+    if (cfg?.preview) { out.requested += 1; out.pending += 1; continue; }
     out.requested += 1;
     if (!cfg) { out.pending += 1; pendingIds.push(id); continue; }
     let refs: number;

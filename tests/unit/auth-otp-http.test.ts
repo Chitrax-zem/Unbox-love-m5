@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { chooseOtpEmail, createResendEmailProvider } from '../../src/lib/auth/verification/providers';
 import { it } from 'node:test';
 import { RATE_RULES } from '../../src/lib/auth/constants';
 import {
@@ -191,3 +192,127 @@ it('deferred mail runs once after registration and duplicate registration queues
   assert.equal(t.messages.length, 1);
   assert.equal(t.store.sessions.size, 0);
 });
+
+it('waits for inline Resend acceptance before returning a pending challenge', async () => {
+  const t = makeOtpDeps();
+  const events: string[] = [];
+  let started!: () => void, finish!: () => void;
+  const request = new Promise<void>(resolve => { started = resolve; });
+  const response = new Promise<void>(resolve => { finish = resolve; });
+  t.deps.otp.email = createResendEmailProvider('"Bearer re_fixture"', '"Shop <onboarding@resend.dev>"',
+    async (_, init) => {
+      started();
+      await response;
+      assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer re_fixture');
+      assert.equal(JSON.parse(String(init?.body)).from, 'Shop <onboarding@resend.dev>');
+      return new Response('{}');
+    }, value => events.push(value));
+  const result = register(t).then(r => { events.push('pending'); return r; });
+  await Promise.race([request, result]);
+  assert.deepEqual(events, []);
+  finish();
+  pending(await result);
+  assert.deepEqual(events, ['accepted', 'pending']);
+  assert.equal(t.store.sessions.size, 0);
+});
+
+for (const [status, message, outcome] of [
+  [403, 'API key is invalid', 'key_rejected'],
+  [403, 'You can only send testing emails to your own email', 'test_recipient_restricted'],
+  [403, 'Domain is not verified', 'domain_unverified'],
+  [422, 'Unrecognized input', 'http_422'],
+  [429, 'Limit', 'rate_limited'],
+  [503, 'Unavailable', 'provider_error'],
+  [0, 'Fetch failed', 'network_error'],
+] as const) {
+  it('sanitizes OTP delivery failure ' + outcome + ' and permits a later resend', async () => {
+    const t = makeOtpDeps();
+    const events: string[] = [];
+    const mailbox = t.deps.otp.email;
+    t.deps.otp.email = createResendEmailProvider('re_fixture', 'sender@example.com', async () => {
+      if (!status) throw new Error('sensitive-fixture');
+      return Response.json({ message: message + ' sensitive-fixture' }, { status });
+    }, value => events.push(value));
+    const challenge = pending(await register(t));
+    assert.deepEqual(events, [outcome]);
+    assert.equal(t.store.sessions.size, 0);
+    assert.equal([...t.records.values()][0].failedAttempts, 5);
+    t.deps.otp.email = mailbox;
+    t.advance(31_000);
+    pending(await resend(t.provider, req(resendPath, { body: { email, challenge } })));
+    assert.equal(t.messages.length, 1);
+    assert.equal(t.store.sessions.size, 0);
+  });
+}
+
+const senders = {
+  BREVO_API_KEY: 'test-only', BREVO_FROM_EMAIL: 'shop@example.org',
+  RESEND_API_KEY: 're_fixture', RESEND_FROM_EMAIL: 'shop@example.com',
+};
+
+it('keeps Resend outside preview and during partial Brevo setup', () => {
+  for (const settings of [{ BREVO_API_KEY: '' }, { BREVO_FROM_EMAIL: '' }]) {
+    assert.equal(chooseOtpEmail({ ...senders, ...settings }, true, assert.fail)?.name, 'resend');
+  }
+  assert.equal(chooseOtpEmail(senders, false, assert.fail)?.name, 'resend');
+  assert.equal(chooseOtpEmail({}, true, assert.fail), null);
+});
+
+it('Brevo sends to a distinct recipient and registration stays pending until confirmation', async () => {
+  const t = makeOtpDeps();
+  const calls: Request[] = [];
+  t.deps.otp.email = chooseOtpEmail(senders, true, assert.fail, async (url, init) => {
+    calls.push(new Request(url, init));
+    return Response.json({ messageId: 'test' }, { status: 201 });
+  });
+  const challenge = pending(await register(t));
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://api.brevo.com/v3/smtp/email');
+  assert.equal(calls[0].method, 'POST');
+  assert.equal(calls[0].headers.get('api-key'), senders.BREVO_API_KEY);
+  const body = await calls[0].json();
+  assert.deepEqual(body.sender, { name: 'Unbox Love', email: senders.BREVO_FROM_EMAIL });
+  assert.deepEqual(body.to, [{ email }]);
+  assert.ok(!JSON.stringify(body).includes(senders.BREVO_API_KEY));
+  assert.equal(t.store.sessions.size, 0);
+  const code = body.textContent.match(/\b\d{6}\b/)[0];
+  const result = await confirm(t.provider, req(confirmPath, { body: { email, challenge, code } }));
+  assert.equal(result.status, 200);
+  assert.equal(t.store.sessions.size, 1);
+});
+
+for (const status of [0, 401, 403, 429, 500]) {
+  it('Brevo failure ' + status + ' stays private and never sends twice', async () => {
+    const t = makeOtpDeps();
+    const labels: string[] = [];
+    let calls = 0;
+    t.deps.otp.email = chooseOtpEmail(senders, true, label => labels.push(label), async () => {
+      calls++;
+      if (!status) throw new Error('private');
+      return new Response('private', { status });
+    });
+    pending(await register(t));
+    assert.equal(calls, 1);
+    assert.deepEqual(labels, [status ? 'brevo_http_' + status : 'brevo_network_error']);
+    assert.equal(t.store.sessions.size, 0);
+    assert.equal([...t.records.values()][0].failedAttempts, 5);
+  });
+}
+
+for (const [status, message, label] of [
+  [401, 'We have detected you are using an unrecognised IP address 192.0.2.1', 'brevo_http_401_ip_blocked'],
+  [403, 'IP not authorized', 'brevo_http_403_ip_blocked'],
+  [401, 'Key not found', 'brevo_http_401_key_rejected'],
+  [401, 'Unauthorized', 'brevo_http_401'],
+] as const) {
+  it('classifies ' + label + ' without exposing provider details', async () => {
+    const t = makeOtpDeps();
+    const labels: string[] = [];
+    t.deps.otp.email = chooseOtpEmail(senders, true, label => labels.push(label), async () =>
+      Response.json({ message: message + ' private@example.org 123456', key: senders.BREVO_API_KEY }, { status }));
+    pending(await register(t));
+    assert.deepEqual(labels, [label]);
+    assert.equal(t.store.sessions.size, 0);
+    assert.equal([...t.records.values()][0].failedAttempts, 5);
+  });
+}

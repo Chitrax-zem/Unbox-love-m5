@@ -35,7 +35,10 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                   <td data-label="Items">{o.items.reduce((n, i) => n + i.quantity, 0)}</td>
                   <td data-label="Total">{formatPaise(o.totalPaise)}</td>
                   <td data-label="Payment"><Badge value={o.paymentStatus} /></td>
-                  <td data-label="Status"><Badge value={o.status} /></td>
+                  <td data-label="Status"><Badge value={o.status} />
+                    {o.shipment && <div className="sh-small">Tracking available</div>}
+                    {o.refund.status !== 'not_required' && <div className="sh-small">Refund {o.refund.status.replace(/_/g, ' ')}</div>}
+                  </td>
                 </tr>
               ))}
             </tbody>

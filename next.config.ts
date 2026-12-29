@@ -38,6 +38,7 @@ const netlifyOrigins = process.env.NETLIFY === 'true'
 
 const config: NextConfig = {
   env: { UL_NETLIFY_DEPLOY_ORIGINS: netlifyOrigins },
+  outputFileTracingIncludes: { '/gifts/*': ['./preview/index.html'] },
   reactStrictMode: true,
   poweredByHeader: false, // don't advertise the framework
   // Pin the Turbopack root to this project. Without it Next.js infers the root from the nearest

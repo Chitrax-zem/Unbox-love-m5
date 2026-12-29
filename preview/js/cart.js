@@ -21,12 +21,13 @@
 
   let view = null; // CartView | null
   let account = null;
+  let readFailed = false;
   let generation = 0;
   let queue = Promise.resolve();
   const customer = () => { const u = UL.auth.user(); return u && u.role === 'customer' ? u.id : null; };
   const syncAccount = () => {
     const id = customer();
-    if (id !== account) { account = id; generation++; view = null; queue = Promise.resolve(); }
+    if (id !== account) { account = id; generation++; view = null; readFailed = false; queue = Promise.resolve(); }
     return id;
   };
   const valid = (id, gen) => syncAccount() === id && generation === gen;
@@ -44,19 +45,24 @@
     };
   };
 
-  const perform = (request, silent = false) => {
+  const perform = (request, silent = false, reading = false) => {
     const id = syncAccount(), gen = generation;
     if (!id) return Promise.resolve({ ok: false, needsLogin: true, reason: 'Please log in to use your box.' });
     const task = queue.then(async () => {
       if (!valid(id, gen)) return stale();
       const r = await request();
       if (!valid(id, gen)) return stale();
+      if (r.stale) return r;
       if (r.ok && apply(r.data)) {
-
+        readFailed = false;
         if (!silent) UL.emit('cart');
         return { ok: true };
       }
-      if (r.status === 401) { view = null; if (!silent) UL.emit('cart'); }
+      if (r.status === 401) view = null;
+      if (reading || r.status === 401) {
+        readFailed = true;
+        if (!silent) UL.emit('cart');
+      }
       return { ok: false, status: r.status, code: r.error?.code, reason: r.error?.message || 'Could not refresh your box.' };
     });
     queue = task.catch(() => {});
@@ -64,17 +70,46 @@
   };
 
   UL.cart = {
+    readFailed() { syncAccount(); return readFailed; },
     async load({ silent = false } = {}) {
       if (!syncAccount()) { if (!silent) UL.emit('cart'); return { ok: true }; }
-      return perform(() => UL.net.get('/api/cart'), silent);
+      return perform(() => UL.net.get('/api/cart'), silent, true);
     },
     reset({ silent = false } = {}) {
-      generation++; view = null; account = customer(); queue = Promise.resolve();
+      generation++; view = null; readFailed = false; account = customer(); queue = Promise.resolve();
       if (!silent) UL.emit('cart');
     },
     async add(productId, qty = 1) {
       qty = Math.max(1, Math.floor(Number(qty) || 1));
-      return perform(() => UL.net.post('/api/cart/items', { productId, quantity: qty }));
+      const start = performance.now();
+      let sent;
+      const result = await perform(() => {
+        sent = performance.now();
+        return UL.net.post('/api/cart/items', { productId, quantity: qty });
+      });
+      // Keep only the last pair of anonymous timings in this tab's Performance panel.
+      if (sent !== undefined && !result.stale) {
+        try {
+          performance.clearMeasures('cart-queue');
+          performance.clearMeasures('cart-add');
+          performance.measure('cart-queue', { start, end: sent });
+          performance.measure('cart-add', { start });
+        } catch { /* Older browsers may not support numeric marks. */ }
+      }
+      return result;
+    },
+    // Resolve each tap against the latest server reply, inside the account queue.
+    async adjustQty(productId, delta) {
+      return perform(() => {
+        const line = view?.lines.find(l => l.productId === productId);
+        if (!line || line.issue === 'unavailable') return stale();
+        const quantity = line.quantity + delta;
+        if (quantity < 1 || (delta > 0 && quantity > Math.min(line.stock ?? Infinity, UL.config.maxQtyPerLine))) {
+          // The previous queued tap has already reached the limit.
+          return { ok: true, data: view };
+        }
+        return UL.net.patch('/api/cart/items/' + encodeURIComponent(productId), { quantity });
+      });
     },
     async setQty(productId, qty) {
       qty = Math.floor(Number(qty) || 0);
