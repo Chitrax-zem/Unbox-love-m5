@@ -33,7 +33,7 @@ def check(browser, width, height):
         if url.hostname != 'local.test':
             return route.abort()
         if not path.startswith('/api/'):
-            if fail_photo and url.query == 'two':
+            if fail_photo and url.query.startswith('two'):
                 return route.abort()
             return route.fulfill(path=ROOT / path.lstrip('/'))
         if req.method != 'GET':
@@ -55,7 +55,7 @@ def check(browser, width, height):
         if path.startswith('/api/products/'):
             gift = next((g for g in gifts if path.endswith('/' + g['slug'])), None)
             return route.fulfill(status=200 if gift else 404, json=dict(product=gift))
-        data = {'/api/auth/me': dict(user=dict(id='fixture', role='customer', emailVerified=True)),
+        data = {'/api/auth/me': dict(user=dict(id='fixture', role='customer', emailVerified=True), csrfToken='fixture-token'),
                 '/api/favourites': dict(ids=saved), '/api/categories': dict(items=[cat]),
                 '/api/cart': dict(lines=lines), '/api/cart/items': dict(lines=lines)}
         return route.fulfill(json=data.get(path, dict(items=[])))
@@ -118,9 +118,12 @@ def check(browser, width, height):
     page.goto(BASE + 'product/missing')
     expect(page.locator('#pdp-root')).to_contain_text('couldn’t find')
     print('PASS discovery', width, flush=True)
-    page.goto(BASE + 'product/gift0')
-    page.click('.gallery .pdp-media')
+    # A decoded image can be reused without issuing another request.
+    gifts[0]['images'][1]['url'] += '-viewer'
     fail_photo = True
+    page.goto(BASE + 'product/gift0')
+    page.reload()
+    page.click('.gallery .pdp-media')
     page.click('[data-step="1"]')
     expect(page.locator('.photo-stage')).to_contain_text('Photo unavailable')
     fail_photo = False
@@ -133,7 +136,9 @@ def check(browser, width, height):
         expect(page.locator('#app')).to_contain_text('This page wandered off', timeout=1800)
         page.click('#app a[href="#/shop"]')
         expect(titles).to_have_count(3)
+    gifts[0]['images'][1]['url'] += '-card'
     fail_photo = True
+    page.reload()
     angle.click()
     expect(angle).to_have_count(0)
     expect(page.locator('.card-media .photo').first).to_have_attribute('src', 'https://local.test/mark.svg?one')

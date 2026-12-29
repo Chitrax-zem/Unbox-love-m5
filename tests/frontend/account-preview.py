@@ -20,6 +20,7 @@ def check(browser, width, height):
                 email="shopper@example.test")
     user = None
     logout_attempts = 0
+    session_outage = False
     addresses = []
     gifts = [dict(id=str(i), name=name, slug=f'gift-{i}', pricePaise=price, images=[],
                   availability=stock, category=dict(name="Gifts", slug="gifts"))
@@ -120,6 +121,12 @@ def check(browser, width, height):
             return route.fulfill(json=dict(order=orders[int(path.split('/')[-1])]))
         if path == '/api/favourites' and fail_saved:
             return route.fulfill(status=503, json=dict(error=dict(message="Unavailable")))
+        if path == '/api/auth/me' and session_outage:
+            if width == 320:
+                return route.fulfill(status=200, body='<html>Unavailable</html>')
+            if width == 390:
+                return route.fulfill(json=dict(user=customer))
+            return route.fulfill(status=503, json={'error': {'message': {}, 'problems': {}}})
         if path == '/api/auth/me' and not user:
             return route.fulfill(status=401, json={})
         data = {'/api/auth/me': dict(user=user, csrfToken='fixture-token'), '/api/favourites': dict(ids=ids),
@@ -346,6 +353,17 @@ def check(browser, width, height):
     submit.click()
     expect(page.locator('.verified-email')).to_have_text('Email verified')
     assert page.evaluate("! /Garden Road|example only|fixture-token/.test(JSON.stringify([sessionStorage,localStorage]))")
+    session_outage = True
+    page.reload()
+    expect(page.locator('#app')).to_contain_text('Could not check your account')
+    expect(page.locator('#app')).not_to_contain_text(customer['email'])
+    expect(page.locator('#app')).not_to_contain_text('[object Object]')
+    assert not page.evaluate('UL.net.hasCsrf()')
+    fits()
+    session_outage = False
+    page.click('[data-action=refresh-session]')
+    expect(page.locator('.verified-email')).to_have_text('Email verified')
+    assert page.evaluate('UL.net.hasCsrf()')
     user = None
     if width == 390:
         # Simulate a cached page returning after its session expired.

@@ -45,7 +45,7 @@ def check(browser, width, height):
         total = sum(line["lineTotalPaise"] for line in lines)
         cart = dict(lines=lines, subtotalPaise=total, shippingPaise=0, totalPaise=total, canCheckout=True)
         user = dict(id="fixture", role="customer", emailVerified=True, name="Test Customer")
-        data = {"/api/auth/me": {"user": user}, "/api/categories": {"items": categories},
+        data = {"/api/auth/me": {"user": user, "csrfToken": "fixture-token"}, "/api/categories": {"items": categories},
                 "/api/favourites": {"ids": []}, "/api/products": {"items": items},
                 "/api/products/gift0": {"product": items[0]}}.get(url.path, cart)
         route.fulfill(json=data)

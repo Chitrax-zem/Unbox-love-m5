@@ -302,8 +302,17 @@
 
   const refreshSession = async () => {
     const r = await UL.net.get('/api/auth/me');
-    if (r.ok && r.data && r.data.user) { me = r.data.user; UL.net.setCsrf(r.data.csrfToken); }
-    else { me = null; UL.net.setCsrf(null); }
+    const id = r.data?.user?.id, token = r.data?.csrfToken;
+    if (r.ok && r.status === 200 && typeof id === 'string' && id.trim() &&
+        typeof token === 'string' && token.trim()) {
+      me = r.data.user;
+      UL.net.setCsrf(token);
+    } else {
+      me = null;
+      UL.net.setCsrf(null);
+      // Only a 401 confirms a guest. A proxy error page can arrive with status 200.
+      if (r.ok) return authError('Could not check your session. Please try again.');
+    }
     return r;
   };
 
