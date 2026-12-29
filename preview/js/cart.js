@@ -81,7 +81,22 @@
     },
     async add(productId, qty = 1) {
       qty = Math.max(1, Math.floor(Number(qty) || 1));
-      return perform(() => UL.net.post('/api/cart/items', { productId, quantity: qty }));
+      const start = performance.now();
+      let sent;
+      const result = await perform(() => {
+        sent = performance.now();
+        return UL.net.post('/api/cart/items', { productId, quantity: qty });
+      });
+      // Keep only the last pair of anonymous timings in this tab's Performance panel.
+      if (sent !== undefined && !result.stale) {
+        try {
+          performance.clearMeasures('cart-queue');
+          performance.clearMeasures('cart-add');
+          performance.measure('cart-queue', { start, end: sent });
+          performance.measure('cart-add', { start });
+        } catch { /* Older browsers may not support numeric marks. */ }
+      }
+      return result;
     },
     // Resolve each tap against the latest server reply, inside the account queue.
     async adjustQty(productId, delta) {

@@ -20,6 +20,10 @@ describe('cart: adding, updating, removing', () => {
     const c = cartOf(r.body);
     assert.deepEqual([c.subtotalPaise, c.shippingPaise, c.totalPaise, c.canCheckout], [99800, 0, 99800, true]);
     assert.equal(r.headers['Cache-Control'], 'no-store');
+    assert.match(r.headers['Server-Timing'], /^setup;dur=\d+, session;dur=\d+, cart;dur=\d+$/);
+    const failed = await add(w, p.id, 5);
+    assert.equal(failed.status, 409);
+    assert.equal(failed.headers['Server-Timing'], undefined);
   });
   it('adding the same product again increases the quantity; the stored cart has ids and quantities only', async () => {
     const w = await shopWorld();

@@ -110,6 +110,10 @@ def check(browser, width, height):
                           quantity=1, stock=5, unitPricePaise=50000, lineTotalPaise=50000))
         pending[0].fulfill(json=dict(lines=lines))
         expect(button).to_be_enabled()
+        timings = page.evaluate('''() => ['cart-queue', 'cart-add'].map(name =>
+            performance.getEntriesByName(name, 'measure').map(entry => entry.duration))''')
+        assert all(len(values) == 1 for values in timings)
+        assert timings[1][0] - timings[0][0] >= 1450, timings
     expect(page.locator('#cart-count')).to_have_text('1')
     page.reload()
     expect(page.locator('.card .wish')).to_have_attribute('aria-pressed', 'true')

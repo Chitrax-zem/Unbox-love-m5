@@ -86,10 +86,31 @@ async function throttled(d: ShopDeps, rule: { name: string; limit: number; windo
 
 // ------------------------------------------------------------------ cart
 export const handleGetCart = (g: ShopProvider, r: Request) => asUser(g, r, async (d, a) => json(200, await viewCart(cartCtx(d), uid(a))));
-export const handleAddToCart = (g: ShopProvider, r: Request) => asUser(g, r, async (d, a) => {
-  const body = await readJsonBody(r, MAX_SHOP_BODY_BYTES);
-  return body.ok ? fromResult(await addItem(cartCtx(d), uid(a), body.data)) : body.result;
-});
+export async function handleAddToCart(g: ShopProvider, r: Request): Promise<ApiResult> {
+  const start = performance.now();
+  let ready = start;
+  const timedProvider = async () => {
+    const deps = await g();
+    ready = performance.now();
+    return deps;
+  };
+  return asUser(timedProvider, r, async (d, a) => {
+    const checked = performance.now();
+    const body = await readJsonBody(r, MAX_SHOP_BODY_BYTES);
+    if (!body.ok) return body.result;
+    const result = fromResult(await addItem(cartCtx(d), uid(a), body.data));
+    // Only durations, only for successful adds. No request or customer identifiers.
+    if (result.status === 200) {
+      const end = performance.now();
+      result.headers['Server-Timing'] = [
+        'setup;dur=' + Math.round(ready - start),
+        'session;dur=' + Math.round(checked - ready),
+        'cart;dur=' + Math.round(end - checked),
+      ].join(', ');
+    }
+    return result;
+  });
+}
 export const handleSetCartQuantity = (g: ShopProvider, r: Request, productId: string) => asUser(g, r, async (d, a) => {
   const body = await readJsonBody(r, MAX_SHOP_BODY_BYTES);
   return body.ok ? fromResult(await setQuantity(cartCtx(d), uid(a), productId, body.data)) : body.result;

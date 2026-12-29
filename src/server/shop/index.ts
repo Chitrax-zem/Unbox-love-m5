@@ -26,16 +26,23 @@ async function verifyIndexesOnce(): Promise<void> {
   }
 }
 
+async function ensureShopIndexes(): Promise<void> {
+  // Share the connection promise with auth. A failed check must be retried.
+  indexCheck ??= connectDB().then(verifyIndexesOnce).catch(error => {
+    indexCheck = null;
+    throw error;
+  });
+  await indexCheck;
+}
+
 /**
  * Dependencies for cart / checkout / orders / payments / expiry: the EXISTING auth dependencies, the shop repository and the
  * optional Razorpay / cron settings. Throws (=> a generic 503) when auth or the database is unusable, the indexes are missing, or
  * SHIPPING_FEE_PAISE is invalid. Missing Razorpay / CRON_SECRET settings are NOT an error here: those endpoints answer "not configured".
  */
 export async function getShopDeps(): Promise<ShopDeps> {
-  const auth = await getAuthDeps();
-  await connectDB();
-  indexCheck ??= verifyIndexesOnce().catch((e) => { indexCheck = null; throw e; });
-  await indexCheck;
+  // Both checks must finish before any handler receives the repository.
+  const [auth] = await Promise.all([getAuthDeps(), ensureShopIndexes()]);
   const ship = parseShippingFee(process.env);
   if (!ship.ok) { console.error('[shop] configuration problem:', ship.problems.map((p) => `${p.name} ${p.reason}`).join('; ')); throw new Error('shipping fee invalid'); }
   const rzp = resolveRazorpay(process.env);

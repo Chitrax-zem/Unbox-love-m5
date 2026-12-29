@@ -32,3 +32,12 @@ Keep credentials, customer details and raw logs out of release notes. Use the ch
 3. With owner approval, restore the verified previous release on the same target. For a preview regression use a reviewed revert on the development branch. Never reset shared history or promote a preview as a rollback.
 4. Check the active deploy ID, homepage, catalogue and signed-out account. Use a controlled account to verify session and cart recovery. Reconcile affected orders, captured payments, refunds and reservations before reopening writes. Escalate discrepancies for review.
 5. If data repair is required, preserve the current state first. Recover in isolation and review changes since the backup, including later payments and orders. Obtain separate approval for any live repair. Record the recovery time and remaining issues.
+
+## Investigate a slow Add to Box
+
+Use a controlled preview account and one gift. Record the deploy commit, test time, device, connection type and durations only. Avoid exporting raw requests, cookies or customer details.
+
+1. In browser developer tools, record a Performance trace while adding one gift. The last completed add has two user timing measures. `cart-queue` covers waiting for earlier cart operations. `cart-add` includes that wait, the request and applying its result. It ends before the success animation. Read both before another add replaces them.
+2. In Network, inspect the successful POST to `/api/cart/items`. The Server-Timing header reports milliseconds for `setup` (dependency preparation), `session` (session and request checks) and `cart` (body parsing, pricing and saving). Older clients or proxies may omit timings. Missing values are unknown.
+3. Compare the first request with later requests using the same deploy. A large setup value warrants checking connection and index initialization. A large queue value warrants checking earlier cart requests. A large cart value warrants checking database timings and concurrent writes. Never bypass session, stock or index checks to improve timings.
+4. Compare these with the same time window in Netlify for that exact preview URL, POST method and status 200. Hosting time can include startup before the handler begins. The browser also includes network and scheduling delays. These measurements overlap. Do not add the server and browser numbers together or infer a cold start solely from a slow request.
