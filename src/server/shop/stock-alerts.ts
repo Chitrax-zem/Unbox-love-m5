@@ -21,12 +21,13 @@ export async function handleStock(request:Request, provider:()=>Promise<AuthDeps
     if (owner) {
       const ids = (new URL(request.url).searchParams.get('ids') || '').split(',');
       if (!z.array(id).max(100).safeParse(ids).success) return error('Invalid products.',400);
-      const items = await Product.find({_id:{$in:ids}}).select('stock stockLog').lean();
+      const items = await Product.find({_id:{$in:ids}}).select('name sku status pricePaise stock stockLog').lean();
       const counts = await lists().aggregate<{_id:string; count:number}>([
         {$match:{products:{$in:ids}}},{$unwind:'$products'},{$match:{products:{$in:ids}}},
         {$group:{_id:'$products',count:{$sum:1}}},
       ]).toArray();
-      return reply({items:items.map(p=>({id:String(p._id),stock:p.stock,log:p.stockLog || [],
+      return reply({items:items.map(p=>({id:String(p._id),name:p.name,sku:p.sku,
+        status:p.status,pricePaise:p.pricePaise,stock:p.stock,log:p.stockLog || [],
         watching:counts.find(c=>c._id===String(p._id))?.count || 0}))});
     }
     const user = auth.ctx.user;

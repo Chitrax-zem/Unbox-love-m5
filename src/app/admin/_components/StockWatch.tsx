@@ -1,74 +1,103 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { LOW_STOCK_THRESHOLD } from '@/lib/catalogue/constants';
+import { matchesInventory, stockPlan, planCSV, type InventoryItem, type WatchSnapshot } from '@/lib/admin/stock-plan';
 
-import { stockPlan, planCSV, type Listing } from '@/lib/admin/stock-plan';
-
-type Item = Listing & {stock:number};
-type Row = {id:string; stock:number; watching:number; log:{at:string; reason:string; delta?:number; balance?:number}[]};
+type Row = WatchSnapshot & { log: { at: string; reason: string; delta?: number; balance?: number }[] };
 const when = (s:string) => new Date(s).toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Kolkata'});
 
-export function StockWatch({items}:{items:Item[]}) {
-  const [rows,setRows] = useState<Row[]>([]);
-  const [note,setNote] = useState('Checking stock…');
-  const [tick,setTick] = useState(0);
-  useEffect(()=>{
-    if (!items.length) return;
-    let active = true;
-    let busy = false;
-    const load = async () => {
-      if (document.hidden || busy) return;
-      busy = true;
-      try {
-        const response = await fetch('/api/admin/stock-watch?ids='+items.map(p=>p.id).join(','),{cache:'no-store'});
-        if (!response.ok) throw Error();
-        const data = await response.json();
-        if (active) {
-          setRows(data.items);
-          setNote('Checked '+when(new Date().toISOString())+' IST');
-        }
-      } catch {
-        if (active) { setRows([]); setNote('Could not check stock. Try again.'); }
-      } finally { busy=false; }
+function download(csv: string) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = 'Unbox-Love-restock-page.csv';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+}
+
+export function StockWatch({ items }: { items: InventoryItem[] }) {
+  const [rows, setRows] = useState<Row[] | null>(null);
+  const [note, setNote] = useState('Checking stock…');
+  const [checking, setChecking] = useState(false);
+  const pending = useRef<AbortController | null>(null);
+
+  const check = useCallback(async (reviewedCSV?: string) => {
+    if (!items.length || document.hidden || pending.current) return;
+    const request = new AbortController();
+    pending.current = request;
+    setChecking(true);
+    const timer = setTimeout(() => request.abort(), 15000);
+    try {
+      const response = await fetch('/api/admin/stock-watch?ids=' + items.map(p => p.id).join(','), {
+        cache: 'no-store', signal: request.signal,
+      });
+      if (!response.ok) throw Error();
+      const latest: Row[] = (await response.json()).items;
+      if (pending.current !== request) return;
+      if (!Array.isArray(latest) || latest.some(row => !row || !Array.isArray(row.log))) throw Error();
+      setRows(latest);
+      setNote('Checked ' + when(new Date().toISOString()) + ' IST');
+      if (reviewedCSV !== undefined && matchesInventory(items, latest)) {
+        const csv = planCSV(stockPlan(items, latest));
+        if (csv === reviewedCSV) download(csv);
+        else setNote('Interest changed. Review the updated quantities and download again.');
+      }
+    } catch {
+      if (pending.current === request) {
+        setRows(null);
+        setNote('Could not check stock. Try again.');
+      }
+    } finally {
+      clearTimeout(timer);
+      if (pending.current === request) {
+        pending.current = null;
+        setChecking(false);
+      }
+    }
+  }, [items]);
+
+  useEffect(() => {
+    setRows(null);
+    setNote('Checking stock…');
+    const load = () => void check();
+    load();
+    const timer = setInterval(load, 60000);
+    document.addEventListener('visibilitychange', load);
+    return () => {
+      pending.current?.abort();
+      pending.current = null;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', load);
     };
-    void load();
-    const timer = setInterval(load,60000);
-    document.addEventListener('visibilitychange',load);
-    return ()=>{ active=false; clearInterval(timer); document.removeEventListener('visibilitychange',load); };
-  },[items,tick]);
+  }, [check]);
+
   if (!items.length) return null;
-  const plan = stockPlan(items,rows);
-  const complete = items.every(p=>rows.some(r=>r.id===p.id));
-  function download() {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([planCSV(plan)], {type:'text/csv;charset=utf-8'}));
-    a.download = 'Unbox-Love-restock-page.csv';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(()=>URL.revokeObjectURL(a.href),30000);
-  }
-  const current = items.map(p=>({p,row:rows.find(r=>r.id===p.id)}));
-  const changed = rows.length && current.some(({p,row})=>p.stock!==row?.stock);
+  const changed = rows !== null && !matchesInventory(items, rows);
+  const plan = rows && !changed ? stockPlan(items, rows) : [];
+  const current = items.map(p => ({ p, row: rows?.find(r => r.id === p.id) }));
   return <section className="adm-card" style={{padding:16,marginBlock:16}}>
     <h2>Stock watch</h2>
     <p className="adm-hint">Checks this page every minute while visible. Expand a gift for its last 20 changes since tracking began.</p>
     <div className="adm-actions"><span role="status">{note}</span>
-      <button className="adm-btn" onClick={()=>setTick(tick+1)}>Check now</button></div>
-    {!!changed && <p role="alert" className="adm-alert adm-alert--warn">Stock changed since you opened the editor. Reload before adjusting quantities. Unsaved edits will be lost.
+      <button type="button" className="adm-btn" disabled={checking} onClick={() => void check()}>
+        {checking ? 'Checking…' : 'Check now'}
+      </button></div>
+    {changed && <p role="alert" className="adm-alert adm-alert--warn">Products or quantities changed. Reload before editing or exporting. Reloading clears unsaved edits.
       <button className="adm-btn" onClick={()=>location.reload()}>Reload inventory</button></p>}
-    {!!rows.length && !changed && complete && <details style={{marginBlock:14,overflowWrap:'anywhere'}}>
-      <summary style={{cursor:'pointer'}}>Restock plan · {plan.length} published gifts on this page</summary>
-      <p className="adm-hint">For sold-out or low stock, aim for {LOW_STOCK_THRESHOLD+1} units or one per watcher, whichever is higher, within the stock limit. Interest is an estimate. Review before buying.</p>
+    {rows && !changed && <details style={{marginBlock:14,overflowWrap:'anywhere'}}>
+      <summary style={{cursor:'pointer'}}>Restock plan · {plan.length} published {plan.length === 1 ? 'gift' : 'gifts'} on this page</summary>
+      <p className="adm-hint">We recheck stock, prices and product details before download.</p>
+      <p className="adm-hint">Suggestions aim for {LOW_STOCK_THRESHOLD + 1} units or one per watcher, whichever is higher. Watchers may not buy.</p>
       {plan.length ? <>
         <ol>{plan.map(p=><li key={p.id} style={{marginBlock:8}}>
           <strong>{p.sku} · {p.name}</strong>
           <div>{p.stock} available · {p.watching} watching · Suggested +{p.add}</div>
         </li>)}</ol>
-        <button type="button" className="adm-btn" onClick={download}>Download restock CSV</button>
+        <button type="button" className="adm-btn" disabled={checking} onClick={() => void check(planCSV(plan))}>Download restock CSV</button>
       </> : <p>No published gifts on this page need restocking.</p>}
     </details>}
-    {!!rows.length && current.sort((a,b)=>(a.row?.stock ?? -1)-(b.row?.stock ?? -1)).map(({p,row})=>
+    {rows && current.sort((a,b)=>(a.row?.stock ?? -1)-(b.row?.stock ?? -1)).map(({p,row})=>
       <details key={p.id} style={{paddingBlock:8,overflowWrap:'anywhere'}}>
         <summary style={{cursor:'pointer'}}><strong>{p.name}</strong> · {!row ? 'Unavailable' :
           (row.stock===0 ? 'Sold out' : row.stock<=LOW_STOCK_THRESHOLD ? 'Low stock · '+row.stock+' left' : row.stock+' available')}

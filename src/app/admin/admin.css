@@ -235,6 +235,7 @@ fieldset.adm-catfields { border: 0; min-width: 0; margin: 0; padding: 0; }
   .adm-table td[data-label="Actions"]::before, .adm-table td[data-label="Update stock"]::before { display: none; }
   .adm-table td .adm-actions, .adm-table td .adm-stockform { width: 100%; }
   .adm-stockform .adm-btn, .adm-actions .adm-btn { flex: 1; }
+  .adm-stockform > .adm-btn { flex-basis: 7rem; overflow-wrap: normal; }
   .adm-table tr { border-bottom: 5px solid var(--blush); }
   .adm-table tr:last-child { border-bottom: 0; }
   .adm-formbar { flex-wrap: wrap; }

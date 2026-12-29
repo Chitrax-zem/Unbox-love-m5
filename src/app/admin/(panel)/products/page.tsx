@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { formatPaise } from '@/lib/admin/rupees';
-import { listProductsWithCategories } from '@/lib/admin/service';
+import { catalogueWarnings, listProductsWithCategories } from '@/lib/admin/service';
 import { requireOwnerPage } from '@/server/admin/guard';
 import { CatalogueFilters } from '../../_components/CatalogueFilters';
 import { Denied } from '../../_components/Denied';
@@ -31,12 +31,28 @@ export default async function ProductsPage({ searchParams }: { searchParams: Sea
     return (<>{header}<div className="adm-alert adm-alert--error" role="alert">{result.message} <Link href="/admin/products">Clear filters</Link></div></>);
   }
   const { items, pagination, categories } = result.data;
+  const warnings = catalogueWarnings(items, categories);
 
   return (
     <>
       {header}
       <Notice code={notice} />
       <CatalogueFilters base="/admin/products" params={params} categories={categories} total={pagination.total} />
+
+      {warnings.length > 0 && (
+        <details className="adm-alert adm-alert--warn" style={{ overflowWrap: 'anywhere' }}>
+          <summary style={{ cursor: 'pointer' }}>Published gifts to review on this page ({warnings.length})</summary>
+          <ul>
+            {warnings.map(p => (
+              <li key={p.id}>
+                <Link href={`/admin/products/${p.id}`}><strong>{p.name} · {p.sku}</strong></Link>
+                <div>{p.reasons.join(' ')}</div>
+              </li>
+            ))}
+          </ul>
+          <Link href="/admin/categories">Review category visibility</Link>
+        </details>
+      )}
 
       {items.length === 0 ? (
         filtered

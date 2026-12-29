@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { listProducts, listProductsWithCategories } from '../../src/lib/admin/service';
+import { catalogueWarnings, listProducts, listProductsWithCategories } from '../../src/lib/admin/service';
 import * as h from '../../src/lib/admin/handlers';
 import { adminWorld, CAT_A, CAT_B, ownedImage, productBody } from './helpers/admin-fixtures';
 
@@ -365,4 +365,23 @@ describe('dashboard', () => {
     assert.deepEqual((r.body as { counts: unknown }).counts, { totalProducts: 4, published: 1, draft: 2, archived: 1, lowStock: 1, outOfStock: 1, totalCategories: 2 });
     assert.equal(/revenue|sales|orders/i.test(JSON.stringify(r.body)), false);
   });
+});
+
+it('flags hidden, missing and option-only listings on the owner page without changing the products API', async () => {
+  const w = await adminWorld();
+  const visible = await create(w, { status: 'published', images: [ownedImage(1)] });
+  const hidden = await create(w, { status: 'published', categoryId: CAT_B, images: [ownedImage(2)],
+    variants: [{ label: 'Colour', options: ['Pink', 'Mint'] }] });
+  await create(w, { status: 'draft', categoryId: CAT_B });
+  w.mem.categories.get(CAT_B)!.visible = false;
+  const result = await listProductsWithCategories(w.deps.repo, new URLSearchParams());
+  assert.ok(result.ok);
+  const { items, categories } = result.data;
+  const warnings = catalogueWarnings(items, categories);
+  assert.deepEqual(warnings.map(p => p.id), [hidden.id]);
+  assert.match(warnings[0].reasons.join(' '), /hidden.*options/);
+  const gift = items.find(p => p.id === visible.id)!;
+  assert.deepEqual(catalogueWarnings([{ ...gift, images: [] }], [])[0].reasons,
+    ['Choose an existing category.', 'Add a cover photo.']);
+  assert.deepEqual(catalogueWarnings([gift], categories), []);
 });

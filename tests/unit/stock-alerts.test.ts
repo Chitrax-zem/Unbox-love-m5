@@ -50,3 +50,24 @@ it('uses the signed-in customer, an atomic set and only public availability',asy
   await handleStock(request(path,{body:{productId,watch:false}}),provider);
   assert.equal(ids.size,0);
 });
+
+it('checks the owner’s export fields without returning customer identities', async t => {
+  const { request, deps } = await shopWorld();
+  const original = mongoose.connection.db;
+  t.after(() => { Reflect.set(mongoose.connection, 'db', original); });
+  Reflect.set(mongoose.connection, 'db', { collection: () => ({
+    aggregate: () => ({ toArray: () => [{ _id: productId, count: 3 }] }),
+  }) });
+  const fields = { name: 'Rose', sku: 'ROS-1', pricePaise: 59900, status: 'archived', stock: 0 };
+  t.mock.method(Product, 'find', () => ({
+    select: (selection: string) => {
+      for (const key of Object.keys(fields)) assert.ok(selection.split(' ').includes(key));
+      return { lean: () => [{ _id: productId, ...fields, privateNote: 'sample' }] };
+    },
+  }));
+  const res = await handleStock(request('/api/admin/stock-watch?ids=' + productId, { who: 'owner' }),
+    async () => deps.auth, true);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('cache-control'), 'private, no-store');
+  assert.deepEqual(await res.json(), { items: [{ id: productId, ...fields, log: [], watching: 3 }] });
+});

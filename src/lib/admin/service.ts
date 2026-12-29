@@ -46,9 +46,24 @@ export async function listProducts(repo: AdminRepo, params: URLSearchParams): Pr
   return done({ items: result.data.items, pagination: result.data.pagination });
 }
 
+/** Explain why a published listing can still be hidden or unavailable at checkout. */
+export function catalogueWarnings(items: AdminProduct[], categories: { id: string; visible: boolean }[]) {
+  const visibility = new Map(categories.map(c => [c.id, c.visible]));
+  return items.flatMap(p => {
+    if (p.status !== 'published') return [];
+    const reasons: string[] = [];
+    const visible = visibility.get(p.categoryId);
+    if (visible === undefined) reasons.push('Choose an existing category.');
+    else if (!visible) reasons.push('The category is hidden from shoppers.');
+    if (p.variants.length) reasons.push('Online checkout cannot accept product options yet.');
+    if (!p.images[0]?.url) reasons.push('Add a cover photo.');
+    return reasons.length ? [{ id: p.id, name: p.name, sku: p.sku, reasons }] : [];
+  });
+}
+
 /** The owner pages also need the same categories for their filter. Keep the API response unchanged. */
 export async function listProductsWithCategories(repo: AdminRepo, params: URLSearchParams): Promise<Result<{
-  items: AdminProduct[]; pagination: Pagination; categories: { id: string; name: string }[];
+  items: AdminProduct[]; pagination: Pagination; categories: { id: string; name: string; visible: boolean }[];
 }>> {
   const q = parseAdminProductQuery(params);
   if (!q.ok) return invalidQuery(q.problems);
@@ -61,7 +76,7 @@ export async function listProductsWithCategories(repo: AdminRepo, params: URLSea
   return done({
     items: items.map((p) => toAdminProduct(p, names.get(p.categoryId) ?? null)),
     pagination: buildPagination(query.page, query.limit, total),
-    categories: categories.map(({ id, name }) => ({ id, name })),
+    categories: categories.map(({ id, name, visible }) => ({ id, name, visible })),
   });
 }
 

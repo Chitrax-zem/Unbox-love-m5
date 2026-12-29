@@ -372,3 +372,28 @@ describe('product deletion when order history exists (M4 seam, now backed by ord
     assert.deepEqual([stored.items[0].name, stored.items[0].sku, stored.items[0].unitPricePaise], ['Ordered Hamper', 'HIST-2', 88000]);
   });
 });
+
+it('retains refund evidence and restores stock exactly once whichever approval finishes first', async () => {
+  for (const sequence of ['restock-first', 'refund-first', 'together']) {
+    const w = await shopWorld({ jitter: true });
+    const { p, o } = await paidOrder(w, w.userA.id, 2);
+    assert.equal((await patch(w, o.id, { status: 'cancelled' })).status, 200);
+    assert.equal(w.mem.stockOf(p.id), 7);
+    const ref = 'rfnd_Fixture123';
+    w.deps.refundEvidenceReader = async () => ({ entity: 'refund', id: ref,
+      payment_id: 'pay_FixturePay0001', amount: o.totalPaise, currency: 'INR', status: 'processed' });
+    const restock = () => h.handleAdminApproveRestock(w.provider,
+      w.request('/x', { who: 'owner', method: 'POST', body: { note: 'Two returned' } }), o.id);
+    const refund = () => h.handleAdminRecordRefund(w.provider,
+      w.request('/x', { who: 'owner', method: 'POST', body: { reference: ref } }), o.id);
+    const replies = sequence === 'together' ? await Promise.all([restock(), refund()])
+      : sequence === 'refund-first' ? [await refund(), await restock()] : [await restock(), await refund()];
+    assert.deepEqual(replies.map(r => r.status), [200, 200], sequence);
+    assert.equal((await restock()).status, 409);
+    assert.equal((await refund()).status, 409);
+    const saved = (await w.mem.repo.findOrder(o.id))!;
+    assert.deepEqual([saved.restockStatus, saved.restockNote, saved.refundStatus, saved.refundReference],
+      ['restocked', 'Two returned', 'refunded', ref]);
+    assert.equal(w.mem.stockOf(p.id), 9);
+  }
+});
