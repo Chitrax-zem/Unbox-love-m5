@@ -267,6 +267,39 @@
   /* ---------- auth (REAL: HTTP-only session cookie issued by the backend) ---------- */
   let me = null; // { id, name, email, role } from the last successful /api/auth/me (memory only)
 
+  // Other tabs share the cookie but keep independent customer data in memory.
+  let sessionChannel, pendingReads = 0;
+  function recheckSession() {
+    if (!me && !pendingReads) return;
+    // Hide private content before the network round trip. Discard outstanding reads too.
+    document.body.hidden = true;
+    location.reload();
+  }
+  if (typeof window !== 'undefined' && window.addEventListener && typeof document !== 'undefined') {
+    try {
+      sessionChannel = new window.BroadcastChannel('ul-session');
+      sessionChannel.onmessage = event => {
+        if (event.data === 'signed-out') recheckSession();
+      };
+    } catch {
+      window.addEventListener('storage', event => {
+        if (event.key === 'ul_signed_out' && event.newValue === '1') recheckSession();
+      });
+    }
+    window.addEventListener('pageshow', event => {
+      if (event.persisted && me) recheckSession();
+    });
+  }
+  function announceLogout() {
+    try {
+      if (sessionChannel) sessionChannel.postMessage('signed-out');
+      else {
+        localStorage.setItem('ul_signed_out', '1');
+        localStorage.removeItem('ul_signed_out');
+      }
+    } catch { /* Cross-tab notifications may be blocked by browser settings. */ }
+  }
+
   const refreshSession = async () => {
     const r = await UL.net.get('/api/auth/me');
     if (r.ok && r.data && r.data.user) { me = r.data.user; UL.net.setCsrf(r.data.csrfToken); }
@@ -303,7 +336,8 @@
     loadError: null,
     ready: Promise.resolve(),
     async load() {
-      const r = await refreshSession();
+      pendingReads++;
+      const r = await refreshSession().finally(() => { pendingReads--; });
       UL.auth.loadError = !r.ok && r.status !== 401 ? r.error.message : null;
       return me;
     },
@@ -326,6 +360,7 @@
       const r = await UL.net.post('/api/auth/logout');
       // Hide local account data even if the session cookie may still be valid.
       const confirmed = r.ok && r.status === 200 && r.data?.ok === true;
+      if (confirmed) announceLogout();
       me = null; UL.net.setCsrf(null);
       UL.auth.loadError = confirmed ? null :
         'We couldn’t confirm logout. You may still be signed in. Choose Try again to check your account, then log out if it reopens.';

@@ -9,7 +9,10 @@ PREVIEW = Path(__file__).resolve().parents[2] / "preview"
 
 
 def check(browser, width, height):
-    page = browser.new_page(viewport=dict(width=width, height=height), reduced_motion='reduce')
+    context = browser.new_context(viewport=dict(width=width, height=height), reduced_motion='reduce')
+    if width == 320:
+        context.add_init_script("delete window.BroadcastChannel")
+    page = context.new_page()
     page.set_default_timeout(5000)
     errors, lookups, writes = [], [], []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -310,6 +313,12 @@ def check(browser, width, height):
     expect(page.locator('[data-book-note]')).to_contain_text('Removed')
     assert not addresses
     go('#/account')
+    other = context.new_page()
+    other.route('**/*', fixture)
+    other.on("pageerror", lambda error: errors.append(str(error)))
+    other.goto("https://local.test/index.html?nosplash#/account")
+    expect(other.locator('.verified-email')).to_have_text('Email verified')
+    other.evaluate("window.accountView = true")
     for _ in range(2):
         page.click('[data-action=logout]')
         expect(page.locator('#app')).to_contain_text('may still be signed in')
@@ -318,7 +327,12 @@ def check(browser, width, height):
         fits()
         page.click('[data-action=refresh-session]')
         expect(page.locator('.account-counts a').first).to_contain_text('2')
+        assert other.evaluate("window.accountView")
     page.click('[data-action=logout]')
+    expect(other.locator('#app')).to_contain_text('Log in to see your account')
+    expect(other.locator('#app')).not_to_contain_text(customer['email'])
+    expect(other.locator('#cart-count')).to_be_empty()
+    other.close()
     page.wait_for_url('**#/')
     assert logout_attempts == 3 and user is None
     expect(page.locator('#cart-count')).to_be_empty()
@@ -333,13 +347,17 @@ def check(browser, width, height):
     expect(page.locator('.verified-email')).to_have_text('Email verified')
     assert page.evaluate("! /Garden Road|example only|fixture-token/.test(JSON.stringify([sessionStorage,localStorage]))")
     user = None
-    page.reload()
+    if width == 390:
+        # Simulate a cached page returning after its session expired.
+        page.evaluate("window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}))")
+    else:
+        page.reload()
     expect(page.locator('#app')).to_contain_text('Log in to see your account')
     go('#/contact')
     expect(page.get_by_role('link', name='Open my orders')).to_have_attribute('href', '#/account')
     fits()
     assert writes == [('DELETE', '/api/favourites/2')] and not errors, (writes, errors)
-    page.close()
+    context.close()
     print(f'PASS customer account {width}x{height}', flush=True)
 
 
