@@ -1,4 +1,5 @@
 'use client';
+import { isStorePhoto } from '@/lib/catalogue/dto';
 import { useRouter } from 'next/navigation';
 import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { MAX_IMAGES, OCCASIONS, OCCASION_LABEL } from '@/lib/catalogue/constants';
@@ -179,7 +180,7 @@ export function ProductForm({ csrfToken, categories, cloudinaryConfigured, produ
           <div className="adm-upload">
             <input ref={fileRef} id="img-input" type="file" accept="image/jpeg,image/png,image/webp" multiple disabled={imageBusy || images.length >= MAX_IMAGES} onChange={onFiles} className="adm-visually-hidden" />
             <label htmlFor="img-input" className="adm-btn adm-btn--ghost">{images.length >= MAX_IMAGES ? 'Image limit reached' : 'Choose images…'}</label>
-            <span className="adm-hint">JPEG, PNG or WebP · up to 4 MB each · up to {MAX_IMAGES} images. The first image is the cover.</span>
+            <span className="adm-hint">JPEG, PNG or WebP · up to 4 MB each · up to {MAX_IMAGES} images. The first image visible to shoppers is the cover.</span>
           </div>
         )}
         {uploading.length ? <ul className="adm-uploading" aria-live="polite">{uploading.map((n) => <li key={n}>Uploading {n}…</li>)}</ul> : null}
@@ -193,7 +194,8 @@ export function ProductForm({ csrfToken, categories, cloudinaryConfigured, produ
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={img.url} alt={img.alt || 'Product image preview'} loading="lazy" />
               <div className="adm-image__body">
-                <label className="adm-field"><span>Alt text {i === 0 ? '(cover)' : ''}</span><input disabled={saving} value={img.alt} onChange={(e) => setAlt(i, e.target.value)} maxLength={200} {...fieldProps(`images.${i}.alt`)} /><Err f={`images.${i}.alt`} /></label>
+                {!isStorePhoto(img) && <p className="adm-alert adm-alert--warn">Hidden from shoppers. Replace this photo or remove it from the gallery.</p>}
+                <label className="adm-field"><span>Alt text {i === images.findIndex(isStorePhoto) ? '(cover)' : ''}</span><input disabled={saving} value={img.alt} onChange={(e) => setAlt(i, e.target.value)} maxLength={200} {...fieldProps(`images.${i}.alt`)} /><Err f={`images.${i}.alt`} /></label>
                 <Err f={`images.${i}.url`} />
                 <div role="group" aria-label={`Image ${i + 1} actions`} className="adm-image__actions">
                   {i > 0 && <button type="button" disabled={imageBusy} className="adm-btn adm-btn--ghost adm-btn--sm" onClick={() => moveImage(i, 0)}>Make cover</button>}

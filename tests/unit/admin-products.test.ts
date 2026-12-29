@@ -384,4 +384,9 @@ it('flags hidden, missing and option-only listings on the owner page without cha
   assert.deepEqual(catalogueWarnings([{ ...gift, images: [] }], [])[0].reasons,
     ['Choose an existing category.', 'Add a cover photo.']);
   assert.deepEqual(catalogueWarnings([gift], categories), []);
+  const hiddenPhoto = { ...gift.images[0], url: 'https://res.cloudinary.com/demo/image/upload/v1793977373/unbox-love/products/zufah2xzem7h8amo6cob.jpg' };
+  assert.deepEqual(catalogueWarnings([{ ...gift, images: [hiddenPhoto] }], categories)[0].reasons,
+    ['Add a cover photo.', 'Replace the image hidden from shoppers.']);
+  assert.deepEqual(catalogueWarnings([{ ...gift, images: [hiddenPhoto, ...gift.images] }], categories)[0].reasons,
+    ['Replace the image hidden from shoppers.']);
 });

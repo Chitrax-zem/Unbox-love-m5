@@ -109,6 +109,8 @@ a.adm-strong:hover { text-decoration: underline; }
 .adm-dialog::backdrop { background: rgba(74, 35, 48, .5); } .adm-dialog__body { padding: 1.4rem; } .adm-dialog__body h2 { font-family: var(--font-display); color: var(--maroon); margin: 0 0 .5rem; }
 .adm-dialog__actions { display: flex; justify-content: flex-end; gap: .6rem; margin-top: 1.2rem; }
 .adm-toasts { position: fixed; right: 1rem; bottom: 1rem; display: grid; gap: .5rem; z-index: 50; max-width: min(380px, calc(100vw - 2rem)); }
+/* Keep save errors clear of the sticky product actions, even with multiple uploads. */
+.adm-productform .adm-toasts { top: max(1rem, env(safe-area-inset-top)); bottom: auto; max-height: 40dvh; overflow-y: auto; overflow-wrap: anywhere; }
 .adm-toast { padding: .75rem 1rem; border-radius: var(--radius-sm); box-shadow: var(--shadow); background: #fff; border-left: 5px solid var(--ok); font-weight: 600; animation: adm-in .18s ease-out; } .adm-toast--error { border-left-color: var(--bad); color: var(--bad); }
 @keyframes adm-in { from { transform: translateY(8px); opacity: 0; } to { transform: none; opacity: 1; } }
 .adm-skeleton { background: linear-gradient(90deg, var(--blush), #fff, var(--blush)); background-size: 200% 100%; animation: adm-shimmer 1.3s infinite; border-radius: var(--radius); } .adm-skeleton--title { height: 2rem; width: 220px; margin-bottom: 1.2rem; } .adm-skeleton--card { height: 96px; }

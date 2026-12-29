@@ -56,7 +56,7 @@ export type PublicProduct = {
 // Match the storefront exclusion before generating public API and social previews.
 // Only this upload version is unrelated. A replacement can reuse the same public ID.
 const unrelatedUpload = '/v1793977373/unbox-love/products/zufah2xzem7h8amo6cob.jpg';
-function isStorePhoto(image: { url: string }): boolean {
+export function isStorePhoto(image: { url: string }): boolean {
   return !!image.url?.trim() && !image.url.split(/[?#]/)[0].trim().endsWith(unrelatedUpload);
 }
 

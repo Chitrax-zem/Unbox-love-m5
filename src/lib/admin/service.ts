@@ -4,7 +4,7 @@
  * decides authorization. Validation is the shared catalogue schemas; persistence is `AdminRepo`.
  */
 import { parseCategoryInput, parseProductInput, isObjectIdString, type Problem } from '../catalogue/schemas';
-import type { CategoryImage } from '../catalogue/dto';
+import { isStorePhoto, type CategoryImage } from '../catalogue/dto';
 import { isOwnedImage, checkImages, removedPublicIds, type ImagePolicy } from './cloudinary';
 import { toAdminCategory, toAdminProduct } from './dto';
 import { buildPagination, type Pagination } from './pagination';
@@ -56,7 +56,8 @@ export function catalogueWarnings(items: AdminProduct[], categories: { id: strin
     if (visible === undefined) reasons.push('Choose an existing category.');
     else if (!visible) reasons.push('The category is hidden from shoppers.');
     if (p.variants.length) reasons.push('Online checkout cannot accept product options yet.');
-    if (!p.images[0]?.url) reasons.push('Add a cover photo.');
+    if (!p.images.some(isStorePhoto)) reasons.push('Add a cover photo.');
+    if (p.images.some(image => !isStorePhoto(image))) reasons.push('Replace the image hidden from shoppers.');
     return reasons.length ? [{ id: p.id, name: p.name, sku: p.sku, reasons }] : [];
   });
 }
