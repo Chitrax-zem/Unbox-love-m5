@@ -13,7 +13,7 @@ ID = 'a' * 24
 def check(browser, width):
     page = browser.new_page(viewport=dict(width=width, height=800), reduced_motion='reduce')
     page.set_default_timeout(6000)
-    requests, ratings, errors = [], [], []
+    requests, ratings, errors, scripts = [], [], [], []
     page.on('pageerror', lambda e: errors.append(str(e)))
     cat = dict(slug='candles', name='Candles')
     product = dict(id=ID, name='Rose Candle', slug='rose', category=cat, pricePaise=49900,
@@ -30,6 +30,9 @@ def check(browser, width):
             return route.abort()
         if url.hostname != 'local.test':
             return route.abort()
+        if path == '/js/views-store.js':
+            scripts.append(route)
+            return
         if path == '/api/reviews':
             ratings.append(route)
             return
@@ -43,9 +46,15 @@ def check(browser, width):
         route.fulfill(path=ROOT / path.lstrip('/'))
 
     page.route('**/*', serve)
-    page.goto('https://local.test/index.html#/')
+    with page.expect_response('**/gift-box.webp'):
+        page.goto('https://local.test/index.html#/', wait_until='commit')
+    page.wait_for_function('window.UL?.auth && !document.querySelector("#hero-title")')
+    assert scripts
+    scripts[0].fulfill(path=ROOT / 'js/views-store.js')
     page.wait_for_selector('#cats-h')
     page.evaluate('() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))')
+    page.wait_for_function("document.querySelector('.brand-box')?.naturalWidth === 880")
+    assert requests.count('/gift-box.webp') == 1
     assert not ratings and not set(requests).intersection(['/js/forms.js', '/js/views-forms.js', '/js/reviews.js'])
     score = page.locator('[data-rating]').first
     with page.expect_request('**/api/reviews?*'):
@@ -70,9 +79,51 @@ def check(browser, width):
     page.close()
 
 
+def slow_catalogue(browser, entry):
+    page = browser.new_page(viewport=dict(width=390, height=844), reduced_motion='reduce')
+    held, requests, errors = [], [], []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+
+    def serve(route):
+        url = urlsplit(route.request.url)
+        assert url.hostname == 'local.test' and route.request.method == 'GET'
+        requests.append(url.path)
+        if url.path == '/api/products':
+            held.append(route)
+            return
+        if url.path == '/api/auth/me':
+            return route.fulfill(status=401, json={})
+        if url.path.startswith('/api/'):
+            return route.fulfill(json={'items': []})
+        route.fulfill(path=ROOT / url.path.lstrip('/'))
+
+    page.route('**/*', serve)
+    page.goto('https://local.test/index.html#/' + entry)
+    if entry == 'shop':
+        # Navigate away while the first view is still waiting on products.
+        page.click('#burger')
+        page.click('#mobile-nav a[href="#/contact"]')
+    if entry == 'login':
+        page.fill('#f-email', 'reader@example.test', timeout=5000)
+    else:
+        expect(page.locator('.info-list')).to_be_visible()
+    assert len(held) == 1 and '/gift-box.webp' not in requests
+    held[0].fulfill(json={'items': []})
+    page.wait_for_function('window.UL.catalogue.loaded')
+    if entry == 'login':
+        expect(page.locator('#f-email')).to_have_value('reader@example.test')
+    else:
+        expect(page.locator('.info-list')).to_be_visible()
+    assert not errors and requests.count('/api/products') == 1, (errors, requests)
+    print('PASS slow catalogue', entry)
+    page.close()
+
+
 if __name__ == '__main__':
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH'))
         for width in (320, 390, 1280):
             check(browser, width)
+        for entry in ('login', 'contact', 'shop'):
+            slow_catalogue(browser, entry)
         browser.close()

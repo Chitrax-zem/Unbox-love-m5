@@ -8,6 +8,18 @@
 (function () {
   const UL = (window.UL = window.UL || {});
 
+  // Start the home artwork while the larger view scripts are still downloading.
+  // Shared gifts use this same HTML shell without a hash.
+  if (typeof document !== 'undefined' && document.currentScript?.src &&
+      !document.documentElement.dataset.gift && ['', '/'].includes(location.hash.slice(1).split('?')[0])) {
+    const link = document.createElement('link');
+    link.rel = 'preload';
+    link.as = 'image';
+    link.fetchPriority = 'high';
+    link.href = new URL('../gift-box.webp', document.currentScript.src).href;
+    document.head.append(link);
+  }
+
   UL.config = {
     brand: {
       name: 'Unbox Love',

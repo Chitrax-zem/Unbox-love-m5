@@ -94,6 +94,12 @@
     window.scrollTo(0, 0);
   }
 
+  function needsCatalogue(path, query) {
+    const route = path.replace(/\/$/, '') || '/';
+    return ['/', '/shop', '/customize', '/favourites'].includes(route) ||
+      (route === '/finder' && query.show === 'ideas');
+  }
+
   // Start independent public reads alongside the catalogue. Discard on navigation.
   function readRoute() {
     const { path, query } = parseHash();
@@ -723,7 +729,7 @@
     document.querySelector('.toast-added')?.remove();
     if (document.querySelector('#modal-root .photo-viewer, #modal-root .quick-look')) UL.modal.close();
     const route = location.hash;
-    const path = parseHash().path;
+    const { path, query } = parseHash();
     const navigation = ++token; // prevent an earlier async view from overwriting the new route
     current = null;
     if (path === '/') {
@@ -735,10 +741,10 @@
       showLoading();
     }
     if (booting) return; // boot renders the latest hash when its reads finish
+    document.getElementById('splash')?.remove();
     let earlyRead, catalogueReady;
     try {
-      if (path === '/' || path === '/shop' || path === '/customize' || path === '/favourites' || path.startsWith('/product/') ||
-          (path === '/finder' && parseHash().query.show === 'ideas')) {
+      if (needsCatalogue(path, query) || path.startsWith('/product/')) {
         // The product endpoint always checks this item's price and stock. Only
         // recommendations need the full catalogue, which can span many pages.
         const product = path.startsWith('/product/');
@@ -790,15 +796,17 @@
     } catch (_) {
       UL.auth.loadError = 'Could not check your session. Please try again.';
     }
-    try {
-      await Promise.allSettled([UL.cart.load({ silent: true }), UL.wish.load()]);
-      if (!parseHash().path.startsWith('/product/')) await catalogueReady;
-      updateChrome();
-    } finally {
-      booting = false;
-      await render({ earlyRead: initialRoute === location.hash ? earlyRead : null, catalogueReady });
-      document.getElementById('splash')?.remove();
-    }
+    await Promise.allSettled([UL.cart.load({ silent: true }), UL.wish.load()]);
+    updateChrome();
+    booting = false;
+    // Let navigation take over while a slow catalogue fills in. Only wait for
+    // views that use the full list on entry, including empty-box suggestions.
+    const navigation = token;
+    const { path, query } = parseHash();
+    if (needsCatalogue(path, query) || path === '/cart') await catalogueReady;
+    if (navigation !== token) return;
+    await render({ earlyRead: initialRoute === location.hash ? earlyRead : null, catalogueReady });
+    document.getElementById('splash')?.remove();
   })().catch(() => {
     booting = false;
     document.getElementById('splash')?.remove();
