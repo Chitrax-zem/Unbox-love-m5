@@ -249,6 +249,15 @@
   // Resolve from the storefront script even when the entry URL is a shared gift.
   const pipURL = new URL('../pip.webp', document.currentScript.src).href;
   const pip = () => `<img src="${e(pipURL)}" class="pip" width="420" height="420" alt="" loading="lazy" decoding="async">`;
+  P.confirmEmptyBox = count => `<div class="empty-confirm">
+    ${pip()}
+    <h2>Empty your gift box?</h2>
+    <p id="empty-details">This will remove ${count === 1 ? '1 item' : 'all ' + count + ' items'} from your box. Your favourites will stay saved.</p>
+    <div class="state-actions">
+      <button autofocus class="btn btn-primary" type="button" data-action="modal-close">Keep my gifts</button>
+      <button class="btn btn-ghost" type="button" data-empty-confirm>Empty the box</button>
+    </div>
+  </div>`;
   const seasons = {
     'new-year': ['lilac', 'A little sparkle for the New Year', 'Here’s to another year of making the ordinary days worth remembering. Happy New Year!'],
     'valentines-week': ['rose', 'A little love for Valentine’s Day', 'Of all the little things I look forward to, seeing you is my favourite. Happy Valentine’s Day!'],
@@ -701,7 +710,7 @@
             emoji: UL.icon('heart', 'box-sketch'),
             title: 'No favourites yet',
             text: 'Tap a heart on a gift to save it here.',
-            actions: '<a class="btn btn-primary" href="#/shop">Explore gifts</a>',
+            actions: '<a class="btn btn-primary" href="#/shop">Explore gifts</a><a class="btn btn-ghost" href="#/finder">Gift finder</a>',
           }) + UL.discovery.starterHTML(false);
         }
 

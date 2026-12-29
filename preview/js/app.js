@@ -143,6 +143,7 @@
     if (my !== token) return; // a newer navigation won
     if (pending) pending.outerHTML = res.html;
     else $app.innerHTML = res.html;
+    if (viewName === 'cart' && clearingBox) updateClearButton();
     document.title = res.title;
     if (!sharedEntry()) {
       document.querySelectorAll('[data-gift-meta]').forEach(tag => tag.remove());
@@ -362,6 +363,14 @@
     if (detail) P.syncPurchase(detail, UL.productById(detail.dataset.id), step);
   }
 
+  let clearingBox = false;
+  // Each successful removal replaces the cart markup, including this button.
+  function updateClearButton() {
+    const button = $app.querySelector('[data-action="clear-cart"]');
+    if (!button) return;
+    button.disabled = clearingBox;
+    button.textContent = clearingBox ? 'Emptying your box…' : 'Empty the box';
+  }
   const actions = {
     'quick-look'(el) { void P.quickLook(el); },
     'clear-recent'(el) {
@@ -457,7 +466,38 @@
     async 'qty-inc'(el) { const r = await UL.cart.adjustQty(el.dataset.key, +1); if (!r.ok) UL.toast(r.reason, 'error'); },
     async 'qty-dec'(el) { const r = await UL.cart.adjustQty(el.dataset.key, -1); if (!r.ok) UL.toast(r.reason, 'error'); },
     async remove(el) { const r = await UL.cart.remove(el.dataset.key); UL.toast(r.ok ? 'Removed from your box' : r.reason, r.ok ? 'info' : 'error'); },
-    async 'clear-cart'() { const r = await UL.cart.clear(); UL.toast(r.ok ? 'Your box is empty' : r.reason, r.ok ? 'info' : 'error'); },
+    'clear-cart'(el) {
+      if (clearingBox || UL.modal.isOpen()) return;
+      const owner = UL.auth.user()?.id;
+      const count = UL.cart.lines().reduce((sum, line) => sum + line.qty, 0);
+      if (!owner || !count) return;
+      el.focus({ preventScroll: true });
+      UL.modal.open(P.confirmEmptyBox(count), 'Empty your gift box?');
+      const confirm = document.querySelector('[data-empty-confirm]');
+      confirm.closest('.modal').setAttribute('aria-describedby', 'empty-details');
+      confirm.onclick = async () => {
+        UL.modal.close();
+        if (!el.isConnected || owner !== UL.auth.user()?.id || parseHash().path !== '/cart') {
+          UL.toast('Your box changed. Review it before trying again.', 'info');
+          return;
+        }
+        clearingBox = true;
+        updateClearButton();
+        let result;
+        try {
+          result = await UL.cart.clear();
+        } finally {
+          clearingBox = false;
+          updateClearButton();
+        }
+        if (owner !== UL.auth.user()?.id || parseHash().path !== '/cart') return;
+        const empty = result.ok && !UL.cart.lines().length;
+        UL.toast(empty ? 'Your box is empty' : result.reason || 'Review the remaining gifts in your box.', empty ? 'info' : 'error');
+        if (document.activeElement === document.body || document.activeElement === el) {
+          $app.querySelector(empty ? '.state a' : '[data-action="clear-cart"]')?.focus();
+        }
+      };
+    },
     async 'share-gift'(el) {
       const url = el.closest('.gift-share').querySelector('input').value;
       try {

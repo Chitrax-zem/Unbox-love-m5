@@ -42,6 +42,11 @@ def check(browser, width, height):
             line = lines[int(url.path.split("/")[-1])]
             line["quantity"] = request.post_data_json["quantity"]
             line["lineTotalPaise"] = line["unitPricePaise"] * line["quantity"]
+        if request.method == "DELETE":
+            assert url.path == "/api/cart/items/" + lines[0]["productId"]
+            if len(writes) == 4:
+                return route.fulfill(status=503, json={"error": {"message": "Please try again."}})
+            lines.pop(0)
         total = sum(line["lineTotalPaise"] for line in lines)
         cart = dict(lines=lines, subtotalPaise=total, shippingPaise=0, totalPaise=total, canCheckout=True)
         user = dict(id="fixture", role="customer", emailVerified=True, name="Test Customer")
@@ -176,6 +181,41 @@ def check(browser, width, height):
     assert page.locator("#f-phone:focus").count() == 1
     page.click('form[data-form="checkout"] button[type="submit"]')
     page.wait_for_selector("#f-phone:focus")
+    page.goto("https://local.test/index.html?nosplash#/cart")
+    clear = page.locator('[data-action="clear-cart"]')
+    clear.click()
+    dialog = page.get_by_role("dialog", name="Empty your gift box?")
+    assert "all 7 items" in dialog.inner_text()
+    assert dialog.locator("[autofocus]:focus").count() == 1
+    assert dialog.evaluate("e => e.scrollWidth <= e.clientWidth")
+    if width == 320:
+        zoom = page.add_style_tag(content="html {font-size:200% !important}")
+        assert dialog.evaluate("e => e.scrollWidth <= e.clientWidth")
+        zoom.evaluate("el => el.remove()")
+    page.keyboard.press("Escape")
+    assert clear.evaluate("el => el === document.activeElement")
+    clear.click()
+    dialog.get_by_text("Keep my gifts").click()
+    assert dialog.count() == 0 and len(writes) == 2
+    clear.click()
+    assert dialog.locator("[data-empty-confirm]").evaluate("""button => {
+        button.click();
+        const clear = document.querySelector('[data-action="clear-cart"]');
+        return clear.disabled && clear.textContent.includes('Emptying');
+    }""")
+    page.wait_for_selector(".toast:has-text('Please try again.')")
+    assert len(lines) == 4
+    clear.click()
+    assert "all 6 items" in dialog.inner_text()
+    dialog.locator("[data-empty-confirm]").click()
+    page.wait_for_selector("#app .state:has-text('Your box is empty')")
+    assert not lines
+    page.wait_for_selector('#app .state a[href="#/shop"]:focus')
+    fits()
+    page.click('#app .state a[href="#/favourites"]')
+    page.click('#app .state a[href="#/finder"]')
+    page.wait_for_selector("#gift-finder")
+    fits()
     if width <= 390:
         page.add_style_tag(content="html {font-size: 200% !important}")
         for destination, ready in [("", "#cats-h"), ("customize", "form[data-form=enquiry]"),
@@ -183,7 +223,8 @@ def check(browser, width, height):
             page.goto("https://local.test/index.html?nosplash#/" + destination)
             page.wait_for_selector(ready)
             fits()
-    assert writes == [("PATCH", "/api/cart/items/4")] * 2, writes
+    assert writes == [("PATCH", "/api/cart/items/4")] * 2 + [
+        ("DELETE", f"/api/cart/items/{i}") for i in (0, 1, 1, 2, 3, 4)], writes
     assert not errors, errors
     print(f"PASS {width}x{height}, first product at {y:.0f}px", flush=True)
     page.close()
