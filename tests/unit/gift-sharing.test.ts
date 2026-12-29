@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { collectionHTML, giftOrigin, giftSitemap, publishedGift, renderGift } from '../../src/lib/catalogue/sharing';
-import { CAT_HIDDEN, memoryRepo, product } from '../helpers/catalogue-fixtures';
+import { toPublicCategory } from '../../src/lib/catalogue/dto';
+import { categories, CAT_HIDDEN, memoryRepo, product } from '../helpers/catalogue-fixtures';
 
 const shell = readFileSync('preview/index.html', 'utf8');
 const origin = 'https://store.example';
@@ -130,4 +131,49 @@ test('gift breadcrumbs link to a readable collection with safe structured and so
   assert.doesNotMatch(page,/PRIVATE|FIX-/);
   const list=JSON.parse(page.match(/application\/ld\+json">(.+?)<\/script>/)![1]);
   assert.equal(list.mainEntity.itemListElement[0].url,origin+'/gifts/'+item.slug);
+});
+
+test('the unrelated test portrait stays out of public data, share cards and structured images', async () => {
+  const path = '/v1793977373/unbox-love/products/zufah2xzem7h8amo6cob.jpg';
+  const portrait = { url: 'https://res.cloudinary.com/demo/image/upload' + path + '?v=1', alt: 'Wrong photo' };
+  const replacement = { url: portrait.url.replace('v1793977373', 'v1793977374'), alt: 'Handmade candle holder' };
+  const category = { ...categories[0], image: { ...portrait, publicId: 'private' } };
+  assert.equal(toPublicCategory(category).image, undefined);
+  assert.deepEqual(toPublicCategory({ ...category, image: { ...replacement, publicId: 'private' } }).image, replacement);
+  const item = product({ name: 'Crochet Flower Candle Holder', pricePaise: 49900, images: [portrait] });
+  const repo = memoryRepo([item]);
+  const gift = await publishedGift(repo, item.slug);
+  assert.ok(gift);
+  assert.deepEqual(gift.images, []);
+  const html = renderGift(shell, gift, origin);
+  assert.match(html, /₹499/);
+  assert.doesNotMatch(html, /v1793977373|Wrong photo|og:image|twitter:image/);
+  const page = await collectionHTML(repo, origin, gift.category.slug, 1);
+  assert.ok(page);
+  assert.doesNotMatch(page, /v1793977373|Wrong photo|og:image|twitter:image/);
+  const updated = memoryRepo([{ ...item, images: [portrait, replacement] }]);
+  const fresh = await publishedGift(updated, item.slug);
+  assert.ok(fresh);
+  assert.deepEqual(fresh.images, [replacement]);
+  for (const doc of [renderGift(shell, fresh, origin), await collectionHTML(updated, origin, gift.category.slug, 1)]) {
+    assert.ok(doc);
+    assert.doesNotMatch(doc, /v1793977373|Wrong photo/);
+    assert.ok(doc.includes('property="og:image" content="' + replacement.url + '"'));
+    assert.ok(doc.includes('name="twitter:image:alt" content="Handmade candle holder"'));
+  }
+});
+
+test('collection card describes the selected gift when the first product has no photo', async () => {
+  const repo = memoryRepo([product({ name: 'A gift', images: [] }),
+    product({ name: 'Rose & Pearl', slug: 'rose-pearl', images: [{ url: photo, alt: ' ' }] })]);
+  const page = await collectionHTML(repo, origin, 'fixture-cat-a', 1);
+  assert.ok(page);
+  assert.match(page, /property="og:locale" content="en_IN"/);
+  assert.match(page, /property="og:image:alt" content="Rose &amp; Pearl"/);
+  assert.match(page, /name="twitter:image:alt" content="Rose &amp; Pearl"/);
+  assert.ok(page.includes('name="twitter:image" content="' + photo + '"'));
+  for (const field of ['title', 'description']) {
+    const value = page.match(new RegExp('property="og:' + field + '" content="([^"]+)"'))?.[1];
+    assert.ok(value && page.includes('name="twitter:' + field + '" content="' + value + '"'));
+  }
 });

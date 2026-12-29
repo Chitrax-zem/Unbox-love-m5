@@ -127,7 +127,9 @@ export async function collectionHTML(repo: CatalogueRepo, origin: string, slug: 
   const name = items[0].category.name;
   const title = name+(page===1?'':' · Page '+page)+' — Unbox Love';
   const summary = Array.from('Explore '+name+' from Unbox Love, including '+items.slice(0,3).map(p=>p.name).join(', ')+'.').slice(0,165).join('');
-  const photo = items.flatMap(p=>p.images).find(i=>publicPhoto(i.url));
+  const cover = items.find(p => p.images.some(i => publicPhoto(i.url)));
+  const photo = cover?.images.find(i => publicPhoto(i.url));
+  const photoAlt = photo?.alt?.trim() || cover?.name || name;
   const e = escapeHtml;
   const list = {
     '@context':'https://schema.org','@type':'CollectionPage',url,name:title,description:summary,
@@ -152,10 +154,13 @@ export async function collectionHTML(repo: CatalogueRepo, origin: string, slug: 
 <link rel="canonical" href="${e(url)}"><link rel="stylesheet" href="/preview/css/styles.css">
 <link rel="icon" href="/preview/mark.svg">
 <meta property="og:site_name" content="Unbox Love"><meta property="og:type" content="website">
+<meta property="og:locale" content="en_IN">
 <meta property="og:title" content="${e(title)}"><meta property="og:url" content="${e(url)}">
 <meta property="og:description" content="${e(summary)}">
 <meta name="twitter:card" content="${photo?'summary_large_image':'summary'}">
-${photo?'<meta property="og:image" content="'+e(photo.url)+'"><meta property="og:image:alt" content="'+e(photo.alt?.trim() || name)+'">':''}
+<meta name="twitter:title" content="${e(title)}"><meta name="twitter:description" content="${e(summary)}">
+${photo ? `<meta property="og:image" content="${e(photo.url)}"><meta property="og:image:alt" content="${e(photoAlt)}">
+<meta name="twitter:image" content="${e(photo.url)}"><meta name="twitter:image:alt" content="${e(photoAlt)}">` : ''}
 <script type="application/ld+json">${JSON.stringify(list).replaceAll('<','\\u003c')}</script>
 </head><body><main><header class="page-head"><div class="container">
 <a href="/preview/index.html#/">Unbox Love</a> / <a href="/preview/index.html#/shop">All gifts</a>

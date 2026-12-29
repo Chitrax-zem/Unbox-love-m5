@@ -53,10 +53,17 @@ export type PublicProduct = {
   images: { url: string; alt: string }[];
 };
 
+// Match the storefront exclusion before generating public API and social previews.
+// Only this upload version is unrelated. A replacement can reuse the same public ID.
+const unrelatedUpload = '/v1793977373/unbox-love/products/zufah2xzem7h8amo6cob.jpg';
+function isStorePhoto(image: { url: string }): boolean {
+  return !!image.url?.trim() && !image.url.split(/[?#]/)[0].trim().endsWith(unrelatedUpload);
+}
+
 export function toPublicCategory(c: CategoryRecord): PublicCategory {
   return {
     slug: c.slug, name: c.name, description: c.description, order: c.order,
-    ...(c.image ? { image: { url: c.image.url, alt: c.image.alt || c.name } } : {}),
+    ...(c.image && isStorePhoto(c.image) ? { image: { url: c.image.url, alt: c.image.alt?.trim() || c.name } } : {}),
   };
 }
 
@@ -82,6 +89,6 @@ export function toPublicProduct(p: ProductRecord, category: Pick<CategoryRecord,
       materials: p.details.materials, dimensions: p.details.dimensions,
       contents: p.details.contents, care: p.details.care,
     },
-    images: p.images.map((i) => ({ url: i.url, alt: i.alt })),
+    images: p.images.filter(isStorePhoto).map((i) => ({ url: i.url, alt: i.alt })),
   };
 }
