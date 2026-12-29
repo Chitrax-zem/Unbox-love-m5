@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
+import { serverOtpEmail } from '../../src/server/auth/otp-email';
 import type { EmailMessage } from '../../src/lib/auth/verification/providers';
 import { withOrderNotifications } from '../../src/lib/shop/order-notifications';
 import { getMyOrder, updateOrderStatus } from '../../src/lib/shop/orders';
@@ -7,7 +8,7 @@ import { parseStatusUpdate } from '../../src/lib/shop/schemas';
 import { shipmentInfo, transitNote } from '../../src/lib/shop/shipment';
 import { shopWorld } from './helpers/shop-fixtures';
 import { handleVerifyPayment, handleWebhook } from '../../src/lib/shop/handlers';
-import { placeOrder, signedCheckout, webhookRequest } from './helpers/shop-flow';
+import { expireWorld, placeOrder, signedCheckout, webhookRequest } from './helpers/shop-flow';
 
 const shipment = { carrier: 'Delhivery', waybill: '1234567890' } as const;
 
@@ -138,5 +139,96 @@ it('keeps one confirmation and one stock deduction when callback and webhook rep
     assert.equal((await w.mem.repo.findOrder(order.id))?.status, 'confirmed');
     assert.equal(w.mem.stockOf(product.id), 2);
     assert.equal(w.mem.orders.size, 1);
+  }
+});
+
+it('replaying the original payment after cancellation preserves the refund and sends no extra mail', async () => {
+  const { w, order, ctx, repo, sent, flush } = await fixture();
+  w.deps.repo = repo;
+  const body = signedCheckout(order, undefined, w);
+  const callback = () => handleVerifyPayment(w.provider, w.request('/api/payments/verify', { body }));
+  assert.equal((await callback()).status, 200);
+  assert.ok((await updateOrderStatus(ctx, order.id, { status: 'cancelled' })).ok);
+  const replay = await callback();
+  const hook = await handleWebhook(w.provider, webhookRequest(w, {
+    event: 'payment.captured', rzpOrderId: order.razorpayOrderId, amount: order.totalPaise,
+  }).request);
+  assert.equal(hook.status, 200);
+  assert.equal(w.mem.issues.size, 0, 'a paid cancellation is not a late payment');
+  assert.equal(replay.status, 200);
+  const result = await getMyOrder(ctx, w.userA.id, order.id);
+  assert.ok(result.ok);
+  assert.equal(result.data.order.status, 'cancelled');
+  assert.equal(result.data.order.refund.status, 'pending');
+  assert.equal(result.data.order.canResumePayment, false);
+  // A distinct capture is still an issue even if the first payment is awaiting a refund.
+  const extra = await handleWebhook(w.provider, webhookRequest(w, {
+    event: 'payment.captured', paymentId: 'pay_AnotherCapture01',
+    rzpOrderId: order.razorpayOrderId, amount: order.totalPaise,
+  }, { eventId: 'evt_AnotherCapture01' }).request);
+  assert.equal(extra.status, 200);
+  assert.deepEqual([...w.mem.issues.values()].map(i => i.kind), ['duplicate_payment']);
+  await flush();
+  assert.equal(sent.length, 2);
+  assert.match(sent[1].subject, /Order cancelled/);
+});
+
+it('late capture confirms once only if stock can be recovered, otherwise leaves one refund task', async () => {
+  for (const soldOut of [true, false]) {
+    const { w, order, ctx, repo, sent, flush } = await fixture();
+    const productId = order.items[0].productId;
+    w.deps.repo = repo;
+    w.advance(31 * 60_000);
+    assert.equal((await expireWorld(w)).released, 1);
+    if (soldOut) await placeOrder(w, w.userB.id, productId, 6);
+    const body = signedCheckout(order, undefined, w);
+    const callback = () => handleVerifyPayment(w.provider, w.request('/api/payments/verify', { body }));
+    const hook = () => handleWebhook(w.provider, webhookRequest(w, {
+      event: 'payment.captured', rzpOrderId: order.razorpayOrderId, amount: order.totalPaise,
+    }).request);
+    const [reply, event] = await Promise.all([callback(), hook()]);
+    assert.equal(reply.status, soldOut ? 409 : 200);
+    assert.equal(event.status, 200);
+    assert.equal((await hook()).status, 200);
+    const result = await getMyOrder(ctx, w.userA.id, order.id);
+    assert.ok(result.ok);
+    const restored = result.data.order;
+    assert.equal(restored.status, soldOut ? 'expired' : 'confirmed');
+    assert.equal(restored.paymentStatus, 'paid');
+    assert.equal(restored.canResumePayment, false);
+    assert.equal(restored.refund.status, soldOut ? 'pending' : 'not_required');
+    assert.equal(w.mem.stockOf(productId), soldOut ? 0 : 5);
+    assert.deepEqual([...w.mem.issues.values()].map(i => i.kind), soldOut ? ['refund_required'] : []);
+    await flush();
+    assert.equal(sent.length, soldOut ? 0 : 1);
+    if (!soldOut) assert.match(sent[0].subject, /Order confirmed/);
+  }
+});
+
+it('passes only the intended confirmation to preview SMTP and does not resend after a timeout', async () => {
+  for (const timeout of [false, true]) {
+    const { w, order, pay, reports, queued, flush } = await fixture();
+    const report = (label: string) => reports.push(label);
+    const mail: { from: unknown; to: unknown; subject: unknown; text: unknown }[] = [];
+    const email = serverOtpEmail({
+      BREVO_SMTP_KEY: 'test-only', BREVO_SMTP_LOGIN: 'test-only', BREVO_FROM_EMAIL: 'store@example.test',
+    }, true, report, async (_options, message) => {
+      const { from, to, subject, text } = message;
+      mail.push({ from, to, subject, text });
+      if (timeout) throw Object.assign(new Error('private provider detail'), { code: 'ETIMEDOUT' });
+    });
+    assert.ok(email);
+    const repo = withOrderNotifications(w.mem.repo, email, work => queued.push(work), report);
+    assert.equal((await repo.confirmPayment(pay)).kind, 'confirmed');
+    await flush();
+    assert.equal((await repo.confirmPayment(pay)).kind, 'already_paid');
+    await flush();
+    assert.equal(mail.length, 1);
+    assert.deepEqual(mail[0].to, [{ name: '', address: order.customer.email }]);
+    assert.deepEqual(mail[0].from, { name: 'Unbox Love', address: 'store@example.test' });
+    assert.equal(mail[0].subject, 'Unbox Love · Order confirmed · ' + order.orderNumber);
+    assert.ok(String(mail[0].text).includes(order.orderNumber));
+    assert.ok(!String(mail[0].text).includes(pay.paymentId));
+    assert.deepEqual(reports, timeout ? ['smtp_timeout', 'delivery_failed'] : ['smtp_accepted']);
   }
 });

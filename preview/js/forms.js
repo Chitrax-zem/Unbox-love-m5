@@ -902,10 +902,15 @@
       });
       if (!current()) return;
       if (v.ok && v.data?.order?.id === orderId && v.data.order.paymentStatus === 'paid') {
-        UL.toast('Payment received — thank you!', 'ok', 6000);
+        if (!['cancelled', 'expired'].includes(v.data.order.status)) {
+          UL.toast('Payment received — thank you!', 'ok', 6000);
+        }
+        await UL.router.refresh();
+      } else if (v.error?.code === 'paid_after_expiry') {
+        notice('Payment received after the reservation expired. Please don’t pay again. Check your refund status.', true);
         await UL.router.refresh();
       } else {
-        notice(v.error?.code === 'paid_after_expiry' || v.error?.code === 'payment_mismatch'
+        notice(v.error?.code === 'payment_mismatch'
           ? v.error.message : 'We couldn’t confirm payment. If you were charged, don’t pay again. Refresh the order status or contact us.', true);
       }
     } catch (_) {

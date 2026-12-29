@@ -298,7 +298,7 @@
 
 
   /* ---------- ORDERS (real: GET /api/orders, GET /api/orders/:id) ---------- */
-  const STATUS = { pending_payment: 'Awaiting payment', confirmed: 'Confirmed', processing: 'Being prepared', shipped: 'Shipped', delivered: 'Delivered', cancelled: 'Cancelled', expired: 'Expired (not paid in time)' };
+  const STATUS = { pending_payment: 'Awaiting payment', confirmed: 'Confirmed', processing: 'Being prepared', shipped: 'Shipped', delivered: 'Delivered', cancelled: 'Cancelled', expired: 'Expired reservation' };
   const PAY = { pending: 'Payment pending', paid: 'Paid', failed: 'Payment failed' };
   UL.orderStatusLabel = (o) => `${e(STATUS[o.status] || o.status)} · ${e(PAY[o.paymentStatus] || o.paymentStatus)}`;
   const when = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }); };
@@ -492,7 +492,10 @@
       processing: 'We’re preparing your order. Check back here for dispatch and tracking details.',
       shipped: o.shipment ? 'Use the courier details on this page to follow your parcel.' : 'Your parcel has shipped. Tracking details are currently unavailable.',
       cancelled: 'This order was cancelled. If you paid, check your refund status separately.',
-      expired: 'This order expired. Check your payment history before placing a new order.'
+      expired: o.paymentStatus === 'paid'
+        ? 'We received your payment after the reservation expired. We can’t fulfil this order. Please don’t pay again. ' +
+          (orderUpdate(o) || 'Contact us about your refund') + '.'
+        : 'This order expired. Check your payment history before placing a new order.'
     }[o.status];
     // Use only recorded milestones. A cancelled or expired order has no future delivery stages.
     const events = [...(o.history || [])];
@@ -502,7 +505,8 @@
         const current = i === events.length - 1;
         return `<li ${current ? 'aria-current="step"' : ''}>
           <span class="event-marker" aria-hidden="true">${current ? '' : UL.icon('check')}</span>
-          <span>${e(STATUS[event.status] || event.status)}</span>
+          <span>${e(current && event.status === 'expired' && o.paymentStatus === 'paid' && o.paidAt && event.at === o.paidAt
+            ? 'Payment received after expiry' : STATUS[event.status] || event.status)}</span>
           ${event.at ? `<time datetime="${e(event.at)}">${when(event.at)}</time>` : ''}
         </li>`;
       }).join('')}</ol>

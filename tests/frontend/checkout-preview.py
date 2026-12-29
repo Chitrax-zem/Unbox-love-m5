@@ -87,6 +87,10 @@ def check(browser, width, height):
             verifications.append(req.post_data_json)
             if len(verifications) == 1:
                 return route.abort()
+            if len(verifications) == 3:
+                order.update(status='expired', paymentStatus='paid', canResumePayment=False, canPay=False,
+                             refund={'status': 'pending'})
+                return route.fulfill(status=409, json={'error': {'code': 'paid_after_expiry', 'message': 'Expired'}})
             order.update(status='confirmed', paymentStatus='paid', canResumePayment=False, canPay=False)
             return route.fulfill(json=dict(order=order))
         if req.method != 'GET':
@@ -362,6 +366,18 @@ def check(browser, width, height):
             expect(page.locator('.order-receipt')).to_contain_text('Order confirmed')
             expect(pay).to_have_count(0)
     assert len(payments) == 5 and len(verifications) == 2
+    # A separate fixture scenario starts with an open hold and loses stock before verification.
+    order.update(status='pending_payment', paymentStatus='pending', canResumePayment=True, canPay=True)
+    page.click('.order-tools [data-action=refresh-order]')
+    page.evaluate("window.paymentWindow = null")
+    pay.click()
+    page.wait_for_function("!!window.paymentWindow")
+    page.evaluate('''paymentWindow.handler({razorpay_order_id:'order_fixture',
+        razorpay_payment_id:'pay_late', razorpay_signature:'fixture'})''')
+    expect(page.locator('.order-progress')).to_contain_text('Refund pending')
+    expect(page.locator('.order-progress')).to_contain_text('don’t pay again')
+    expect(page.locator('.order-receipt, .receipt-confetti, [data-action=pay-order]')).to_have_count(0)
+    assert len(payments) == 6 and len(verifications) == 3
     assert len(posts) == 4 and not errors, errors
     context.close()
     print(f"PASS checkout {width}x{height}", flush=True)
