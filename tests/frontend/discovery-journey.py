@@ -22,6 +22,7 @@ def check(browser, width, height):
              for i, (name, price) in enumerate([('Tulip Candle', 50000),
                                                 ('Rose Candle', 30000), ('Blue Candle', 50100)])]
     gifts[0]['images'] = [dict(url='https://local.test/mark.svg?' + n) for n in ('one', 'two')]
+    pending = []
     fail_search = True
     fail_photo = False
 
@@ -42,6 +43,9 @@ def check(browser, width, height):
             if path == '/api/favourites':
                 saved.append('0')
             elif path == '/api/cart/items':
+                if width == 390:
+                    pending.append(route)
+                    return
                 lines.append(dict(productId='0', name=gifts[0]['name'], slug='gift0',
                                   quantity=1, stock=5, unitPricePaise=50000, lineTotalPaise=50000))
         if path == '/api/products':
@@ -92,6 +96,20 @@ def check(browser, width, height):
     page.click('.card .wish')
     expect(page.locator('.card .wish')).to_have_attribute('aria-pressed', 'true')
     page.click('.card [data-action=add]')
+    if width == 390:
+        button = page.locator('.card [data-action=add]')
+        expect(button).to_have_text('Still adding…')
+        expect(button).to_be_disabled()
+        expect(page.locator('#cart-count')).to_be_empty()
+        page.click('.quick-trigger')
+        page.click('.quick-look [data-action=add]')
+        expect(page.locator('#toasts')).to_contain_text('Already adding')
+        page.keyboard.press('Escape')
+        assert len(pending) == 1
+        lines.append(dict(productId='0', name=gifts[0]['name'], slug='gift0',
+                          quantity=1, stock=5, unitPricePaise=50000, lineTotalPaise=50000))
+        pending[0].fulfill(json=dict(lines=lines))
+        expect(button).to_be_enabled()
     expect(page.locator('#cart-count')).to_have_text('1')
     page.reload()
     expect(page.locator('.card .wish')).to_have_attribute('aria-pressed', 'true')

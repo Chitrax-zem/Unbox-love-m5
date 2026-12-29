@@ -139,6 +139,7 @@ export interface ShopRepo {
   /** quantity 0 removes the line. Creates the cart if needed and bumps `version`. */
   setCartLine(userId: string, productId: string, quantity: number): Promise<void>;
   /** Replace cart contents only if the expected version still matches.
+   * Success commits version (expectedVersion ?? 0) + 1.
    * null means the cart must not exist. False means retry from a fresh read.
    */
   compareAndSetCart(

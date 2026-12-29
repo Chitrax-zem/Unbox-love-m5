@@ -369,6 +369,7 @@
     if (detail) P.syncPurchase(detail, UL.productById(detail.dataset.id), step);
   }
 
+  const pendingAdds = new Set();
   let clearingBox = false;
   // Each successful removal replaces the cart markup, including this button.
   function updateClearButton() {
@@ -392,6 +393,12 @@
       let qty = 1;
       if (el.dataset.from === 'pdp') qty = Number(el.closest('[data-pdp]').querySelector('#pdp-qty').textContent) || 1;
       if (!UL.auth.user()) { UL.toast('Please log in to add items to your box.', 'info'); location.hash = '#/login?next=cart'; return; }
+      const pendingKey = UL.auth.user().id + '/' + id;
+      if (pendingAdds.has(pendingKey)) {
+        UL.toast('Already adding this gift to your box.', 'info');
+        return;
+      }
+      pendingAdds.add(pendingKey);
       document.querySelector('.toast-add-error')?.remove();
       document.querySelector('.toast-added')?.remove();
       const label = el.textContent;
@@ -399,10 +406,15 @@
       el.setAttribute('aria-busy', 'true');
       if (el.dataset.from === 'pdp') updatePurchase();
       el.textContent = 'Adding…';
+      const slowAdd = setTimeout(() => {
+        if (el.isConnected) el.textContent = 'Still adding…';
+      }, 1500);
       let res;
       try {
         res = await UL.cart.add(id, qty);
       } finally {
+        clearTimeout(slowAdd);
+        pendingAdds.delete(pendingKey);
         el.textContent = label;
         el.removeAttribute('aria-busy');
         el.disabled = false;
