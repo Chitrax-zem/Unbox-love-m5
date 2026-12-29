@@ -85,9 +85,11 @@
   };
 
   // The public hero has no dependency on session, cart, favourites or stock.
+  let stopHero;
   function startHome() {
     document.getElementById('splash')?.remove();
     $app.innerHTML = P.homeHero() + '<div id="home-pending" class="container" style="padding:3rem 0;text-align:center" role="status">Loading gifts…</div>';
+    stopHero = UL.heroEffects?.($app.querySelector('.hero'));
     slowNotice();
     closeMobileNav();
     UL.drawer.close(true);
@@ -148,7 +150,11 @@
     }
     if (my !== token) return; // a newer navigation won
     if (pending) pending.outerHTML = res.html;
-    else $app.innerHTML = res.html;
+    else {
+      stopHero?.();
+      $app.innerHTML = res.html;
+      stopHero = path === '/' ? UL.heroEffects?.($app.querySelector('.hero'), true) : undefined;
+    }
     if (viewName === 'cart' && clearingBox) updateClearButton();
     document.title = res.title;
     if (!sharedEntry()) {
@@ -736,6 +742,8 @@
     if (location.pathname !== previousPath) void navigate();
   });
   async function navigate() {
+    stopHero?.();
+    stopHero = undefined;
     normaliseGiftNavigation();
     previousPath = location.pathname;
     document.querySelector('.toast-added')?.remove();

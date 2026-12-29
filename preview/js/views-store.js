@@ -496,10 +496,18 @@
 
   P.homeHero = (season = activeSeason()) => `
       <section class="hero" data-season="${season?.paper || ''}" aria-labelledby="hero-title">
+        <div class="hero-petals" aria-hidden="true"></div>
+        <div class="hero-tools">
+          <span class="hero-clock" aria-live="off" hidden></span>
+        </div>
+        <div class="hero-helper">
+          <span role="status"></span>
+          <button type="button" aria-label="Say hello to Pip">${pip()}</button>
+        </div>
         <div class="container hero-grid">
           <div>
             <p class="hero-kicker">${UL.icon('sparkle')} ${e(season?.greeting || UL.config.brand.bioLine)}</p>
-            <h1 id="hero-title">A little box,<br><em>a lot of love.<svg aria-hidden="true" viewBox="0 0 200 14"><path d="M3 11Q70 -2 194 6Q138 5 102 12" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="3"/></svg></em></h1>
+            <h1 id="hero-title">A little box,<br><em>a lot of <span class="hero-original">love.</span><span aria-hidden="true"><span class="hero-word">love</span>.</span><svg aria-hidden="true" viewBox="0 0 200 14"><path d="M3 11Q70 -2 194 6Q138 5 102 12" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="3"/></svg></em></h1>
             <p class="lead">Pick a gift or build a hamper around their favourite things. Add a note in your own words.</p>
             <div class="hero-cta">
               <a class="btn btn-primary" href="#/shop">Shop gifts</a>
@@ -509,7 +517,7 @@
             <ul class="trust"><li>${UL.icon('truck')} ${e(UL.config.shipping.coverage)} delivery</li><li>${UL.icon('heart')} Made with love</li><li>${UL.icon('edit')} Personal notes</li></ul>
           </div>
           <div class="hero-art">
-            <div class="frame" aria-hidden="true">${P.brandArt()}</div>
+            <button type="button" class="frame" aria-label="Sprinkle hearts over the gift">${P.brandArt()}</button>
             <svg class="star-pair" aria-hidden="true" viewBox="0 0 76 76">
               <path fill="#df9440" d="M28 0Q30 26 56 30Q30 32 28 60Q25 33 0 30Q25 26 28 0"/>
               <path fill="#d4607e" d="M60 42Q61 57 76 59Q62 61 60 76Q58 61 44 59Q58 56 60 42"/>
