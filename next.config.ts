@@ -37,7 +37,13 @@ const netlifyOrigins = process.env.NETLIFY === 'true'
   : '';
 
 const config: NextConfig = {
-  env: { UL_NETLIFY_DEPLOY_ORIGINS: netlifyOrigins },
+  env: {
+    UL_NETLIFY_DEPLOY_ORIGINS: netlifyOrigins,
+    // Functions lack CONTEXT at runtime. Only carry a public build classification.
+    UL_NETLIFY_BUILD_CONTEXT: process.env.NETLIFY === 'true'
+      ? (process.env.CONTEXT === 'production' ? 'production' : 'preview')
+      : '',
+  },
   outputFileTracingIncludes: { '/gifts/*': ['./preview/index.html'] },
   reactStrictMode: true,
   poweredByHeader: false, // don't advertise the framework

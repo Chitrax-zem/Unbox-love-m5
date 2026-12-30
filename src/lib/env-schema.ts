@@ -5,7 +5,7 @@
  */
 import { z } from 'zod/v4';
 import { pointsAtLocalHost } from './mongo-host';
-import { previewMongoProblem, usesPreviewDatabase } from './db-target';
+import { productionMongoProblem, previewMongoProblem, usesPreviewDatabase } from './db-target';
 
 const MONGO_SCHEME = /^mongodb(\+srv)?:\/\/.+/;
 
@@ -21,6 +21,8 @@ export const envSchema = z.object({
   VERCEL_ENV: z.enum(['development', 'preview', 'production']).optional(),
 
   // Include the platform fields in the parsed result used by resolveMongoTarget.
+  NETLIFY_DEV: z.string().optional(),
+  UNBOX_PRODUCTION_DB: z.string().optional(),
   NETLIFY: z.string().optional(),
   CONTEXT: z.string().optional(),
   SITE_ID: z.string().optional(),
@@ -33,6 +35,11 @@ export const envSchema = z.object({
     .regex(/^[A-Za-z0-9_-]{1,38}$/, 'must be 1-38 letters, numbers, "_" or "-"')
     .default('unbox_love'),
 }).superRefine((env, ctx) => {
+  const error = productionMongoProblem(env);
+  if (error) {
+    ctx.addIssue({ code: 'custom', path: ['UNBOX_PRODUCTION_DB'], message: error });
+    return;
+  }
   if (usesPreviewDatabase(env)) {
     const problem = previewMongoProblem(env);
     if (problem) ctx.addIssue({ code: 'custom', path: ['PREVIEW_MONGODB_URI'], message: problem });
