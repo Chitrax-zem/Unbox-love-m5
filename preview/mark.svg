@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <title>Unbox Love</title>
+  <rect width="32" height="32" rx="9" fill="#fce7ea"/>
+  <path fill="#8c2f4b" d="M6 15h20v10a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2zM4 11h24v5H4z"/>
+  <path fill="none" stroke="#8c2f4b" stroke-width="2.5" d="M16 12C4 12 8 1 13 6q2 2 3 6C28 12 24 1 19 6q-2 2-3 6Z"/>
+  <path stroke="#f99db3" stroke-width="4" d="M16 11v16"/>
+  <path stroke="#fce7ea" d="M5 16h22"/>
+</svg>

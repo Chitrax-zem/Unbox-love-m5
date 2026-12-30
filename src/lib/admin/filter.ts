@@ -16,6 +16,7 @@ export function buildAdminProductMatch(c: Pick<AdminProductCriteria, 'tokens' | 
   else if (c.status) match.status = c.status;
   if (c.stock === 'out') match.stock = { $lte: 0 };
   else if (c.stock === 'low') match.stock = { $gte: 1, $lte: LOW_STOCK_THRESHOLD };
+  else if (c.stock === 'restock') match.stock = { $lte: LOW_STOCK_THRESHOLD };
   else if (c.stock === 'in') match.stock = { $gt: LOW_STOCK_THRESHOLD };
   if (c.tokens.length) {
     match.$and = c.tokens.map((t) => {

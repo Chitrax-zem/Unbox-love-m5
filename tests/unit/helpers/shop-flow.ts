@@ -11,7 +11,7 @@ export type World = Awaited<ReturnType<typeof shopWorld>>;
 export const hmac = (secret: string, data: string) => createHmac('sha256', secret).update(data).digest('hex');
 let orderSeq = 0; // module-wide: order numbers must be unique across every ctx a test builds
 export const checkoutCtx = (w: World): CheckoutCtx =>
-  ({ repo: w.mem.repo, razorpay: w.deps.razorpay, shippingFeePaise: 0, now: w.now, newOrderNumber: () => `UL-FLOW${String(++orderSeq).padStart(6, '0')}`, fetchImpl: w.rzp.fetchImpl });
+  ({ repo: w.mem.repo, razorpay: w.deps.razorpay, shippingFeePaise: w.deps.shippingFeePaise, now: w.now, newOrderNumber: () => `UL-FLOW${String(++orderSeq).padStart(6, '0')}`, fetchImpl: w.rzp.fetchImpl });
 
 /** Puts `qty` of a product in a (fake) user's cart and checks out through the real service. Returns the stored order. */
 export async function placeOrder(w: World, userId: string, productId: string, qty = 1, key?: string): Promise<OrderRecord> {

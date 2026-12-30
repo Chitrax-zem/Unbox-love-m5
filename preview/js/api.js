@@ -35,7 +35,14 @@
     }
     if (res.ok) return { ok: true, status: res.status, data, error: null };
     const e = (data && data.error) || {};
-    return { ok: false, status: res.status, retryAfterSec: Number(res.headers.get('Retry-After')) || 0, data, error: { code: e.code || 'error', message: e.message || 'Something went wrong. Please try again.', problems: e.problems || [] } };
+    const problems = Array.isArray(e.problems)
+      ? e.problems.filter(p => typeof p?.field === 'string' && typeof p.reason === 'string') : [];
+    return { ok: false, status: res.status, retryAfterSec: Number(res.headers.get('Retry-After')) || 0, data,
+      error: {
+        code: typeof e.code === 'string' && e.code ? e.code : 'error',
+        message: typeof e.message === 'string' && e.message.trim() ? e.message : 'Something went wrong. Please try again.',
+        problems,
+      } };
   }
 
   UL.net = {

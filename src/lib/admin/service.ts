@@ -4,7 +4,7 @@
  * decides authorization. Validation is the shared catalogue schemas; persistence is `AdminRepo`.
  */
 import { parseCategoryInput, parseProductInput, isObjectIdString, type Problem } from '../catalogue/schemas';
-import type { CategoryImage } from '../catalogue/dto';
+import { isStorePhoto, type CategoryImage } from '../catalogue/dto';
 import { isOwnedImage, checkImages, removedPublicIds, type ImagePolicy } from './cloudinary';
 import { toAdminCategory, toAdminProduct } from './dto';
 import { buildPagination, type Pagination } from './pagination';
@@ -41,6 +41,31 @@ export async function getDashboard(repo: AdminRepo): Promise<Result<{ counts: Da
 
 // ---------------------------------------------------------------- products
 export async function listProducts(repo: AdminRepo, params: URLSearchParams): Promise<Result<{ items: AdminProduct[]; pagination: Pagination }>> {
+  const result = await listProductsWithCategories(repo, params);
+  if (!result.ok) return result;
+  return done({ items: result.data.items, pagination: result.data.pagination });
+}
+
+/** Explain why a published listing can still be hidden or unavailable at checkout. */
+export function catalogueWarnings(items: AdminProduct[], categories: { id: string; visible: boolean }[]) {
+  const visibility = new Map(categories.map(c => [c.id, c.visible]));
+  return items.flatMap(p => {
+    if (p.status !== 'published') return [];
+    const reasons: string[] = [];
+    const visible = visibility.get(p.categoryId);
+    if (visible === undefined) reasons.push('Choose an existing category.');
+    else if (!visible) reasons.push('The category is hidden from shoppers.');
+    if (p.variants.length) reasons.push('Online checkout cannot accept product options yet.');
+    if (!p.images.some(isStorePhoto)) reasons.push('Add a cover photo.');
+    if (p.images.some(image => !isStorePhoto(image))) reasons.push('Replace the image hidden from shoppers.');
+    return reasons.length ? [{ id: p.id, name: p.name, sku: p.sku, reasons }] : [];
+  });
+}
+
+/** The owner pages also need the same categories for their filter. Keep the API response unchanged. */
+export async function listProductsWithCategories(repo: AdminRepo, params: URLSearchParams): Promise<Result<{
+  items: AdminProduct[]; pagination: Pagination; categories: { id: string; name: string; visible: boolean }[];
+}>> {
   const q = parseAdminProductQuery(params);
   if (!q.ok) return invalidQuery(q.problems);
   const { query } = q;
@@ -49,7 +74,11 @@ export async function listProducts(repo: AdminRepo, params: URLSearchParams): Pr
     repo.allCategories(),
   ]);
   const names = new Map(categories.map((c) => [c.id, c.name]));
-  return done({ items: items.map((p) => toAdminProduct(p, names.get(p.categoryId) ?? null)), pagination: buildPagination(query.page, query.limit, total) });
+  return done({
+    items: items.map((p) => toAdminProduct(p, names.get(p.categoryId) ?? null)),
+    pagination: buildPagination(query.page, query.limit, total),
+    categories: categories.map(({ id, name, visible }) => ({ id, name, visible })),
+  });
 }
 
 export async function getProduct(repo: AdminRepo, rawId: string): Promise<Result<{ product: AdminProduct }>> {

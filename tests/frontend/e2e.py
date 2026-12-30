@@ -320,12 +320,12 @@ with sync_playwright() as pw:
     # ============ 15. customise / enquiry form ============
     reqs = []; e = new_page(ctx, reqs); go(e, '#/customize')
     e.click('form[data-form=enquiry] button[type=submit]')
-    check('enquiry: validation errors on empty submit', 'Please tell us your name' in e.inner_text('#app') and e.locator('#enq-text').count() == 0)
+    check('enquiry: validation errors on empty submit', 'Please tell us your name' in e.inner_text('#app') and e.locator('#enquiry-reference').count() == 0)
     e.fill('#f-name', 'Asha'); e.fill('#f-phone', '9876543210'); e.fill('#f-email', 'asha@example.com'); e.select_option('#f-occasion', index=1)
     e.fill('#f-deliveryDate', '2099-01-01'); e.fill('#f-notes', 'Pink and pearls please, for my sister.'); e.check('#f-consent')
-    n0 = len(reqs); e.click('form[data-form=enquiry] button[type=submit]'); e.wait_for_selector('#enq-text')
-    check('enquiry: honest result — says it was NOT sent, offers a copyable message', 'has not been sent' in e.inner_text('#enq-root') and 'Pink and pearls' in e.input_value('#enq-text'))
-    check('enquiry: submitting makes no API write and stores nothing locally', not [r for r in reqs[n0:] if '/api/' in r[1] and r[0] != 'GET'] and 'enquir' not in e.evaluate("JSON.stringify(Object.keys(localStorage))").lower())
+    n0 = len(reqs); e.click('form[data-form=enquiry] button[type=submit]'); e.wait_for_selector('#enquiry-reference')
+    check('enquiry: saved with reference', e.inner_text('#enquiry-reference').startswith('ULG-'))
+    check('enquiry: one write and no local storage', len([r for r in reqs[n0:] if '/api/enquiries' in r[1] and r[0] == 'POST']) == 1 and 'enquir' not in e.evaluate("JSON.stringify(Object.keys(localStorage))").lower())
     e.close()
 
     # ============ 15b. signing in directly on an alternate (deployment-style) host ============
@@ -351,7 +351,7 @@ with sync_playwright() as pw:
     c6.close()
 
     # ============ 16. forgot password + static scan for mock leftovers ============
-    f = new_page(ctx); go(f, '#/forgot-password'); check('forgot-password: no fake "email sent" form', f.locator('form').count() == 0 and "isn’t available" in f.inner_text('#app')); f.close()
+    f = new_page(ctx); go(f, '#/forgot-password'); check('forgot-password: request form', f.locator('form[data-form="forgot"] input[name="email"]').is_visible()); f.close()
     PREVIEW = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'preview')
     PUBLIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'public', 'preview')
     # EVERY .js / .html under preview/ (recursively, nested directories included) and under the synced public/preview/ copy

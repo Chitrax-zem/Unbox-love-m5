@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import * as h from '../../src/lib/shop/handlers';
-import { shopWorld } from './helpers/shop-fixtures';
+import { addItem, setQuantity, viewCart } from '../../src/lib/shop/cart';
+import { memoryShopRepo, shopWorld } from './helpers/shop-fixtures';
 
 type Line = { productId: string; quantity: number; unitPricePaise: number; issue: string | null; lineTotalPaise: number };
 const cartOf = (b: unknown) => b as { lines: Line[]; subtotalPaise: number; shippingPaise: number; totalPaise: number; canCheckout: boolean };
@@ -12,11 +13,17 @@ describe('cart: adding, updating, removing', () => {
   it('adds a product, re-prices from live data and totals in integer paise', async () => {
     const w = await shopWorld({ shippingFeePaise: 4900 });
     const p = w.mem.addProduct({ pricePaise: 49900, stock: 5 });
-    const r = await add(w, p.id, 2);
+    const single = cartOf((await add(w, p.id, 1)).body);
+    assert.deepEqual([single.subtotalPaise, single.shippingPaise, single.totalPaise], [49900, 4900, 54800]);
+    const r = await add(w, p.id, 1);
     assert.equal(r.status, 200);
     const c = cartOf(r.body);
-    assert.deepEqual([c.subtotalPaise, c.shippingPaise, c.totalPaise, c.canCheckout], [99800, 4900, 104700, true]);
+    assert.deepEqual([c.subtotalPaise, c.shippingPaise, c.totalPaise, c.canCheckout], [99800, 0, 99800, true]);
     assert.equal(r.headers['Cache-Control'], 'no-store');
+    assert.match(r.headers['Server-Timing'], /^setup;dur=\d+, session;dur=\d+, cart;dur=\d+$/);
+    const failed = await add(w, p.id, 5);
+    assert.equal(failed.status, 409);
+    assert.equal(failed.headers['Server-Timing'], undefined);
   });
   it('adding the same product again increases the quantity; the stored cart has ids and quantities only', async () => {
     const w = await shopWorld();
@@ -119,5 +126,48 @@ describe('cart: every customer has a separate cart', () => {
     assert.equal(cartOf((await h.handleGetCart(w.provider, w.request('/api/cart', { who: 'b' }))).body).lines.length, 0);
     await add(w, p.id, 1, 'b');
     assert.equal((await w.mem.repo.getCart(w.userA.id))!.items[0].quantity, 2);
+  });
+});
+
+describe('cart write responses', () => {
+  it('prices every line in one batch with no read after a successful write', async t => {
+    const world = memoryShopRepo();
+    const { repo } = world;
+    const ctx = { repo, shippingFeePaise: 5000 };
+    const a = world.addProduct(), b = world.addProduct();
+    const read = t.mock.method(repo, 'getCart');
+    const find = t.mock.method(repo, 'findProducts', async (ids: string[]) =>
+      ids.map(id => ({ ...world.products.get(id)! })).reverse());
+    const first = await addItem(ctx, 'customer', { productId: a.id, quantity: 1 });
+    assert.ok(first.ok);
+    assert.equal(first.data.version, 1);
+    world.products.get(a.id)!.pricePaise = 9900;
+    const second = await addItem(ctx, 'customer', { productId: b.id, quantity: 1 });
+    assert.ok(second.ok);
+    assert.equal(second.data.version, 2);
+    assert.equal(second.data.lines[0].unitPricePaise, 9900);
+    const more = await addItem(ctx, 'customer', { productId: b.id, quantity: 1 });
+    assert.ok(more.ok);
+    const update = await setQuantity(ctx, 'customer', b.id, { quantity: 3 });
+    assert.ok(update.ok);
+    assert.equal(update.data.version, 4);
+    assert.equal(read.mock.callCount(), 4);
+    assert.deepEqual(find.mock.calls.map(call => call.arguments[0]), [[a.id], [a.id, b.id], [a.id, b.id], [a.id, b.id]]);
+    assert.deepEqual(update.data, await viewCart(ctx, 'customer'));
+  });
+
+  it('refreshes both stock and cart on a conflicting write', async t => {
+    const world = memoryShopRepo();
+    const ctx = { repo: world.repo, shippingFeePaise: 0 };
+    const gift = world.addProduct();
+    const write = t.mock.method(world.repo, 'compareAndSetCart', async () => {
+      world.carts.set('customer', { userId: 'customer', items: [{ productId: gift.id, quantity: 1 }], version: 1 });
+      world.products.get(gift.id)!.stock = 1;
+      return false;
+    });
+    const result = await addItem(ctx, 'customer', { productId: gift.id, quantity: 1 });
+    assert.ok(!result.ok);
+    assert.equal(result.code, 'insufficient_stock');
+    assert.equal(write.mock.callCount(), 1);
   });
 });
