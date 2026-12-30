@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { GiftCard, wrapping } from '@/app/_components/GiftCard';
 import { formatPaise } from '@/lib/admin/rupees';
 import { getMyOrder } from '@/lib/shop/orders';
 import { requireUserPage } from '@/server/shop/guard';
@@ -48,14 +49,28 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
         </ul>
         <div className="sh-totals">
           <div><span>Subtotal</span><span>{formatPaise(o.subtotalPaise)}</span></div>
+          {o.coupon && <div><span>Coupon · {o.coupon.code}</span><span>{o.coupon.shippingOffPaise ? formatPaise(o.coupon.shippingOffPaise) + ' delivery saved' : '−' + formatPaise(o.coupon.productOffPaise)}</span></div>}
           <div><span>Shipping</span><span>{o.shippingPaise ? formatPaise(o.shippingPaise) : 'Free'}</span></div>
           <div className="sh-grand"><span>Total</span><span>{formatPaise(o.totalPaise)}</span></div>
         </div>
       </div>
       <div className="sh-card">
         <h2>Delivery</h2>
+        {o.shipment && (
+          <div className="sh-alert" style={{ overflowWrap: 'anywhere' }}>
+            <strong>Tracking number {o.shipment.waybill}</strong>
+            {o.shipment.url && <p>Enter this number on the <a href={o.shipment.url} target="_blank" rel="noopener noreferrer">{o.shipment.carrier} tracking page ↗</a>.</p>}
+          </div>
+        )}
         <p>{o.customer.name} · {o.customer.phone}<br />{o.address.line1}{o.address.line2 ? `, ${o.address.line2}` : ''}<br />{o.address.city}, {o.address.state} {o.address.pincode}</p>
       </div>
+      {o.gift && (
+        <section className="sh-card" aria-label="Gift details">
+          <h2>Your gift card</h2>
+          <GiftCard gift={o.gift} />
+          <p>{wrapping[o.gift.wrap]}{o.gift.surprise && ' · Surprise parcel'}{o.gift.hidePrices && ' · Leave prices out of the box'}</p>
+        </section>
+      )}
       {o.refund.status !== 'not_required' ? (
         <section className="sh-card" aria-label="Refund information">
           <h2>Refund information</h2>
@@ -74,7 +89,12 @@ export default async function OrderPage({ params, searchParams }: { params: Prom
       ) : null}
       <div className="sh-card">
         <h2>Progress</h2>
-        <ul className="sh-lines">{o.history.map((h, n) => <li key={n} className="sh-line" style={{ gridTemplateColumns: '1fr auto' }}><Badge value={h.status} /><span className="sh-muted sh-small">{when(h.at)}</span></li>)}</ul>
+        <ol className="sh-lines">{o.history.map((h, n) => (
+          <li key={n} className="sh-line" aria-current={n === o.history.length - 1 ? 'step' : undefined}
+            style={{ gridTemplateColumns: 'auto 1fr', borderLeft: '3px solid var(--pink, #f6c1cc)', paddingLeft: '1rem' }}>
+            <Badge value={h.status} /><time className="sh-muted sh-small" dateTime={h.at}>{when(h.at)}</time>
+          </li>
+        ))}</ol>
       </div>
     </>
   );

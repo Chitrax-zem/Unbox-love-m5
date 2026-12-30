@@ -1,3 +1,4 @@
+import { coupons, reserveCoupon, stillEligible } from './coupons';
 import { MAX_UNPAID_RESERVATIONS } from '../../lib/shop/constants';
 /**
  * MongoDB implementation of ShopRepo.
@@ -125,8 +126,13 @@ function toOrder(d: Lean): OrderRecord {
 
     })),
 
-    subtotalPaise: d.subtotalPaise, shippingPaise: d.shippingPaise, totalPaise: d.totalPaise,
+    ...(d.coupon && { coupon: d.coupon }), subtotalPaise: d.subtotalPaise, shippingPaise: d.shippingPaise, totalPaise: d.totalPaise,
 
+    ...(d.gift && { gift: {
+      recipient: d.gift.recipient, sender: d.gift.sender ?? '', message: d.gift.message ?? '',
+      wrap: d.gift.wrap, surprise: d.gift.surprise, hidePrices: d.gift.hidePrices,
+    } }),
+    shipment: d.shipment ?? null,
     customer: { name: d.customer?.name ?? '', phone: d.customer?.phone ?? '', email: d.customer?.email ?? '' },
 
     address: { line1: d.address?.line1 ?? '', line2: d.address?.line2 ?? '', city: d.address?.city ?? '', state: d.address?.state ?? '', pincode: d.address?.pincode ?? '' } satisfies Address,
@@ -170,6 +176,7 @@ const toIssue = (d: Lean): PaymentIssueRecord => ({
 const entry = (status: OrderStatus, at: Date, by: HistoryEntry['by'], note: string): HistoryEntry => ({ status, at, by, note });
 
 export const mongoShopRepo: ShopRepo = {
+  coupons,
 
   // ------------------------------------------------------------------ cart
 
@@ -294,17 +301,23 @@ export const mongoShopRepo: ShopRepo = {
 
     if (!ids.length) return [];
 
-    const docs = (await Product.find({ _id: { $in: ids.map(oid) } }).lean()) as Lean[];
-
-    const catIds = [...new Set(docs.map((p) => String(p.categoryId)))].map(oid);
-
-    const visible = new Set(((await Category.find({ _id: { $in: catIds }, visible: true }).select({ _id: 1 }).lean()) as Lean[]).map((c) => String(c._id)));
+    // Resolve category visibility in the same round trip as the live prices.
+    // Keep hidden/missing categories in the result so their lines remain unavailable.
+    const docs = await Product.aggregate<Lean>([
+      { $match: { _id: { $in: ids.map(oid) } } },
+      { $lookup: { from: Category.collection.name, localField: 'categoryId', foreignField: '_id', as: 'categories' } },
+      { $project: {
+        name: 1, slug: 1, sku: 1, pricePaise: 1, stock: 1, status: 1, variants: 1,
+        images: { $slice: [{ $ifNull: ['$images', []] }, 1] },
+        visibleCategory: { $in: [true, '$categories.visible'] },
+      } },
+    ]);
 
     return docs.map((p): SaleProduct => ({
 
       id: String(p._id), name: p.name, slug: p.slug, sku: p.sku, pricePaise: p.pricePaise, stock: p.stock ?? 0,
 
-      purchasable: p.status === 'published' && visible.has(String(p.categoryId)) && (p.variants === undefined || (Array.isArray(p.variants) && p.variants.length === 0)),
+      purchasable: p.status === 'published' && p.visibleCategory === true && (p.variants === undefined || (Array.isArray(p.variants) && p.variants.length === 0)),
 
       image: p.images?.[0] ? { url: p.images[0].url, alt: p.images[0].alt ?? '' } : null,
 
@@ -329,6 +342,8 @@ export const mongoShopRepo: ShopRepo = {
         const cart = (await Cart.findOne({ userId: user }).session(session).lean()) as Lean | null;
 
         if (!cart || (cart.version ?? 0) !== d.cartVersion) throw new Rollback<ReserveResult>({ kind: 'cart_changed' });
+
+        if (d.coupon && !(await reserveCoupon(d, session))) throw new Rollback<ReserveResult>({ kind: 'coupon_changed' });
 
         // Successful reservations also update the same
         // customer cart inside this transaction.
@@ -364,7 +379,7 @@ export const mongoShopRepo: ShopRepo = {
 
         for (const it of d.items) {
 
-          const r = await Product.updateOne({ _id: oid(it.productId), stock: { $gte: it.quantity }, status: "published", pricePaise: it.unitPricePaise, $or: [{ variants: { $exists: false } }, { variants: { $size: 0 } }] }, { $inc: { stock: -it.quantity } }, { session });
+          const r = await Product.updateOne({ _id: oid(it.productId), stock: { $gte: it.quantity }, status: "published", pricePaise: it.unitPricePaise, $or: [{ variants: { $exists: false } }, { variants: { $size: 0 } }] }, { $inc: { stock: -it.quantity }, $push: { stockLog: { $each: [{ at: new Date(), reason: 'Checkout reservation', delta: -it.quantity }], $slice: -20 } } }, { session });
 
           if (r.modifiedCount !== 1) throw new Rollback<ReserveResult>({ kind: 'insufficient', productId: it.productId }); // rolls back earlier deductions too
 
@@ -382,8 +397,9 @@ export const mongoShopRepo: ShopRepo = {
 
           items: d.items.map((i) => ({ ...i, productId: oid(i.productId) })),
 
-          subtotalPaise: d.subtotalPaise, shippingPaise: d.shippingPaise, totalPaise: d.totalPaise,
+          ...(d.coupon && { coupon: d.coupon }), subtotalPaise: d.subtotalPaise, shippingPaise: d.shippingPaise, totalPaise: d.totalPaise,
 
+          ...(d.gift && { gift: d.gift }),
           customer: d.customer, address: d.address, status: 'pending_payment', paymentStatus: 'pending', stockState: 'reserved',
 
           reservationExpiresAt: d.reservationExpiresAt, paymentInitAt: d.now, paymentInitAmbiguous: false, refundRequired: false,
@@ -509,6 +525,16 @@ export const mongoShopRepo: ShopRepo = {
 
     if (q.paymentStatus) match.paymentStatus = q.paymentStatus;
 
+    if (q.restockStatus === 'pending_approval') {
+      // Mirror toOrder for older cancellations. Keep the refund filter's $or independent.
+      match.$and = [{ $or: [
+        { restockStatus: 'pending_approval' },
+        { restockStatus: null, status: 'cancelled', paymentStatus: 'paid', stockState: 'committed' },
+      ] }];
+    } else if (q.restockStatus === 'restocked') {
+      match.restockStatus = 'restocked';
+    }
+
     if (q.refundRequired) {
 
       // Include paid cancellations created before F3, whose new workflow fields do not exist yet.
@@ -523,7 +549,8 @@ export const mongoShopRepo: ShopRepo = {
 
     }
 
-    if (q.search) match.orderNumber = { $regex: '^' + escapeRegex(q.search) };
+    if (q.orderNumber) match.orderNumber = q.orderNumber;
+    else if (q.search) match.orderNumber = { $regex: '^' + escapeRegex(q.search) };
 
     const [docs, total] = await Promise.all([
 
@@ -583,6 +610,13 @@ export const mongoShopRepo: ShopRepo = {
 
       const revived = await inTransaction<Lean | null>(async (session) => {
 
+        if (current.coupon) {
+          // Serialize a late revival with checkout, and never silently exceed a customer's limit.
+          const cart = await Cart.updateOne({ userId: current.userId }, { $inc: { version: 1 } }, { session });
+          if (!cart.matchedCount || !(await stillEligible(String(current.userId), current.coupon, session))) {
+            throw new Rollback<Lean | null>(null);
+          }
+        }
         const claimed = (await Order.findOneAndUpdate(
 
           { _id: id, ...association, status: 'expired', stockState: 'released', paymentStatus: { $ne: 'paid' } },
@@ -597,7 +631,7 @@ export const mongoShopRepo: ShopRepo = {
 
         for (const it of claimed.items as Lean[]) {
 
-          const r = await Product.updateOne({ _id: it.productId, stock: { $gte: it.quantity } }, { $inc: { stock: -it.quantity } }, { session });
+          const r = await Product.updateOne({ _id: it.productId, stock: { $gte: it.quantity } }, { $inc: { stock: -it.quantity }, $push: { stockLog: { $each: [{ at: new Date(), reason: 'Payment reconciliation', delta: -it.quantity }], $slice: -20 } } }, { session });
 
           if (r.modifiedCount !== 1) throw new Rollback<Lean | null>(null); // not enough stock any more: undo the claim and the deductions
 
@@ -873,7 +907,7 @@ export const mongoShopRepo: ShopRepo = {
 
       for (const it of claimed.items as Lean[]) {
 
-        const r = await Product.updateOne({ _id: it.productId, stock: { $lte: MAX_STOCK - it.quantity } }, { $inc: { stock: it.quantity } }, { session });
+        const r = await Product.updateOne({ _id: it.productId, stock: { $lte: MAX_STOCK - it.quantity } }, { $inc: { stock: it.quantity }, $push: { stockLog: { $each: [{ at: new Date(), reason: 'Reservation released', delta: it.quantity }], $slice: -20 } } }, { session });
 
         if (r.matchedCount !== 1 || r.modifiedCount !== 1) throw new StockRestoreError(orderId, String(it.productId));
 
@@ -950,7 +984,7 @@ export const mongoShopRepo: ShopRepo = {
 
   // ------------------------------------------------------------------ owner
 
-  async transitionOrder({ orderId, from, to, note, now }) {
+  async transitionOrder({ orderId, from, to, shipment, note, now }) {
 
     // Paid cancellations create two independent owner tasks. No stock or money moves here.
 
@@ -958,7 +992,7 @@ export const mongoShopRepo: ShopRepo = {
 
       ? { status: to, refundRequired: true, refundStatus: 'pending' as const, restockStatus: 'pending_approval' as const }
 
-      : { status: to };
+      : { status: to, ...(to === 'shipped' && shipment ? { shipment } : {}) };
 
     const doc = (await Order.findOneAndUpdate(
 
@@ -992,7 +1026,7 @@ export const mongoShopRepo: ShopRepo = {
 
       for (const it of claimed.items as Lean[]) {
 
-        const r = await Product.updateOne({ _id: it.productId, stock: { $lte: MAX_STOCK - it.quantity } }, { $inc: { stock: it.quantity } }, { session });
+        const r = await Product.updateOne({ _id: it.productId, stock: { $lte: MAX_STOCK - it.quantity } }, { $inc: { stock: it.quantity }, $push: { stockLog: { $each: [{ at: new Date(), reason: 'Restock approved', delta: it.quantity }], $slice: -20 } } }, { session });
 
         if (r.matchedCount !== 1 || r.modifiedCount !== 1) throw new StockRestoreError(orderId, String(it.productId));
 

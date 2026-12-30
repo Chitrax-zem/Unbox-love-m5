@@ -83,6 +83,12 @@ export async function confirmVerifiedPayment(ctx: PayCtx, order: OrderRecord, pa
   }
 
   if (c.kind === 'late_refund_required') {
+    // A paid cancellation also has a pending refund. A repeat of its original
+    // capture must leave that refund alone, even if the owner already restocked.
+    if (c.order.status === 'cancelled' && c.order.razorpayPaymentId === paymentId &&
+        c.order.history.some(event => event.status === 'confirmed')) {
+      return { kind: 'already_paid', order: c.order };
+    }
     await ctx.repo.recordPaymentIssue(newIssue({ ...base, kind: 'refund_required', detail: 'paid after the reservation expired and the stock is gone: refund the customer' }, issueKey('refund_required', order.id)));
   }
   return { kind: c.kind, order: c.order };

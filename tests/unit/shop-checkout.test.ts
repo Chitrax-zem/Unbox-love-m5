@@ -62,6 +62,7 @@ describe('checkout: validation', () => {
       { name: 'A' }, { phone: '12345' }, { phone: '5876543210' }, { address: { ...ADDRESS, pincode: '012345' } }, { address: { ...ADDRESS, pincode: '4110' } },
       { address: { ...ADDRESS, state: 'Atlantis' } }, { address: { ...ADDRESS, line1: 'x' } }, { address: { ...ADDRESS, city: '<script>' } }, { idempotencyKey: 'short' },
       { address: { ...ADDRESS, country: 'IN' } },
+      { name: '1234' }, { address: { ...ADDRESS, line1: '------' } }, { address: { ...ADDRESS, city: '12345' } },
     ];
     for (const over of bad) {
       const r = await pay(w, checkoutBody(over));
@@ -94,16 +95,27 @@ describe('checkout: validation', () => {
 });
 
 describe('checkout: server-side pricing and price-tampering attempts', () => {
+  it('charges ₹250 below ₹599 and waives the fee at ₹599 in the reviewed payment', async () => {
+    for (const [pricePaise, expected] of [[59800,84800],[59900,59900]]) {
+      const w = await shopWorld({ shippingFeePaise: 25000 });
+      const p = w.mem.addProduct({ pricePaise });
+      await addTo(w, p.id, 1);
+      const r = await pay(w);
+      assert.equal(r.status, 201);
+      assert.equal(out(r.body).order.totalPaise, expected);
+      assert.equal(w.rzp.calls[0].body.amount, expected);
+    }
+  });
   it('computes totals itself and sends THAT amount to Razorpay', async () => {
     const w = await shopWorld({ shippingFeePaise: 5000 });
     const p = w.mem.addProduct({ pricePaise: 25050 });
     await addTo(w, p.id, 3);
     const r = await pay(w);
     assert.equal(r.status, 201);
-    assert.equal(out(r.body).order.totalPaise, 25050 * 3 + 5000);
+    assert.equal(out(r.body).order.totalPaise, 25050 * 3);
     assert.equal(w.rzp.calls.length, 1);
-    assert.equal(w.rzp.calls[0].body.amount, 80150); assert.equal(w.rzp.calls[0].body.currency, 'INR');
-    assert.equal(out(r.body).payment!.amountPaise, 80150);
+    assert.equal(w.rzp.calls[0].body.amount, 75150); assert.equal(w.rzp.calls[0].body.currency, 'INR');
+    assert.equal(out(r.body).payment!.amountPaise, 75150);
     assert.match(w.rzp.calls[0].auth, /^Basic /);
   });
   it('rejects client-sent totals, prices, items, discounts and status (strict schema) and creates nothing', async () => {
@@ -662,5 +674,48 @@ describe('CHK04 mandatory reviewed quote', () => {
     const cart = await w.mem.repo.getCart(w.userA.id);
     assert.equal(cart?.items.length, 1);
     assert.equal(cart?.items[0].quantity, 1);
+  });
+});
+
+describe('checkout gift card and packing requests', () => {
+  const gift = { recipient: 'Asha', sender: 'Di', message: 'Happy birthday!\nढेर सारा प्यार 💕', wrap: 'kraft', surprise: true, hidePrices: true };
+  it('keeps the card on one order, protects ownership and leaves the price unchanged', async () => {
+    const w = await shopWorld({ shippingFeePaise: 5000 });
+    const p = w.mem.addProduct({ pricePaise: 25050 });
+    await addTo(w, p.id, 1);
+    const r = await pay(w, checkoutBody({ gift: { ...gift, recipient: ' Asha ', message: gift.message.replace('\n', '\r\n') } }));
+    assert.equal(r.status, 201);
+    const { id, totalPaise } = out(r.body).order;
+    assert.equal(totalPaise, 30050);
+    assert.equal(w.rzp.calls[0].body.amount, totalPaise);
+    assert.ok(!JSON.stringify(w.rzp.calls[0].body).includes('Happy birthday'));
+    const mine = await h.handleGetMyOrder(w.provider, w.request('/api/orders/' + id), id);
+    const owner = await h.handleAdminGetOrder(w.provider, w.request('/api/admin/orders/' + id, { who: 'owner' }), id);
+    for (const response of [mine, owner]) {
+      assert.equal(response.status, 200);
+      assert.deepEqual((response.body as { order: { gift: unknown } }).order.gift, gift);
+    }
+    const other = await h.handleGetMyOrder(w.provider, w.request('/api/orders/' + id, { who: 'b' }), id);
+    assert.equal(other.status, 404);
+    assert.ok(!JSON.stringify(other.body).includes('Happy birthday'));
+    assert.equal((await pay(w, checkoutBody({ gift }))).status, 200);
+    for (const edit of [undefined, { ...gift, sender: '' }, { ...gift, message: 'different' },
+      { ...gift, wrap: 'ribbon' }, { ...gift, surprise: false }, { ...gift, recipient: 'Riya' }]) {
+      const res = await pay(w, checkoutBody({ gift: edit }));
+      assert.equal(errCode(res.body), 'idempotency_conflict');
+    }
+    assert.equal(w.mem.orders.size, 1);
+    assert.equal(w.rzp.calls.length, 1);
+  });
+  it('rejects malformed cards and client pricing before reserving any stock', async () => {
+    const w = await shopWorld();
+    await addTo(w, w.mem.addProduct().id, 1);
+    for (const patch of [{ message: '<b>' }, { message: 'x'.repeat(241) }, { message: 'a\n'.repeat(9) },
+      { recipient: ' ' }, { sender: 'x'.repeat(61) }, { wrap: 'gold' }, { pricePaise: 1 },
+      { surprise: 'yes' }, { hidePrices: false }]) {
+      assert.equal((await pay(w, checkoutBody({ gift: { ...gift, ...patch } }))).status, 400);
+    }
+    assert.equal(w.mem.calls.reserve, 0);
+    assert.equal(w.rzp.calls.length, 0);
   });
 });

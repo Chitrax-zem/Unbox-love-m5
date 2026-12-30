@@ -29,6 +29,8 @@ const userSchema = new Schema(
     passwordHash: { type: String, required: true, select: false },
     role: { type: String, enum: ROLES, default: 'customer', required: true, immutable: true },
     emailVerified: { type: Boolean, required: true, default: false },
+    resetDigest: { type: String, select: false },
+    resetExpires: { type: Date, select: false },
     otpSessionsFrom: { type: Date, default: null },
     emailVerifiedAt: { type: Date, default: null },
     // Only newly registered customers are explicitly enrolled; legacy missing fields remain false.

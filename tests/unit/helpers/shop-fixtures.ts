@@ -115,7 +115,8 @@ export function memoryShopRepo(opts: { jitter?: boolean } = {}) {
       seq += 1;
       const o: OrderRecord = {
         id: hex24(0xb000 + seq), orderNumber: d.orderNumber, userId: d.userId, idempotencyKey: d.idempotencyKey, items: clone(d.items),
-        subtotalPaise: d.subtotalPaise, shippingPaise: d.shippingPaise, totalPaise: d.totalPaise, customer: { ...d.customer }, address: { ...d.address },
+        ...(d.gift && { gift: clone(d.gift) }),
+        ...(d.coupon && { coupon: d.coupon }), subtotalPaise: d.subtotalPaise, shippingPaise: d.shippingPaise, totalPaise: d.totalPaise, customer: { ...d.customer }, address: { ...d.address },
         status: 'pending_payment', paymentStatus: 'pending', stockState: 'reserved', reservationExpiresAt: d.reservationExpiresAt,
         razorpayOrderId: null, razorpayPaymentId: null, paymentInitAt: d.now, paymentInitAmbiguous: false, paidAt: null, refundRequired: false, restockStatus: 'not_required', refundStatus: 'not_required',
         restockApprovedAt: null, restockApprovedBy: null, restockNote: '', refundRecordedAt: null, refundRecordedBy: null, refundReference: null, refundNote: '',
@@ -161,6 +162,8 @@ export function memoryShopRepo(opts: { jitter?: boolean } = {}) {
     async findOrderByRazorpayOrderId(rid) { const o = [...orders.values()].find((x) => x.razorpayOrderId === rid); return o ? clone(o) : null; },
     async listOrders(q: OrderQuery) {
       let all = [...orders.values()].filter((o) => (!q.userId || o.userId === q.userId) && (!q.status || o.status === q.status) && (!q.paymentStatus || o.paymentStatus === q.paymentStatus)
+        && (!q.orderNumber || o.orderNumber === q.orderNumber)
+        && (!q.restockStatus || o.restockStatus === q.restockStatus)
         && (!q.refundRequired || o.refundRequired) && (!q.search || o.orderNumber.startsWith(q.search)));
       all = all.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id));
       return { items: all.slice(q.skip, q.skip + q.limit).map(clone), total: all.length };
@@ -333,10 +336,11 @@ export function memoryShopRepo(opts: { jitter?: boolean } = {}) {
       return 'released';
     },
 
-    async transitionOrder({ orderId, from, to, note, now }) {
+    async transitionOrder({ orderId, from, to, shipment, note, now }) {
       await jitter();
       const o = orders.get(orderId);
       if (!o || !from.includes(o.status)) return null;
+      if (to === 'shipped' && shipment) o.shipment = shipment;
       o.status = to as OrderStatus; o.updatedAt = now;
       if (to === 'cancelled' && o.paymentStatus === 'paid') { o.refundRequired = true; o.refundStatus = 'pending'; o.restockStatus = 'pending_approval'; }
       o.history.push({ status: to, at: now, by: 'owner', note });

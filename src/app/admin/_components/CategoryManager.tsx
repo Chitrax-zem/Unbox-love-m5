@@ -1,4 +1,5 @@
 'use client';
+import { isStorePhoto } from '@/lib/catalogue/dto';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { AdminCategory } from '@/lib/admin/types';
@@ -68,6 +69,7 @@ function CategoryFields({ value, onChange, errors, idp, busy, configured }: { bu
               onClick={() => onChange({ ...value, file: undefined, image: null, alt: '', imageError: undefined })}>Remove image</button>}
           </div>
           {value.file && <p className="adm-hint" role="status">{value.file.name} · Uploads when you save</p>}
+          {value.image && !isStorePhoto(value.image) && <p className="adm-alert adm-alert--warn">Hidden from shoppers. Choose a different cover or remove this image.</p>}
           {problem && <div className="adm-error" role="alert">{problem} {value.imageError &&
             <button type="button" className="adm-btn adm-btn--ghost adm-btn--sm"
               onClick={() => onChange({ ...value, imageError: undefined })}>Dismiss</button>}</div>}
@@ -189,6 +191,7 @@ export function CategoryManager({ csrfToken, categories, cloudinaryConfigured }:
                   {c.image && <img className="adm-cat__thumb" src={c.image.url} alt="" loading="lazy" />}
                   <div className="adm-cat__info">
                     <strong className="adm-strong">{c.name}</strong> <code>{c.slug}</code>
+                    {c.image && !isStorePhoto(c.image) && <p className="adm-error">Cover hidden from shoppers. Edit to replace it.</p>}
                     {c.description ? <p className="adm-muted adm-small">{c.description}</p> : null}
                     <p className="adm-muted adm-small">Order {c.order} · {c.productCount} product{c.productCount === 1 ? '' : 's'}</p>
                   </div>

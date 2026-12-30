@@ -40,6 +40,8 @@ export const MAX_WEBHOOK_BODY_BYTES = 256 * 1024;
 export const ORDERS_PAGE_SIZE = 10;
 export const ADMIN_ORDERS_PAGE_SIZE = 20;
 export const MAX_ORDERS_PAGE_SIZE = 50;
+export const STANDARD_SHIPPING_PAISE = 25000;
+export const FREE_SHIPPING_MIN_PAISE = 59900;
 export const MAX_SHIPPING_PAISE = 1_000_000;
 
 /** Expiry worker: orders handled per pass, and passes per run. */

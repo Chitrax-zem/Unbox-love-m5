@@ -87,12 +87,32 @@ All responses are `Cache-Control: no-store`; errors are `{ "error": { "code", "m
 | POST | `/api/payments/verify` | customer + CSRF, rate limited | `{orderId, razorpayOrderId, razorpayPaymentId, razorpaySignature}` |
 | POST | `/api/payments/webhook` | Razorpay signature | raw body |
 | GET | `/api/admin/orders`, `/api/admin/orders/:id` | owner | filters `status`, `paymentStatus`, `refundRequired`, `q` |
-| PATCH | `/api/admin/orders/:id` | owner + CSRF | `{status, note?}` |
+| PATCH | `/api/admin/orders/:id` | owner + CSRF | `{status, note?, shipment?}` |
 | GET | `/api/admin/payment-issues` | owner | `status=open` (default) or `resolved` |
 | PATCH | `/api/admin/payment-issues/:id` | owner + CSRF | `{note}` marks resolved |
 | GET / POST | `/api/cron/expire-reservations` | `CRON_SECRET` bearer | expiry run |
 
 Error codes: `401`, `403`, `404`, `400 invalid_input|invalid_signature|invalid_query`, `409 cart_empty|cart_has_issues|insufficient_stock|product_unavailable|cart_changed|quantity_limit|cart_full|order_not_payable|paid_after_expiry|payment_mismatch|payment_pending|event_in_progress|invalid_transition|order_changed`, `429`, `502 payment_unavailable|payment_setup_pending|payment_unconfirmed`, `503 payments_not_configured|unavailable|cron_not_configured`.
+
+### Courier tracking
+
+In the owner dashboard, open an order marked **Processing** and select **Shipped**. Enter the courier and tracking number together or leave both empty. Check the number at the review step. The shipment is saved with the status change. There is no separate edit after shipment.
+
+An example request body for the owner status endpoint follows.
+
+```json
+{"status":"shipped","shipment":{"carrier":"Delhivery","waybill":"1234567890"}}
+```
+
+Supported values are Delhivery, Blue Dart, DTDC, India Post and Other. Use 4–40 letters, digits or hyphens starting with a letter or digit. Only the order owner and the signed-in customer who placed the order can view these details. Customers can copy the number into the courier’s tracking page. Other shares only the number. The timeline shows recorded store events. Carrier scans are available on the courier’s site.
+
+### Optional order emails
+
+Delivery is off by default. To enable it for a trusted deployment, set the server variable `ORDER_EMAILS_ENABLED` to `true` in that deploy context and rebuild it. This uses the email transport configured for verification. Leave this setting unset on shared previews unless sending to real recipients is intended. Never put credentials in the storefront.
+
+The web app schedules an email after a successful payment confirmation (including a late payment that recovers stock), processing, shipping, delivery, paid cancellation or refund recording. The recipient is the checkout account email. The shipping message includes the waybill if available. A pending or failed payment does not trigger a confirmation.
+
+Delivery is best effort after the HTTP response. Duplicate callbacks and conflicting status updates do not schedule a second notification. A provider error does not roll back an order. Check server logs for `[order-email]` diagnostics. There is no durable mail queue, automatic resend or delivery receipt. The standalone expiry CLI does not send mail.
 
 ## 9. Environment variables (names only)
 `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `CRON_SECRET`, `SHIPPING_FEE_PAISE` (plus the existing `AUTH_SECRET`, `APP_ORIGIN`, `MONGODB_*`). None is exposed to the browser. Run `npm run check:env`.
@@ -112,7 +132,7 @@ Run `npm run db:indexes` (creates `carts`, `orders`, `paymentevents`, `paymentis
 - Expiry report `deferred > 0` for a long time means Razorpay could not be asked (or its keys are missing in the scheduler's environment).
 
 ## 12. Known limitations
-No automatic refunds (refunds are handled manually in Razorpay and then recorded by the owner; resolving a payment issue does not clear the order's `refundRequired` flag), no order e-mails/notifications, no shipping rates beyond the flat fee, no coupons, no customer-side cancel, no guest cart, no per-variant stock. A payment whose amount, currency, payment id or Razorpay order id does not match the order is never confirmed automatically; it is persisted as a `payment_mismatch` issue (see 6b) for the owner to investigate, and is not merely logged. The minimal `/shop` page is a functional listing, not the redesigned storefront (the preview storefront still has its own mock cart). No CSP yet (M8): Razorpay's script is loaded from `checkout.razorpay.com`.
+No automatic refunds (refunds are handled manually in Razorpay and then recorded by the owner; resolving a payment issue does not clear the order's `refundRequired` flag), no shipping rates beyond the flat fee, no coupons, no customer-side cancel, no guest cart, no per-variant stock. A payment whose amount, currency, payment id or Razorpay order id does not match the order is never confirmed automatically; it is persisted as a `payment_mismatch` issue (see 6b) for the owner to investigate, and is not merely logged. The minimal `/shop` page is a functional listing, not the redesigned storefront (the preview storefront still has its own mock cart). No CSP yet (M8): Razorpay's script is loaded from `checkout.razorpay.com`.
 
 
 ## 13. Paid-order cancellation resolution (F3)

@@ -23,7 +23,7 @@ export type MongoTarget = {
 
 export const PREVIEW_DB_NAME = 'unbox_love_preview';
 
-export function usesPreviewDatabase(env: MongoEnvironment): boolean {
+export function usesPreviewDatabase(env: Partial<Record<keyof MongoEnvironment, string | undefined>>): boolean {
   // Netlify Functions can have site metadata without the build-time CONTEXT.
   // Presence is sufficient, even if a platform flag is empty or conflicts with Vercel.
   return env.VERCEL_ENV === 'preview' ||

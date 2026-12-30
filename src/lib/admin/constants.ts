@@ -18,7 +18,7 @@ export const MAX_ADMIN_BODY_BYTES = 64 * 1024;
 export const ADMIN_DEFAULT_PAGE_SIZE = 20;
 export const ADMIN_MAX_PAGE_SIZE = 50;
 
-export const STOCK_FILTERS = ['in', 'low', 'out'] as const;
+export const STOCK_FILTERS = ['in', 'low', 'out', 'restock'] as const;
 export type StockFilter = (typeof STOCK_FILTERS)[number];
 
 /** List filter values: a real status, or `active` = everything that is not archived (used by the dashboard cards). */

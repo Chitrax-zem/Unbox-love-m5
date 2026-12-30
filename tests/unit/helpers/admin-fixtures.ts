@@ -59,7 +59,7 @@ export function memoryAdminRepo(opts: { jitter?: boolean } = {}) {
   });
   const matches = (p: StoredProduct, c: { tokens: string[]; categoryId?: string; status?: string; stock?: string }) =>
     (!c.categoryId || p.categoryId === c.categoryId) && (!c.status || (c.status === 'active' ? p.status !== 'archived' : p.status === c.status)) &&
-    (!c.stock || (c.stock === 'out' ? p.stock <= 0 : c.stock === 'low' ? p.stock >= 1 && p.stock <= LOW_STOCK_THRESHOLD : p.stock > LOW_STOCK_THRESHOLD)) &&
+    (!c.stock || (c.stock === 'restock' ? p.stock <= LOW_STOCK_THRESHOLD : c.stock === 'out' ? p.stock <= 0 : c.stock === 'low' ? p.stock >= 1 && p.stock <= LOW_STOCK_THRESHOLD : p.stock > LOW_STOCK_THRESHOLD)) &&
     c.tokens.every((t) => (p.name + '\n' + p.sku).toLowerCase().includes(t.toLowerCase()));
 
   const repo: AdminRepo = {
@@ -76,7 +76,8 @@ export function memoryAdminRepo(opts: { jitter?: boolean } = {}) {
     },
     async listProducts(c) {
       calls.total += 1;
-      const list = [...products.values()].filter((p) => matches(p, c)).sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime() || b.id.localeCompare(a.id));
+      const list = [...products.values()].filter((p) => matches(p, c)).sort((a, b) =>
+        c.stock === 'restock' ? a.stock - b.stock || a.id.localeCompare(b.id) : b.updatedAt.getTime() - a.updatedAt.getTime() || b.id.localeCompare(a.id));
       return { items: list.slice(c.skip, c.skip + c.limit), total: list.length };
     },
     async findProduct(id) { calls.total += 1; return products.get(id) ?? null; },

@@ -37,3 +37,10 @@
 .sh-table { width: 100%; border-collapse: collapse; } .sh-table th, .sh-table td { text-align: left; padding: .6rem .5rem; border-bottom: 1px solid var(--line); } .sh-table th { font-size: .75rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
 .sh-empty { text-align: center; padding: 2.5rem 1rem; }
 @media (max-width: 640px) { .sh-row { grid-template-columns: 1fr; } .sh-line { grid-template-columns: 56px 1fr; } .sh-line > :last-child { grid-column: 1 / -1; } .sh-table thead { display: none; } .sh-table tr { display: block; border-bottom: 1px solid var(--line); padding: .5rem 0; } .sh-table td { display: flex; justify-content: space-between; border: 0; padding: .2rem 0; } .sh-table td::before { content: attr(data-label); color: var(--muted); } }
+
+.sh-personalise { min-width: 0; margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; padding: 1rem; border: 1px solid var(--pink); border-radius: 16px; background: var(--cream); }
+.sh-personalise legend { color: var(--maroon); font-weight: 700; }
+.sh-personalise .sh-field, .sh-personalise input { min-width: 0; }
+.sh-personalise textarea { width: 100%; min-width: 0; padding: .65rem; border: 1px solid var(--pink); border-radius: 12px; resize: vertical; font: inherit; }
+.sh-personalise input[type=checkbox] { accent-color: var(--maroon); width: 1.15rem; height: 1.15rem; vertical-align: middle; }
+@media (max-width: 520px) { .sh-personalise .sh-row { grid-template-columns: minmax(0, 1fr); } }

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { catalogueWarnings, listProducts, listProductsWithCategories } from '../../src/lib/admin/service';
 import * as h from '../../src/lib/admin/handlers';
 import { adminWorld, CAT_A, CAT_B, ownedImage, productBody } from './helpers/admin-fixtures';
 
@@ -14,6 +15,24 @@ async function create(w: Awaited<ReturnType<typeof adminWorld>>, over: Record<st
 }
 const patch = (w: Awaited<ReturnType<typeof adminWorld>>, id: string, data: unknown) =>
   h.handleUpdateProduct(w.provider, w.request('/api/admin/products/' + id, { method: 'PATCH', body: data }), id);
+
+it('reuses one category read per catalogue page and keeps filter options out of the API', async () => {
+  const w = await adminWorld();
+  await create(w, { sku: 'GIFT-92', stock: 1 });
+  const repo = w.deps.repo;
+  let reads = 0;
+  const all = repo.allCategories.bind(repo);
+  repo.allCategories = () => { reads++; return all(); };
+  const query = new URLSearchParams('stock=low&q=gift-92');
+  const page = await listProductsWithCategories(repo, query);
+  assert.equal(reads, 1);
+  assert.ok(page.ok);
+  assert.equal(page.data.items.length, 1);
+  assert.equal(page.data.items[0].categoryName, page.data.categories.find(c => c.id === CAT_A)?.name);
+  const api = await listProducts(repo, query);
+  assert.ok(api.ok);
+  assert.deepEqual(Object.keys(api.data).sort(), ['items', 'pagination']);
+});
 
 describe('create product', () => {
   it('creates a valid draft and returns only the owner DTO (no internal fields)', async () => {
@@ -304,6 +323,9 @@ describe('list / search / filter / paginate', () => {
     assert.deepEqual(names(await list(w, '?category=' + CAT_B)), ['Pearl Necklace']);
     assert.deepEqual(names(await list(w, '?status=draft')), ['Pearl Necklace', 'Teddy 100% Soft']);
     assert.deepEqual(names(await list(w, '?stock=out')), ['Candle Box']);
+    assert.deepEqual(names(await list(w, '?stock=restock')), ['Candle Box', 'Pearl Necklace']);
+    assert.deepEqual(names(await list(w, '?status=active&stock=restock')), ['Pearl Necklace']);
+    assert.deepEqual(names(await list(w, '?stock=restock&limit=1&page=2')), ['Pearl Necklace']);
     assert.deepEqual(names(await list(w, '?stock=low')), ['Pearl Necklace']);
     assert.deepEqual(names(await list(w, '?stock=in')), ['Rose Gold Hamper', 'Teddy 100% Soft']);
     assert.deepEqual(names(await list(w, '?status=draft&stock=in')), ['Teddy 100% Soft']);
@@ -343,4 +365,28 @@ describe('dashboard', () => {
     assert.deepEqual((r.body as { counts: unknown }).counts, { totalProducts: 4, published: 1, draft: 2, archived: 1, lowStock: 1, outOfStock: 1, totalCategories: 2 });
     assert.equal(/revenue|sales|orders/i.test(JSON.stringify(r.body)), false);
   });
+});
+
+it('flags hidden, missing and option-only listings on the owner page without changing the products API', async () => {
+  const w = await adminWorld();
+  const visible = await create(w, { status: 'published', images: [ownedImage(1)] });
+  const hidden = await create(w, { status: 'published', categoryId: CAT_B, images: [ownedImage(2)],
+    variants: [{ label: 'Colour', options: ['Pink', 'Mint'] }] });
+  await create(w, { status: 'draft', categoryId: CAT_B });
+  w.mem.categories.get(CAT_B)!.visible = false;
+  const result = await listProductsWithCategories(w.deps.repo, new URLSearchParams());
+  assert.ok(result.ok);
+  const { items, categories } = result.data;
+  const warnings = catalogueWarnings(items, categories);
+  assert.deepEqual(warnings.map(p => p.id), [hidden.id]);
+  assert.match(warnings[0].reasons.join(' '), /hidden.*options/);
+  const gift = items.find(p => p.id === visible.id)!;
+  assert.deepEqual(catalogueWarnings([{ ...gift, images: [] }], [])[0].reasons,
+    ['Choose an existing category.', 'Add a cover photo.']);
+  assert.deepEqual(catalogueWarnings([gift], categories), []);
+  const hiddenPhoto = { ...gift.images[0], url: 'https://res.cloudinary.com/demo/image/upload/v1793977373/unbox-love/products/zufah2xzem7h8amo6cob.jpg' };
+  assert.deepEqual(catalogueWarnings([{ ...gift, images: [hiddenPhoto] }], categories)[0].reasons,
+    ['Add a cover photo.', 'Replace the image hidden from shoppers.']);
+  assert.deepEqual(catalogueWarnings([{ ...gift, images: [hiddenPhoto, ...gift.images] }], categories)[0].reasons,
+    ['Replace the image hidden from shoppers.']);
 });

@@ -1,6 +1,6 @@
 /** Server-side pricing from LIVE product data. Nothing here ever reads a price from a client. */
 import type { CartLineRecord, Image, OrderItem, SaleProduct } from './types';
-import { MAX_LINE_QTY } from './constants';
+import { MAX_LINE_QTY, FREE_SHIPPING_MIN_PAISE } from './constants';
 
 export type LineIssue = 'unavailable' | 'insufficient_stock' | 'quantity_limit';
 export type PricedLine = {
@@ -23,7 +23,7 @@ export function priceLines(items: CartLineRecord[], products: SaleProduct[]): Pr
 export function totalsOf(lines: PricedLine[], shippingFeePaise: number): Totals {
   const payable = lines.filter((l) => l.issue === null);
   const subtotalPaise = payable.reduce((s, l) => s + l.lineTotalPaise, 0);
-  const shippingPaise = payable.length ? shippingFeePaise : 0;
+  const shippingPaise = payable.length && subtotalPaise < FREE_SHIPPING_MIN_PAISE ? shippingFeePaise : 0;
   const totalPaise = subtotalPaise + shippingPaise;
   if (![subtotalPaise, shippingPaise, totalPaise].every((n) => Number.isSafeInteger(n) && n >= 0)) throw new Error('total out of range');
   return { subtotalPaise, shippingPaise, totalPaise };
