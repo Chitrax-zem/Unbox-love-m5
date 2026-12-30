@@ -75,7 +75,7 @@ async function brevoFailure(response: Response): Promise<string> {
   return fallback;
 }
 
-// Only opt into Brevo when both dedicated settings are present on preview.
+// Production requires explicit opt-in. Preserve preview selection.
 // Never retry a failed send via another provider.
 export function chooseOtpEmail(
   env: Record<string, string | undefined>, preview: boolean,
@@ -83,8 +83,10 @@ export function chooseOtpEmail(
 ): EmailProvider | null {
   const key = cleanSetting(env.BREVO_API_KEY ?? '');
   const sender = cleanSetting(env.BREVO_FROM_EMAIL ?? '');
-  if (preview && key && sender) {
-    if (!/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(sender)) {
+  const productionBrevo = !preview && env.UNBOX_EMAIL_PROVIDER === 'brevo';
+  if (productionBrevo && (!key || !sender)) return null;
+  if ((preview || productionBrevo) && key && sender) {
+    if (!/^[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+$/.test(sender)) {
       report('brevo_sender_format');
       return null;
     }
