@@ -301,17 +301,23 @@ export const mongoShopRepo: ShopRepo = {
 
     if (!ids.length) return [];
 
-    const docs = (await Product.find({ _id: { $in: ids.map(oid) } }).lean()) as Lean[];
-
-    const catIds = [...new Set(docs.map((p) => String(p.categoryId)))].map(oid);
-
-    const visible = new Set(((await Category.find({ _id: { $in: catIds }, visible: true }).select({ _id: 1 }).lean()) as Lean[]).map((c) => String(c._id)));
+    // Resolve category visibility in the same round trip as the live prices.
+    // Keep hidden/missing categories in the result so their lines remain unavailable.
+    const docs = await Product.aggregate<Lean>([
+      { $match: { _id: { $in: ids.map(oid) } } },
+      { $lookup: { from: Category.collection.name, localField: 'categoryId', foreignField: '_id', as: 'categories' } },
+      { $project: {
+        name: 1, slug: 1, sku: 1, pricePaise: 1, stock: 1, status: 1, variants: 1,
+        images: { $slice: [{ $ifNull: ['$images', []] }, 1] },
+        visibleCategory: { $in: [true, '$categories.visible'] },
+      } },
+    ]);
 
     return docs.map((p): SaleProduct => ({
 
       id: String(p._id), name: p.name, slug: p.slug, sku: p.sku, pricePaise: p.pricePaise, stock: p.stock ?? 0,
 
-      purchasable: p.status === 'published' && visible.has(String(p.categoryId)) && (p.variants === undefined || (Array.isArray(p.variants) && p.variants.length === 0)),
+      purchasable: p.status === 'published' && p.visibleCategory === true && (p.variants === undefined || (Array.isArray(p.variants) && p.variants.length === 0)),
 
       image: p.images?.[0] ? { url: p.images[0].url, alt: p.images[0].alt ?? '' } : null,
 

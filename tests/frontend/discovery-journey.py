@@ -95,12 +95,40 @@ def check(browser, width, height):
     expect(page.locator('#shop-stock')).to_be_checked()
     page.click('.card .wish')
     expect(page.locator('.card .wish')).to_have_attribute('aria-pressed', 'true')
+    if width == 390:
+        page.evaluate('''() => {
+          const badge = document.querySelector('#cart-count');
+          const button = document.querySelector('.card [data-action=add]');
+          button.addEventListener('click', () => {
+            const start = performance.now();
+            requestAnimationFrame(() => {
+              window.feedback = [badge.textContent, performance.now() - start];
+            });
+          }, { once: true });
+        }''')
     page.click('.card [data-action=add]')
     if width == 390:
         button = page.locator('.card [data-action=add]')
-        expect(button).to_have_text('Still adding…')
-        expect(button).to_be_disabled()
+        page.wait_for_function('window.feedback !== undefined')
+        badge, delay = page.evaluate('window.feedback')
+        assert badge == '1…', badge
+        print('First frame pending badge (ms)', round(delay), flush=True)
+        page.click('#cart-btn')
+        expect(page.locator('.drawer-body')).to_contain_text('Tulip Candle')
+        expect(page.locator('.drawer a[href="#/checkout"]')).to_have_count(0)
+        pending.pop().fulfill(status=409, json={'error': {'code': 'cart_full', 'message': 'Box full'}})
         expect(page.locator('#cart-count')).to_be_empty()
+        expect(page.locator('.drawer-body')).to_contain_text('Your box is empty')
+        expect(page.locator('#toasts')).to_contain_text('Box full')
+        page.keyboard.press('Escape')
+        expect(button).to_be_enabled()
+        page.evaluate('window.addStart = performance.now()')
+        button.click()
+        expect(button).to_have_text('Still saving…')
+        page.wait_for_function("performance.now() - window.addStart >= 2000")
+        expect(button).to_be_disabled()
+        expect(page.locator('#cart-count')).to_have_text('1…')
+        assert page.evaluate('UL.cart.count()') == 0
         page.click('.quick-trigger')
         page.click('.quick-look [data-action=add]')
         expect(page.locator('#toasts')).to_contain_text('Already adding')
@@ -114,11 +142,12 @@ def check(browser, width, height):
             performance.getEntriesByName(name, 'measure').map(entry => entry.duration))''')
         assert all(len(values) == 1 for values in timings)
         assert timings[1][0] - timings[0][0] >= 1450, timings
+        print('Confirmed after (ms)', round(timings[1][0]), flush=True)
     expect(page.locator('#cart-count')).to_have_text('1')
     page.reload()
     expect(page.locator('.card .wish')).to_have_attribute('aria-pressed', 'true')
     expect(page.locator('#cart-count')).to_have_text('1')
-    assert writes == [('POST', '/api/favourites'), ('POST', '/api/cart/items')]
+    assert writes == [('POST', '/api/favourites')] + [('POST', '/api/cart/items')] * (2 if width == 390 else 1)
     page.click('.card-title a')
     page.click('[data-photo="1"]')
     page.click('.gallery .pdp-media')

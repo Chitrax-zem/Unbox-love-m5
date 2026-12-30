@@ -263,8 +263,10 @@
   function updateChrome() {
     const n = UL.cart.count();
     const badge = document.getElementById('cart-count');
-    badge.textContent = n ? String(n) : '';
-    document.getElementById('cart-btn').setAttribute('aria-label', `Open your gift box (${n} item${n === 1 ? '' : 's'})`);
+    const pending = pendingQuantity();
+    badge.textContent = pending ? String(n + pending) + '…' : n ? String(n) : '';
+    const saving = pending ? ', adding ' + pending : '';
+    document.getElementById('cart-btn').setAttribute('aria-label', `Open your gift box (${n} item${n === 1 ? '' : 's'}${saving})`);
     const u = UL.auth.user();
     document.getElementById('account-link').setAttribute('aria-label', u ? `Account — ${u.name}` : 'Log in or register');
     document.getElementById('account-link-m').textContent = u ? `My account (${u.name})` : 'Login / Register';
@@ -346,7 +348,7 @@
       root.innerHTML = `<div class="drawer-backdrop" data-action="drawer-close"></div>
         <aside class="drawer" role="dialog" aria-modal="true" aria-label="Your gift box">
           <div class="drawer-head"><h2>Your gift box 🎁</h2><button class="icon-btn" type="button" data-action="drawer-close" aria-label="Close cart">${UL.icon('close')}</button></div>
-          <div id="drawer-content" style="display:contents">${P.drawerBody()}</div>
+          <div id="drawer-content" style="display:contents">${drawerBody()}</div>
         </aside>`;
       UL.syncDialogs();
       root.querySelector('.drawer-head button').focus();
@@ -356,7 +358,7 @@
       if (!c) return;
       const scroll = c.querySelector('.drawer-body')?.scrollTop || 0;
       const focus = captureCartFocus(c);
-      c.innerHTML = P.drawerBody();
+      c.innerHTML = drawerBody();
       c.querySelector('.drawer-body').scrollTop = scroll;
       focus();
     },
@@ -375,7 +377,21 @@
     if (detail) P.syncPurchase(detail, UL.productById(detail.dataset.id), step);
   }
 
-  const pendingAdds = new Set();
+  const pendingAdds = new Map();
+  function pendingQuantity() {
+    let qty = 0;
+    for (const entry of pendingAdds.values()) qty += entry.qty;
+    return qty;
+  }
+  function drawerBody() {
+    if (!pendingAdds.size) return P.drawerBody();
+    const items = [...pendingAdds.values()].map(item =>
+      `<p>${item.qty} × ${e(item.name)}</p>`).join('');
+    const saved = UL.cart.lines().map(line =>
+      `<p>${line.qty} × ${e(line.product.name)}</p>`).join('');
+    // Keep checkout and quantity controls out of reach until prices are confirmed.
+    return `<div class="drawer-body" role="status"><strong>Saving to your box…</strong>${items}${saved ? '<strong>Already in your box</strong>' + saved : ''}</div>`;
+  }
   let clearingBox = false;
   // Each successful removal replaces the cart markup, including this button.
   function updateClearButton() {
@@ -404,29 +420,39 @@
         UL.toast('Already adding this gift to your box.', 'info');
         return;
       }
-      pendingAdds.add(pendingKey);
+      const entry = { qty, name: p?.name || 'Gift' };
+      pendingAdds.set(pendingKey, entry);
+      updateChrome();
+      // Optional motion must never interrupt the write on older browsers.
+      if (typeof el.animate === 'function') UL.flyToCart(el);
       document.querySelector('.toast-add-error')?.remove();
       document.querySelector('.toast-added')?.remove();
       const label = el.textContent;
       el.disabled = true;
       el.setAttribute('aria-busy', 'true');
       if (el.dataset.from === 'pdp') updatePurchase();
-      el.textContent = 'Adding…';
+      el.textContent = 'Saving…';
       const slowAdd = setTimeout(() => {
-        if (el.isConnected) el.textContent = 'Still adding…';
+        if (el.isConnected) el.textContent = 'Still saving…';
       }, 1500);
       let res;
       try {
-        res = await UL.cart.add(id, qty);
+        res = await UL.cart.add(id, qty, { silent: true });
+      } catch {
+        res = { ok: false, reason: 'Could not confirm this gift. Check your box before retrying.' };
       } finally {
         clearTimeout(slowAdd);
-        pendingAdds.delete(pendingKey);
+        if (pendingAdds.get(pendingKey) === entry) {
+          pendingAdds.delete(pendingKey);
+          if (res?.ok || res?.status === 401) UL.emit('cart');
+          else { updateChrome(); UL.drawer.render(); }
+        }
         el.textContent = label;
         el.removeAttribute('aria-busy');
         el.disabled = false;
         if (el.isConnected && el.dataset.from === 'pdp') updatePurchase();
       }
-      if (res.stale || !el.isConnected) return;
+      if (res.stale) return;
       if (!res.ok) {
         UL.toast(res.reason, 'error')?.classList.add('toast-add-error');
         if (res.code === 'insufficient_stock' || res.code === 'product_unavailable') {
@@ -436,7 +462,7 @@
         return;
       }
       UL.toast(`Added ${qty} × ${p ? p.name : 'item'}`, 'added', 5000);
-      UL.flyToCart(el.hidden ? el.parentElement.querySelector('.full-box') : el);
+      if (!el.isConnected) return;
       if (el.closest('.quick-look')) UL.modal.close();
     },
     async wish(el) {
@@ -709,6 +735,7 @@
     }
   });
   UL.on('auth', async () => {
+    pendingAdds.clear();
     document.querySelector('.toast-added')?.remove();
     UL.cart.reset({ silent: true });
     const route = location.hash;

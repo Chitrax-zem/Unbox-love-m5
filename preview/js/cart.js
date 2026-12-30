@@ -79,14 +79,14 @@
       generation++; view = null; readFailed = false; account = customer(); queue = Promise.resolve();
       if (!silent) UL.emit('cart');
     },
-    async add(productId, qty = 1) {
+    async add(productId, qty = 1, { silent = false } = {}) {
       qty = Math.max(1, Math.floor(Number(qty) || 1));
       const start = performance.now();
       let sent;
       const result = await perform(() => {
         sent = performance.now();
         return UL.net.post('/api/cart/items', { productId, quantity: qty });
-      });
+      }, silent);
       // Keep only the last pair of anonymous timings in this tab's Performance panel.
       if (sent !== undefined && !result.stale) {
         try {
