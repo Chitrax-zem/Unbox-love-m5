@@ -1474,3 +1474,9 @@ html[data-gift] #splash { display: none; }
     .hero-art [data-surprise] { right:-23%; max-width:83%; font-size:.8rem; }
   }
 }
+
+/* Reserve space for Pip and the persistent greeting below the gift actions on desktop. */
+@media (min-width:861px) {
+  .hero[data-season] { --pip-size:clamp(120px,10vw,156px); padding-bottom:calc(var(--pip-size) + 7.5rem); }
+  .hero .hero-helper .pip { width:var(--pip-size); height:auto; }
+}

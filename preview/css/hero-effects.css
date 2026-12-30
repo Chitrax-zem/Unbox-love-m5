@@ -8,14 +8,14 @@
 .hero-tools, .hero-helper { display:flex; align-items:center; gap:.65rem; color:var(--maroon); }
 .hero-tools { position:relative; justify-content:center; margin:-1.45rem auto 1rem; }
 .hero-tools:not(:has(> :not([hidden]))) { display:none; }
-.hero-clock, .hero-helper span:not(:empty) {
+.hero-clock, .hero-motion, .hero-helper span:not(:empty) {
   background:var(--cream); border:1px solid #d4607e55; border-radius:2rem; color:inherit;
   font-size:.9rem; font-weight:650; padding:.4rem .9rem; font-variant-numeric:tabular-nums;
 }
-.hero-helper { position:absolute; right:1%; bottom:.6rem; align-items:flex-end; }
-.hero-helper span { margin-bottom:1.25rem; }
+.hero-motion { width:40px; height:40px; padding:0; }
+.hero-helper { position:absolute; right:2%; bottom:.6rem; }
 .hero-helper button { padding:0; background:none; border:0; }
-.hero-helper .pip { width:clamp(120px,10vw,156px); height:auto; }
+.hero-helper .pip { width:74px; height:74px; }
 .hero-helper span { max-width:55vw; }
 .hero-petals { position:absolute; inset:0; }
 .hero-petals span { left:var(--x); top:var(--y); }
@@ -23,7 +23,7 @@
 .hero-petals span:nth-child(3n) { font-size:1rem; }
 .hero-heart { z-index:1; opacity:0; line-height:1; }
 @media (min-width:861px) {
-  .hero { padding-bottom:calc(clamp(120px,10vw,156px) + 1.5rem); }
+  .hero { padding-bottom:6rem; }
   .hero-petals span:nth-child(n+2):nth-child(-n+7) { top:6%; }
   .hero-petals span:nth-child(3n):nth-child(-n+7) { top:93%; }
 }
@@ -59,3 +59,24 @@
   60% { scale:.97 1.04; }
   80% { scale:1.02 .99; }
 }
+
+/* Livelier effects */
+.hero-petals { overflow:hidden; }
+.hero-helper .pip { width:112px; height:112px; }
+.hero-helper span:not(:empty) { border-radius:1.1rem 1.1rem .25rem 1.1rem; }
+@media (prefers-reduced-motion:no-preference) {
+  .hero .hero-petals span { top:100%; opacity:0; animation:hero-rise var(--t) linear infinite; }
+  .hero-art .star-pair { animation:hero-twinkle 1.8s ease-in-out infinite; }
+  .hero-heart { animation-duration:1s; }
+  .hero.hero-still :is(.hero-petals span, .star-pair) { animation-play-state:paused; }
+}
+@keyframes hero-rise {
+  0% { opacity:0; transform:translate(0,0) rotate(-12deg); }
+  12%, 75% { opacity:.6; }
+  100% { opacity:0; transform:translate(var(--drift-x,28px),-85vh) rotate(40deg); }
+}
+@keyframes hero-twinkle { 50% { scale:.75; rotate:14deg; } }
+
+/* Speech bubble sits above the corner bunny */
+.hero-helper { flex-direction:column; align-items:flex-end; gap:.3rem; }
+.hero-helper span:not(:empty) { max-width:9.5rem; text-align:center; }

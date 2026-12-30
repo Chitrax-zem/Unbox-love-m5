@@ -86,10 +86,25 @@
 
   // The public hero has no dependency on session, cart, favourites or stock.
   let stopHero;
+  function startHero(refresh = false) {
+    const hero = $app.querySelector('.hero');
+    if (!hero || !UL.heroEffects) return;
+    // The supplied effects require a toggle during setup. Keep autoplay and
+    // reduced-motion handling without presenting a pause control.
+    const toggle = document.createElement('span');
+    toggle.className = 'hero-motion';
+    hero.append(toggle);
+    try {
+      return UL.heroEffects(hero, refresh);
+    } finally {
+      toggle.remove();
+    }
+  }
+
   function startHome() {
     document.getElementById('splash')?.remove();
     $app.innerHTML = P.homeHero() + '<div id="home-pending" class="container" style="padding:3rem 0;text-align:center" role="status">Loading gifts…</div>';
-    stopHero = UL.heroEffects?.($app.querySelector('.hero'));
+    stopHero = startHero();
     slowNotice();
     closeMobileNav();
     UL.drawer.close(true);
@@ -153,7 +168,7 @@
     else {
       stopHero?.();
       $app.innerHTML = res.html;
-      stopHero = path === '/' ? UL.heroEffects?.($app.querySelector('.hero'), true) : undefined;
+      stopHero = path === '/' ? startHero(true) : undefined;
     }
     if (viewName === 'cart' && clearingBox) updateClearButton();
     document.title = res.title;
