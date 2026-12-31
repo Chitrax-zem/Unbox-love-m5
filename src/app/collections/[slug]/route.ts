@@ -1,3 +1,4 @@
+import { storefrontResponse } from '../../../lib/storefront-search';
 import { deploymentOrigins } from '@/lib/auth/origin';
 import { collectionHTML, giftOrigin, validGiftSlug } from '@/lib/catalogue/sharing';
 import { getCatalogueRepo } from '@/server/catalogue';
@@ -23,7 +24,7 @@ export async function GET(request:Request, context:{params:Promise<{slug:string}
     const origins = deploymentOrigins(process.env,process.env.UL_NETLIFY_DEPLOY_ORIGINS);
     const origin = giftOrigin(request.url,origins,process.env.APP_ORIGIN);
     const html = await collectionHTML(await getCatalogueRepo(),origin,slug,Number(pages[0] ?? 1));
-    return html ? new Response(html,{headers}) : unavailable(404);
+    return html ? storefrontResponse(html, request, 'catalogue') : unavailable(404);
   } catch {
     return unavailable(503);
   }
