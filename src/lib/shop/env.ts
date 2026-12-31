@@ -18,6 +18,18 @@ export const razorpayEnvSchema = z.object({
 export type RazorpayConfig = { keyId: string; keySecret: string; webhookSecret: string; mode: 'test' | 'live' };
 export type EnvProblem = { name: string; reason: string };
 
+// Expose fixed diagnostic text only. Keep credential lookups inside the parser module.
+export function paymentSettingIssues(source: Record<string, string | undefined>, problems: EnvProblem[]) {
+  const labels = {
+    RAZORPAY_KEY_ID: 'test key ID',
+    RAZORPAY_KEY_SECRET: 'test key secret',
+    RAZORPAY_WEBHOOK_SECRET: 'webhook secret',
+  };
+  const invalid = new Set(problems.map(problem => problem.name));
+  return  Object.entries(labels).filter(([key]) => invalid.has(key)).map(([key, label]) =>
+    label + (source[key]?.trim() ? ' (invalid)' : ' (missing)'));
+}
+
 export function parseRazorpayEnv(source: Record<string, string | undefined>): { ok: true; config: RazorpayConfig } | { ok: false; problems: EnvProblem[] } {
   const r = razorpayEnvSchema.safeParse(source);
   if (r.success) {
