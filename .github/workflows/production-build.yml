@@ -1,0 +1,75 @@
+name: Production preparation build
+on:
+  push:
+    branches: ['feature/production-db-isolation']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-preparation-build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.repository == 'Chitrax-zem/Unbox-love-m5' && github.ref == 'refs/heads/feature/production-db-isolation' && !github.event.deleted
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - run: npm ci --no-audit --no-fund
+      - run: npm run sync:preview
+      - run: npm run typecheck
+      - run: npm run test:unit
+      - name: Build and check the storefront on loopback
+        # Public site identifiers select the production shell in next.config.ts.
+        # No Netlify CLI, cloud credentials, production data or live services.
+        env:
+          NETLIFY: 'true'
+          CONTEXT: production
+          SITE_NAME: unbox-love-production
+          SITE_ID: 04542e10-2a8e-4a3c-8279-413d53e1d66d
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm run build
+          npm run check:preview
+          ./node_modules/.bin/next start -H 127.0.0.1 -p 4173 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import {setTimeout as delay} from 'node:timers/promises';
+          const base = 'http://127.0.0.1:4173';
+          const get = path => fetch(base + path, {redirect:'manual', signal:AbortSignal.timeout(10000)});
+          let home;
+          for (let attempt = 0; attempt < 30; attempt++) {
+            try { home = await get('/'); break; }
+            catch (error) {
+              if (error.cause?.code !== 'ECONNREFUSED') throw error;
+              await delay(500);
+            }
+          }
+          assert.equal(home?.status, 200, 'Homepage failed to load');
+          assert.equal(home.headers.get('x-robots-tag'), 'noindex, nofollow');
+          const html = await home.text();
+          assert.ok(html.includes('data-storefront-root'), 'Production shell missing');
+          assert.ok(!html.includes('id="preview-note"'), 'Preview banner on production');
+          assert.ok(html.includes('content="noindex, nofollow"'), 'Indexing guard missing');
+          assert.ok(html.includes('src="/preview/js/app.js"'), 'Broken script URL');
+          const script = await get('/preview/js/app.js');
+          assert.equal(script.status, 200);
+          assert.match(script.headers.get('content-type') ?? '', /javascript/);
+          const old = await get('/preview/index.html');
+          assert.equal(old.status, 307);
+          assert.equal(new URL(old.headers.get('location'), base).href, base + '/');
+          console.log('Storefront checks passed');
+          JS

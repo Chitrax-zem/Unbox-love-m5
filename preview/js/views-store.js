@@ -506,7 +506,6 @@
         </div>
         <div class="container hero-grid">
           <div>
-            <p class="hero-kicker">${UL.icon('sparkle')} ${e(season?.greeting || UL.config.brand.bioLine)}</p>
             <h1 id="hero-title">A little box,<br><em>a lot of <span class="hero-original">love.</span><span aria-hidden="true"><span class="hero-word">love</span>.</span><svg aria-hidden="true" viewBox="0 0 200 14"><path d="M3 11Q70 -2 194 6Q138 5 102 12" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="3"/></svg></em></h1>
             <p class="lead">Pick a gift or build a hamper around their favourite things. Add a note in your own words.</p>
             <div class="hero-cta">

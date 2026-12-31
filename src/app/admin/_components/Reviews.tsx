@@ -2,9 +2,12 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { adminFetch } from './api';
-import type { moderationQueue } from '@/server/shop/reviews';
 
-type Rows = Awaited<ReturnType<typeof moderationQueue>>['rows'];
+// Only the serializable fields passed by the owner page belong on the client.
+type Rows = Array<{
+  key: string; name: string; stars: number; comment: string; photo?: string;
+  state: 'pending' | 'approved' | 'hidden'; revision: number;
+}>;
 export function Reviews({rows,csrf}:{rows:Rows;csrf:string}) {
   const router = useRouter();
   const [note,setNote] = useState('');

@@ -25,7 +25,10 @@ function activeVars(): Record<string, string> {
 
 describe('.env.example', () => {
   it('lists the application settings and excludes platform and preview-only fields', () => {
-    const managed = new Set(['NODE_ENV', 'PREVIEW_MONGODB_URI', 'VERCEL_ENV', 'NETLIFY', 'CONTEXT', 'SITE_ID', 'SITE_NAME']);
+    const managed = new Set(['NODE_ENV', 'PREVIEW_MONGODB_URI', 'VERCEL_ENV', 'NETLIFY', 'NETLIFY_DEV', 'CONTEXT', 'SITE_ID', 'SITE_NAME']);
+    // A local copy of the template must never opt into the production database.
+    managed.add('UNBOX_PRODUCTION_DB');
+    assert.equal(Object.hasOwn(activeVars(), 'UNBOX_PRODUCTION_DB'), false);
     const schemaKeys = [...Object.keys(envSchema.shape), ...Object.keys(authEnvSchema.shape), ...Object.keys(cloudinaryEnvSchema.shape), ...Object.keys(razorpayEnvSchema.shape), 'CRON_SECRET', 'SHIPPING_FEE_PAISE'].filter((k) => !managed.has(k)).sort();
     assert.deepEqual(Object.keys(activeVars()).sort(), schemaKeys);
   });

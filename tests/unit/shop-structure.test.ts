@@ -24,7 +24,8 @@ describe('every shop API route is a thin wrapper around a guarded handler', () =
       'src/app/api/admin/orders/[id]/refund/route.ts', 'src/app/api/admin/orders/[id]/restock/route.ts',
       'src/app/api/admin/orders/[id]/route.ts', 'src/app/api/admin/orders/route.ts',
       'src/app/api/admin/payment-issues/[id]/route.ts', 'src/app/api/admin/payment-issues/route.ts',
-      'src/app/api/cart/items/[productId]/route.ts', 'src/app/api/cart/items/route.ts', 'src/app/api/cart/route.ts', 'src/app/api/checkout/route.ts',
+      'src/app/api/cart/items/[productId]/route.ts', 'src/app/api/cart/items/route.ts', 'src/app/api/cart/route.ts',
+      'src/app/api/checkout/coupon/route.ts', 'src/app/api/checkout/route.ts',
       'src/app/api/cron/expire-reservations/route.ts',
       'src/app/api/orders/[id]/payment/route.ts', 'src/app/api/orders/[id]/route.ts', 'src/app/api/orders/route.ts',
       'src/app/api/payments/verify/route.ts', 'src/app/api/payments/webhook/route.ts',
@@ -39,6 +40,11 @@ describe('every shop API route is a thin wrapper around a guarded handler', () =
       assert.match(s, /getShopDeps/, norm(f));
       assert.equal(/@\/server\/models|mongo-repo|mongoose|cookies\(|headers\(\)/.test(s), false, norm(f) + ' must not bypass the handlers');
       const exported = [...s.matchAll(/export async function (GET|POST|PATCH|PUT|DELETE)\(/g)].map((m) => m[1]);
+      if (norm(f) === 'src/app/api/checkout/coupon/route.ts') {
+        assert.deepEqual(exported, ['POST']);
+        assert.match(s, /await h\.handleQuoteCoupon\(getShopDeps, request\)/);
+        assert.match(read(join(root, 'src/lib/shop/handlers.ts')), /const handleQuoteCoupon = .*=> asUser\(/);
+      }
       const calls = [...s.matchAll(/await h\.(handle\w+)\(getShopDeps/g)].length;
       assert.equal(calls, exported.length, `${norm(f)}: every exported method must call a handler`);
       assert.match(s, /force-dynamic/, norm(f));

@@ -35,7 +35,7 @@
 
     contact: {
   whatsappNumber: '918737968046',
-  email: 'unboxloveofficial.in@gmail.com',
+  email: 'unboxloveofficial@gmail.com',
   phone: '8737968046',
 },
 

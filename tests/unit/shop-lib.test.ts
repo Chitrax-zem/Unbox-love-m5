@@ -8,8 +8,9 @@ import { createRazorpayOrder, RazorpayError } from '../../src/lib/shop/razorpay'
 import { defaultOrderNumber } from '../../src/lib/shop/handlers';
 
 describe('shop environment parsing never echoes values', () => {
-  it('SHIPPING_FEE_PAISE: default 0, whole numbers only, capped', () => {
-    assert.deepEqual(parseShippingFee({}), { ok: true, paise: 0 });
+  it('SHIPPING_FEE_PAISE: default ₹250, whole numbers only, capped', () => {
+    assert.deepEqual(parseShippingFee({}), { ok: true, paise: 25000 });
+    assert.deepEqual(parseShippingFee({ SHIPPING_FEE_PAISE: '0' }), { ok: true, paise: 0 });
     assert.deepEqual(parseShippingFee({ SHIPPING_FEE_PAISE: '4900' }), { ok: true, paise: 4900 });
     for (const bad of ['49.5', '-1', '1e3', 'abc', '1000001', '99999999']) { const r = parseShippingFee({ SHIPPING_FEE_PAISE: bad }); assert.equal(r.ok, false, bad); assert.equal(JSON.stringify(r).includes(bad), false); }
   });

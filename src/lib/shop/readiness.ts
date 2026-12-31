@@ -1,7 +1,7 @@
 import { FREE_SHIPPING_MIN_PAISE } from './constants';
 import { formatPaise } from '../admin/rupees';
 import { usesPreviewDatabase } from '../db-target';
-import { parseCronSecret, parseShippingFee, resolveRazorpay } from './env';
+import { parseCronSecret, parseShippingFee, paymentSettingIssues, resolveRazorpay } from './env';
 
 type Settings = Record<string, string | undefined>;
 
@@ -19,14 +19,7 @@ export function storeReadiness(source: Settings) {
   const preview = usesPreviewDatabase(source);
   const shipping = !fee.ok ? 'Invalid fee. Correct the setting before checkout.'
     : fee.paise === 0 ? 'Free shipping explicitly configured.' : formatPaise(fee.paise) + ' per order. Free from ' + formatPaise(FREE_SHIPPING_MIN_PAISE) + ' before discounts.';
-  const labels = {
-    RAZORPAY_KEY_ID: 'test key ID',
-    RAZORPAY_KEY_SECRET: 'test key secret',
-    RAZORPAY_WEBHOOK_SECRET: 'webhook secret',
-  };
-  const invalid = new Set(payment.problems.map(problem => problem.name));
-  const fixes = Object.entries(labels).filter(([key]) => invalid.has(key)).map(([key, label]) =>
-    label + (source[key]?.trim() ? ' (invalid)' : ' (missing)'));
+  const fixes = paymentSettingIssues(source, payment.problems);
   const payments = payment.config?.mode === 'test' ? 'Test settings present. Verify a sandbox payment and webhook.'
     : source.RAZORPAY_KEY_ID?.trim().startsWith('rzp_live_') ? 'Live key detected. This storefront requires test keys.'
     : 'Test payments unavailable. Check ' + (fixes.join(', ') || 'test settings') + '.';

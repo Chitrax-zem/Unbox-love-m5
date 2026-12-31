@@ -1,7 +1,7 @@
 ﻿import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { parseEnv } from '../../src/lib/env-schema';
-import { resolveMongoTarget } from '../../src/lib/db-target';
+import { resolveMongoTarget, usesPreviewDatabase } from '../../src/lib/db-target';
 
 describe('MongoDB deployment target isolation', () => {
   const productionUri = 'mongodb+srv://prod:fakepass@production.example.mongodb.net/';
@@ -147,5 +147,69 @@ describe('Netlify database isolation during migration', () => {
     const local = parseEnv({ MONGODB_URI: 'mongodb://localhost:27017', MONGODB_DB_NAME: 'local_dev' });
     assert.ok(local.ok);
     assert.deepEqual(resolveMongoTarget(local.env), { uri: 'mongodb://localhost:27017', dbName: 'local_dev' });
+  });
+});
+
+describe('Dedicated Netlify production project', () => {
+  const live = {
+    NODE_ENV: 'production', SITE_NAME: 'unbox-love-production',
+    SITE_ID: '04542e10-2a8e-4a3c-8279-413d53e1d66d', CONTEXT: 'production',
+    UNBOX_PRODUCTION_DB: 'true', MONGODB_DB_NAME: 'unbox_love',
+    MONGODB_URI: 'mongodb+srv://cluster0.cs55qvs.mongodb.net/',
+  };
+  it('selects the production cluster only with complete configuration', () => {
+    const parsed = parseEnv(live);
+    assert.ok(parsed.ok);
+    assert.equal(usesPreviewDatabase(parsed.env), false);
+    assert.deepEqual(resolveMongoTarget(parsed.env), { uri: live.MONGODB_URI, dbName: 'unbox_love' });
+  });
+  const invalid: Record<string, Record<string, string | undefined>> = {
+    'wrong site': { SITE_ID: 'preview' },
+    'wrong name': { SITE_NAME: 'unbox-love-preview' },
+    'missing context': { CONTEXT: undefined },
+    'branch': { CONTEXT: 'branch-deploy' },
+    'PR': { CONTEXT: 'deploy-preview' },
+    'local dev': { NETLIFY_DEV: 'true' },
+    'conflicting platform': { VERCEL_ENV: 'preview' },
+    'missing opt-in': { UNBOX_PRODUCTION_DB: undefined },
+    'missing URI': { MONGODB_URI: undefined },
+    'preview credentials': { PREVIEW_MONGODB_URI: 'mongodb+srv://preview.example.net/' },
+    'wrong database': { MONGODB_DB_NAME: 'unbox_love_preview' },
+    'wrong cluster': { MONGODB_URI: 'mongodb+srv://user:FAKE_SECRET@preview.example.net/' },
+    'mixed cluster': { MONGODB_URI: 'mongodb://cluster0.cs55qvs.mongodb.net,localhost/' },
+  };
+  for (const [name, override] of Object.entries(invalid)) {
+    it('blocks ' + name + ' without fallback', () => {
+      const raw = { ...live, ...override };
+      const parsed = parseEnv(raw);
+      assert.equal(parsed.ok, false);
+      assert.equal(JSON.stringify(parsed).includes('FAKE_SECRET'), false);
+      assert.equal(usesPreviewDatabase(raw), true);
+      assert.throws(() => resolveMongoTarget(raw), /^Error: Netlify production/);
+    });
+  }
+});
+
+describe('Netlify Functions without runtime CONTEXT', () => {
+  it('requires a production build and rejects contradictory metadata', () => {
+    const previous = process.env.UL_NETLIFY_BUILD_CONTEXT;
+    const raw = {
+      NODE_ENV: 'production', SITE_NAME: 'unbox-love-production',
+      SITE_ID: '04542e10-2a8e-4a3c-8279-413d53e1d66d',
+      UNBOX_PRODUCTION_DB: 'true', MONGODB_DB_NAME: 'unbox_love',
+      MONGODB_URI: 'mongodb+srv://cluster0.cs55qvs.mongodb.net/',
+    };
+    try {
+      process.env.UL_NETLIFY_BUILD_CONTEXT = 'production';
+      assert.ok(parseEnv(raw).ok);
+      assert.equal(resolveMongoTarget(raw).dbName, 'unbox_love');
+      assert.throws(() => resolveMongoTarget({ ...raw, CONTEXT: 'deploy-preview' }));
+      process.env.UL_NETLIFY_BUILD_CONTEXT = 'preview';
+      assert.throws(() => resolveMongoTarget(raw));
+      assert.throws(() => resolveMongoTarget({ ...raw, CONTEXT: 'production' }));
+    } finally {
+      if (previous === undefined) delete process.env.UL_NETLIFY_BUILD_CONTEXT;
+      else process.env.UL_NETLIFY_BUILD_CONTEXT = previous;
+    }
   });
 });

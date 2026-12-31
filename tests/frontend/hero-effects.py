@@ -36,22 +36,41 @@ def check(browser, width, height):
     frame, helper = loc('.hero-art .frame'), loc('.hero-helper button')
     expect(clock).to_have_text('New Year in 2d 03:00:00')
     assert helper.is_visible() == (not mobile)
-    if os.getenv('HERO_SHOTS') and width != 320:
-        name = 'mobile' if mobile else 'desktop'
-        page.screenshot(path=Path(os.environ['HERO_SHOTS']) / f'hero-{name}.png')
+    expect(loc('.hero .hero-kicker')).to_have_count(0)
+    bubble = loc('.hero-helper span')
+    greeting = 'Hi! Tap the gift box 🎀'
+    expect(bubble).to_have_text(greeting)
+    assert bubble.is_visible() == (not mobile)
+    if os.getenv('HERO_SHOTS'):
+        name = str(width) if mobile else 'desktop'
+        box = loc('.hero').bounding_box()
+        page.screenshot(path=Path(os.environ['HERO_SHOTS']) / f'pip-greeting-{name}.png',
+                        full_page=True, clip=dict(x=0, y=0, width=width, height=box['y'] + box['height']))
     expect(loc(".hero-motion")).to_have_count(0)
     expect(loc(".hero-petals span").first).to_have_css("animation-play-state", "running")
     if not mobile:
         assert helper.bounding_box()["height"] >= 120
         surprise = loc("[data-surprise]").bounding_box()
         assert helper.bounding_box()["y"] > surprise["y"] + surprise["height"]
+    def check_clearance():
+        assert not loc('.hero').evaluate('''hero => {
+            const controls = [...hero.querySelectorAll('.hero-grid a, .hero-grid button')];
+            const parts = hero.querySelectorAll('.hero-helper button, .hero-helper .pip, .hero-helper span');
+            return [...parts].some(part => [...part.getClientRects()].some(a =>
+                controls.some(control => [...control.getClientRects()].some(b =>
+                    a.width && a.height && a.left < b.right && b.left < a.right &&
+                    a.top < b.bottom && b.top < a.bottom))));
+        }'''), f'Pip overlaps a hero action at {width}px'
+    check_clearance()
     title = loc('#hero-title')
     initial = title.bounding_box()['height']
-    for value in ('smiles', 'surprises', 'hugs', 'love', 'love'):
-        page.clock.fast_forward(2100)
+    for value in ('smiles', 'surprises', 'hugs', 'love') * 2:
+        page.clock.fast_forward(2400)
         expect(word).to_have_text(value)
         expect(title).to_have_accessible_name('A little box, a lot of love.')
         assert title.bounding_box()['height'] == initial, (width, value)
+    expect(bubble).to_have_text(greeting)
+    check_clearance()
     page.clock.resume()
     if mobile:
         frame.tap()
@@ -60,11 +79,27 @@ def check(browser, width, height):
         frame.hover()
         assert 'perspective' in frame.evaluate('el => el.style.transform')
         expect(loc('.hero-heart').first).to_be_attached()
+        expect(loc('.hero-heart')).to_have_count(0)
         frame.press('Enter')
-    assert loc('.hero-heart').count() >= 10
+    expect(loc('.hero-heart')).to_have_count(26)
+    expect(bubble).to_have_text('Yay, so much love! 💝')
+    check_clearance()
+    page.clock.fast_forward(4600)
+    expect(bubble).to_have_text(greeting)
+    check_clearance()
     if not mobile:
         helper.press('Enter')
         expect(loc('.hero-helper span')).to_have_text('Hi, I’m Pip!')
+        helper.evaluate('el => { for (const a of el.getAnimations()) { a.pause(); a.currentTime = 325; } }')
+        check_clearance()
+        helper.evaluate('el => el.getAnimations().forEach(a => a.play())')
+        for message in ('A little note makes it yours ♡', 'Sending you a bunny hug!'):
+            helper.press('Enter')
+            expect(bubble).to_have_text(message)
+            check_clearance()
+        page.clock.fast_forward(4600)
+        expect(bubble).to_have_text(greeting)
+        check_clearance()
     expect(loc('.hero-heart')).to_have_count(0)
     page.evaluate("""() => {
       window.bursts = 0;

@@ -37,7 +37,7 @@ def check(browser, width):
     for label in ['within 7 days after delivery', 'within 48 hours', 'do not accept change-of-mind returns']:
         expect(page.locator('#app')).to_contain_text(label)
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-    email = 'unboxloveofficial.in@gmail.com'
+    email = 'unboxloveofficial@gmail.com'
     for route in ['shipping', 'refunds', 'privacy', 'terms', 'contact']:
         slug = route if route == 'contact' else 'policy/' + route
         page.goto('https://local.test/index.html#/' + slug)
