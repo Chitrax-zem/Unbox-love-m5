@@ -1,3 +1,4 @@
+import { storefrontShell } from '../../../lib/storefront-shell';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { deploymentOrigins } from '@/lib/auth/origin';
@@ -25,7 +26,7 @@ export async function GET(request: Request, context: { params: Promise<{ slug: s
     const deployments = deploymentOrigins(process.env, process.env.UL_NETLIFY_DEPLOY_ORIGINS);
     const origin = giftOrigin(request.url, deployments, process.env.APP_ORIGIN);
     const shell = await readFile(join(process.cwd(), 'preview', 'index.html'), 'utf8');
-    return new Response(renderGift(shell, product, origin), { headers });
+    return new Response(renderGift(storefrontShell(shell), product, origin), { headers });
   } catch {
     console.error('Unable to render a public gift page');
     return unavailable(503);

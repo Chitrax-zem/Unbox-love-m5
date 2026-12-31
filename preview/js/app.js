@@ -746,7 +746,8 @@
   // Later routes must never reuse another gift's link on refresh or sharing.
   function normaliseGiftNavigation() {
     if (sharedSlug && location.hash && location.pathname.startsWith('/gifts/')) {
-      history.replaceState(history.state, '', '/preview/index.html' + location.hash);
+      const home = document.documentElement.hasAttribute('data-storefront-root') ? '/' : '/preview/index.html';
+      history.replaceState(history.state, '', home + location.hash);
     }
   }
   normaliseGiftNavigation();
@@ -814,7 +815,10 @@
     setTimeout(() => s.remove(), 2200);
   }
 
-  try { document.getElementById('preview-note').hidden = !!sessionStorage.getItem('ul_note'); } catch (er) { document.getElementById('preview-note').hidden = false; }
+  const note = document.getElementById('preview-note');
+  if (note) {
+    try { note.hidden = !!sessionStorage.getItem('ul_note'); } catch (er) { note.hidden = false; }
+  }
   renderLogo();
   renderAnnounce();
   renderFooter();

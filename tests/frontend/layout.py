@@ -67,7 +67,7 @@ with sync_playwright() as p:
     check('home: hero headline renders', 'a lot of love' in page.inner_text('h1'))
     check('home: category tiles come from the API', page.locator('.cat-tile').count() >= 1)
     check('home: honest empty state for reviews (no fake testimonials)', 'Real reviews are on their way' in page.inner_text('body'))
-    check('home: notice is the test-mode notice, not a preview/mock warning', 'Test mode' in page.inner_text('#preview-note') and 'not connected' not in page.inner_text('body'))
+    check('home: preview notice describes payment availability', 'Testing preview.' in page.inner_text('#preview-note') and 'Online payment availability' in page.inner_text('#preview-note') and 'not connected' not in page.inner_text('body'))
     go(page, '#/shop'); page.wait_for_selector('#results .card')
     check('shop: sold-out item is disabled and sorted last', page.locator('#results .card').last.locator('button[disabled]', has_text='Sold out').count() == 1)
     page.fill('#shop-search', 'zzzz-nothing'); page.wait_for_selector('#results .state')

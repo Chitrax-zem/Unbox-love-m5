@@ -10,7 +10,7 @@
   const P = UL.parts;
 
   /* ---------- CUSTOMISE ---------- */
-  const storefront = new URL('../index.html', document.currentScript.src);
+  const storefront = new URL(document.documentElement.hasAttribute('data-storefront-root') ? '/' : '../index.html', document.currentScript.src);
   function hamperStudio() {
     return `<fieldset class="hamper-studio" aria-label="Build your hamper">
       <div class="hamper-shelf">
