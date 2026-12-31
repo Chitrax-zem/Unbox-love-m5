@@ -70,7 +70,7 @@ test('published gifts and collections keep their own canonical links and exclude
   const pages = await giftSitemap(repo, origin, true);
   assert.equal(pages.length, 2);
   for (const { url } of pages) {
-    const html = url.includes('/gifts/') ? renderGift(shell, gift, origin)
+    const html: string | null = url.includes('/gifts/') ? renderGift(shell, gift, origin)
       : await collectionHTML(repo, origin, gift.category.slug, 1);
     assert.ok(html);
     const res = storefrontResponse(html, new Request(url), 'catalogue');
