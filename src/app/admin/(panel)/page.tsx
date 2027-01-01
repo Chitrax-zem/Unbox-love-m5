@@ -46,7 +46,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
         action={<div className="adm-actions"><Link className="adm-btn" href="/admin/reviews">Reviews</Link><Link className="adm-btn" href="/admin/coupons">Coupons</Link>
           <Link className="adm-btn adm-btn--primary" href="/admin/products/new">+ Add product</Link></div>} />
       <details className="adm-card" style={{ padding: 16, marginBlock: 16, overflowWrap: 'anywhere' }}>
-        <summary style={{ cursor: 'pointer' }}>Store readiness · Preview only</summary>
+        <summary style={{ cursor: 'pointer' }}>Store readiness · {checks.environment}</summary>
         <p>These checks read the current settings. They do not contact payment or delivery services.</p>
         <ul>
           <li><strong>Standard shipping</strong> · {checks.shipping}</li>

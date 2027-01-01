@@ -30,7 +30,7 @@ const productionSiteId = '04542e10-2a8e-4a3c-8279-413d53e1d66d';
 const productionSiteName = 'unbox-love-production';
 type Markers = Partial<Record<keyof MongoEnvironment, string | undefined>>;
 
-function productionSite(env: Markers): boolean {
+export function productionSite(env: Markers): boolean {
   return env.SITE_ID === productionSiteId || env.SITE_NAME === productionSiteName ||
     env.UNBOX_PRODUCTION_DB !== undefined;
 }

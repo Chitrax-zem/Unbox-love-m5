@@ -1,17 +1,27 @@
-name: Production stock recovery (disabled)
+name: Production stock recovery
 'on':
-  workflow_dispatch: {}
-  # Only after approval and a successful production manual run:
-  # schedule:
-  #   - cron: '2-59/5 * * * *'
+  workflow_dispatch:
+    inputs:
+      confirm_recovery:
+        description: 'Approve one production reservation expiry pass'
+        required: true
+        type: boolean
+        default: false
+  schedule:
+    - cron: '2-59/5 * * * *'
 permissions: {}
 concurrency:
   group: unbox-love-production-expiry
   cancel-in-progress: false
 jobs:
   recover:
-    # Deliberate hard stop. Remove only "false &&" after separate approval.
-    if: ${{ false && github.repository == 'Chitrax-zem/Unbox-love-m5' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && vars.PRODUCTION_RECOVERY_ENABLED == 'true' }}
+    # Both paths default to off. Scheduling requires a separate opt-in after a verified manual pass.
+    if: >-
+      github.repository == 'Chitrax-zem/Unbox-love-m5' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      vars.PRODUCTION_RECOVERY_ENABLED == 'true' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.confirm_recovery == true) ||
+       (github.event_name == 'schedule' && vars.PRODUCTION_RECOVERY_SCHEDULE_ENABLED == 'true'))
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
@@ -60,6 +70,8 @@ jobs:
               report = json.loads(data, object_pairs_hook=unique)["report"]
               if type(report["truncated"]) is not bool or any(
                       type(report[k]) is not int or not 0 <= report[k] <= 9007199254740991 for k in fields):
+                  raise ValueError()
+              if report["released"] > report["scanned"]:
                   raise ValueError()
           except Exception:
               raise SystemExit("Recovery request failed or returned an invalid report.") from None

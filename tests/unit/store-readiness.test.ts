@@ -74,3 +74,26 @@ it('keeps expiry credentials separate from evidence of a scheduled run', () => {
   assert.match(storeReadiness({ ...sample, NETLIFY: 'true' }).expiry, /do not run automatically/);
   assert.match(storeReadiness(sample).expiry, /Verify scheduled runs separately/);
 });
+
+it('labels production configuration without claiming that a live checkout works', () => {
+  const target = {
+    ...sample, SITE_ID: '04542e10-2a8e-4a3c-8279-413d53e1d66d', SITE_NAME: 'unbox-love-production',
+    NODE_ENV: 'production', CONTEXT: 'production', UNBOX_PRODUCTION_DB: 'true',
+    MONGODB_DB_NAME: 'unbox_love', MONGODB_URI: 'mongodb+srv://cluster0.cs55qvs.mongodb.net/',
+  };
+  const report = storeReadiness(target);
+  assert.equal(report.environment, 'Production');
+  assert.match(report.payments, /Test settings present/);
+  const live = { ...target, RAZORPAY_KEY_ID: 'rzp_live_OnlyFixture' };
+  assert.match(storeReadiness(live).payments, /Server configuration blocks/);
+  const allowed = storeReadiness({ ...live, RAZORPAY_ALLOW_LIVE_MODE: 'true' });
+  assert.match(allowed.payments, /Checkout is blocked/);
+  assert.doesNotMatch(JSON.stringify(allowed), /OnlyFixture|mongodb\+srv|fixture-only/);
+});
+
+it('does not label a misconfigured production target as a safe preview', () => {
+  const bad = storeReadiness({ UNBOX_PRODUCTION_DB: 'true', CONTEXT: 'deploy-preview' });
+  assert.equal(bad.environment, 'Configuration blocked');
+  assert.match(bad.database, /requires the designated/);
+  assert.equal(storeReadiness({ CONTEXT: 'deploy-preview' }).environment, 'Preview only');
+});
