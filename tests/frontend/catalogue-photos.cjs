@@ -21,3 +21,30 @@ assert.deepEqual(UL.categoryImages(category.slug), [replacement]);
 assert.ok(UL.artFor(product).includes(replacement.url));
 assert.ok(!UL.artFor(product).includes(portrait.url));
 console.log('PASS catalogue, cover, snapshot and replacement photos');
+
+async function checkCollections() {
+  const pink = {...product, slug:'pastel-pink-surprise-hamper', id:'p', name:'Pastel Pink Surprise Hamper',category:{slug:'cloudinary-test',name:'Test'}};
+  const candle = {...product,id:'c',slug:'crochet-flower-candle-holder',images:[portrait]};
+  const items = [pink,candle];
+  const cats = [category,pink.category,{name:'Hampers',slug:'gift-hampers'},{name:'Jewellery',slug:'jwellery'}];
+  UL.net = {get:async url=>{
+    if(url==='/api/categories')return {ok:true,data:{items:cats}};
+    const params=new URL(url,'https://example.org').searchParams;
+    const found=items.filter(p=>(!params.has('category')||params.get('category')===p.category.slug)&&!params.has('maxPrice'));
+    return {ok:true,data:{items:found,pagination:{total:found.length,totalPages:1}}};
+  }};
+  UL.catalogue.initialRead=UL.catalogue.load();
+  const first=await UL.api.shopPage({cat:'gift-hampers'});
+  assert.deepEqual(first.items.map(p=>p._id),['p']);
+  assert.equal(UL.catBySlug('gift-hampers').visible,true);
+  assert.equal(UL.catBySlug('jwellery').visible,false);
+  const art=UL.db.products.find(p=>p._id==='c').art;
+  assert.deepEqual(art,{kind:'candle',single:true});
+  assert.equal((await UL.api.shopPage({cat:'gift-hampers',budget:'300'})).items.length,0);
+  items.push({...pink,id:'j',category:cats[3],slug:'ring'},{...pink,id:'h',category:cats[2],slug:'new-hamper'});
+  await UL.catalogue.load();
+  assert.equal(UL.catBySlug('jwellery').visible,true);
+  assert.deepEqual((await UL.api.shopPage({cat:'gift-hampers'})).items.map(p=>p._id),['h']);
+  console.log('PASS legacy hamper, budget filtering, candle artwork and collection visibility');
+}
+checkCollections().catch(e=>{console.error(e);process.exitCode=1;});

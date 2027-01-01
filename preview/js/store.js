@@ -51,6 +51,7 @@
   /* ---------- catalogue (REAL: public GET /api/products, /api/categories) ---------- */
   // Keep database identifiers intact for product links and filters.
   const label = c => c.slug === 'jwellery' ? 'Jewellery' : c.name;
+  const legacyHamper = p => p.categorySlug === 'cloudinary-test' && p.slug === 'pastel-pink-surprise-hamper';
   const catArt = (slug, name) => clone(UL.taxonomy.artFor(slug, name));
 
   // This version of a test upload is an unrelated portrait. Allow its replacement
@@ -68,7 +69,7 @@
       pricePaise: p.pricePaise, comparePricePaise: p.comparePricePaise || null,
       stock, // exact stock is private; the server enforces the real limit on every cart write
       status: 'published', featured: !!p.featured, isNew: !!p.isNew, customizable: !!p.customizable,
-      variants: p.variants || [], details: p.details || {}, images: (p.images || []).filter(UL.isStorePhoto), art: catArt(p.category.slug, p.category.name),
+      variants: p.variants || [], details: p.details || {}, images: (p.images || []).filter(UL.isStorePhoto), art: /\bcandle holder\b/i.test(p.name) ? { kind: 'candle', single: !/\bset\b/i.test(p.name) } : catArt(p.category.slug, p.category.name),
     };
   };
 
@@ -153,6 +154,11 @@
       // Keep the exact first page, including its server-defined sort and page boundary.
       featuredPages = firstPage.data.pagination?.totalPages || 1;
       featuredPage = firstPage.data.items.map(p => cache.get(p.id)).filter(Boolean);
+      // Hide empty collection links only after a complete public catalogue read.
+      const complete = firstPage.data.pagination?.total === fresh.length;
+      const populated = new Set(fresh.map(p => p.categorySlug));
+      if (fresh.some(legacyHamper)) populated.add('gift-hampers');
+      for (const c of categories) c.visible = !complete || populated.has(c.slug);
       UL.db.categories = categories;
       UL.db.products = [...new Map(fresh.map(p => [p._id, p])).values()];
       UL.catalogue.error = null; UL.catalogue.refreshError = null; UL.catalogue.loaded = true; UL.catalogue.loadedAt = Date.now();
@@ -239,9 +245,26 @@
       }
       if (loading.has(url)) return loading.get(url);
       const seq = ++sequence;
-      const request = UL.net.get(url).then(r => {
+      const request = UL.net.get(url).then(async r => {
         if (!r.ok) throw new Error(r.error.message);
         const items = r.data.items.map(p => remember(p, seq)).filter(Boolean);
+        if (cat === 'gift-hampers' && !items.length && !UL.catalogue.loaded) await UL.catalogue.initialRead;
+        // Recover published hampers filed under the legacy upload category.
+        // Keep all price, occasion, search, stock and sorting options server-side.
+        if (cat === 'gift-hampers' && page === 1 && !items.length && !r.data.pagination?.total &&
+            UL.db.categories.some(c => c.slug === cat) &&
+            UL.db.products.some(legacyHamper)) {
+          const legacy = new URLSearchParams(qs);
+          legacy.set('category', 'cloudinary-test');
+          const extra = await UL.net.get('/api/products?' + legacy);
+          if (extra.ok) {
+            for (const product of extra.data.items) {
+              if (product.category.slug !== 'cloudinary-test' || product.slug !== 'pastel-pink-surprise-hamper') continue;
+              const mapped = remember(product, seq);
+              if (mapped && legacyHamper(mapped)) items.push(mapped);
+            }
+          }
+        }
         const result = { items, pages: r.data.pagination?.totalPages || 1 };
         if (loading.get(url) === request && items.length && (page > 1 || min || budget || inStock || q.trim() || cat || occ || sort !== 'featured')) {
           pages.delete(url);

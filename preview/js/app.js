@@ -262,6 +262,12 @@
   }
 
   function renderFooter() {
+    for (const link of document.querySelectorAll('header a[href="#/shop?cat=gift-hampers"], header a[href="#/shop?cat=jewellery"]')) {
+      const slug = UL.shopFilters({ cat: link.hash.split('cat=')[1] }).cat;
+      const category = UL.db.categories.find(c => c.slug === slug);
+      link.hidden = !!UL.catalogue.loaded && !category?.visible;
+      link.style.display = link.hidden ? 'none' : '';
+    }
     const b = UL.config.brand;
     document.getElementById('footer').innerHTML = `<div class="container">
       <div class="footer-grid">
