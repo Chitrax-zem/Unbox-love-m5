@@ -68,7 +68,7 @@ const uid = (a: AuthSuccess) => a.ctx.user.id;
 const cartCtx = (d: ShopDeps) => ({ repo: d.repo, shippingFeePaise: d.shippingFeePaise });
 const ordersCtx = (d: ShopDeps) => ({ repo: d.repo, now: () => nowOf(d), refundEvidenceReader: d.refundEvidenceReader });
 const checkoutCtx = (d: ShopDeps): CheckoutCtx => ({
-  repo: d.repo, razorpay: d.razorpay, shippingFeePaise: d.shippingFeePaise, now: () => nowOf(d), fetchImpl: d.fetchImpl,
+  repo: d.repo, razorpay: d.checkoutPaused || d.razorpay?.mode !== 'test' ? null : d.razorpay, shippingFeePaise: d.shippingFeePaise, now: () => nowOf(d), fetchImpl: d.fetchImpl,
   newOrderNumber: d.newOrderNumber ?? defaultOrderNumber,
 });
 

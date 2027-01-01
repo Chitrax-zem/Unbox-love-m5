@@ -84,6 +84,19 @@ describe('checkout: validation', () => {
     const r = await pay(w);
     assert.equal(r.status, 409); assert.equal(errCode(r.body), 'cart_empty');
   });
+  it('blocks checkout before any reservation when sales are paused or keys are live', async () => {
+    for (const paused of [true, false]) {
+      const w = await shopWorld();
+      const p = w.mem.addProduct();
+      await addTo(w, p.id, 1);
+      w.deps.checkoutPaused = paused;
+      if (!paused) w.deps.razorpay = { ...w.deps.razorpay!, mode: 'live' };
+      assert.equal((await pay(w)).status, 503);
+      assert.equal(w.mem.orders.size, 0);
+      assert.equal(w.mem.stockOf(p.id), 5);
+      assert.ok(w.deps.razorpay);
+    }
+  });
   it('without Razorpay configured: 503, no order, stock untouched', async () => {
     const w = await shopWorld({ razorpay: null });
     const p = w.mem.addProduct();

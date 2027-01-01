@@ -5,7 +5,7 @@
  */
 import { z } from 'zod/v4';
 import { MAX_SHIPPING_PAISE, STANDARD_SHIPPING_PAISE } from './constants';
-import { usesPreviewDatabase } from '../db-target';
+import { productionSite, usesPreviewDatabase } from '../db-target';
 
 const noPlaceholder = (v: string) => !/[<>]/.test(v);
 const PLACEHOLDER = 'still contains a <placeholder> - replace it with the real value';
@@ -80,4 +80,10 @@ export function resolveRazorpay(source: Record<string, string | undefined>): { c
     return { config: null, problems: [{ name: 'RAZORPAY_KEY_ID', reason: 'is a LIVE key; this deployment accepts test keys (rzp_test_...) only' }] };
   }
   return { config: r.config, problems: [] };
+}
+
+// Pause new and resumed checkouts without losing existing webhook or recovery credentials.
+// The current browser is sandbox-only. Never reserve real inventory for sandbox orders.
+export function checkoutPaused(source: Record<string, string | undefined>): boolean {
+  return productionSite(source) || (source.UNBOX_CHECKOUT_PAUSED ?? 'false') !== 'false';
 }

@@ -4,7 +4,7 @@ import { usesPreviewDatabase } from '@/lib/db-target';
 import { withOrderNotifications } from '@/lib/shop/order-notifications';
 import { serverOtpEmail } from '../auth/otp-email';
 import { getEnv } from '../env';
-import { parseCronSecret, parseShippingFee, resolveRazorpay } from '@/lib/shop/env';
+import { checkoutPaused, parseCronSecret, parseShippingFee, resolveRazorpay } from '@/lib/shop/env';
 import type { ShopDeps } from '@/lib/shop/types';
 import { getAuthDeps } from '../auth';
 import { connectDB } from '../db';
@@ -57,7 +57,7 @@ export async function getShopDeps(): Promise<ShopDeps> {
     if (!email) report('unconfigured');
     repo = withOrderNotifications(mongoShopRepo, email, work => after(work), report);
   }
-  return { auth, repo, razorpay: rzp.config, cronSecret: cron.ok ? cron.secret : null, shippingFeePaise: ship.paise };
+  return { auth, repo, checkoutPaused: checkoutPaused(process.env), razorpay: rzp.config, cronSecret: cron.ok ? cron.secret : null, shippingFeePaise: ship.paise };
 }
 
 /** For the expiry CLI script: needs only the database and the shop repo (no auth, no Razorpay). */

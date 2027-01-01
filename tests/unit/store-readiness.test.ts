@@ -2,7 +2,7 @@ import { totalsOf, type PricedLine } from '../../src/lib/shop/pricing';
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { shippingResponse, storeReadiness } from '../../src/lib/shop/readiness';
-import { resolveRazorpay } from '../../src/lib/shop/env';
+import { checkoutPaused, resolveRazorpay } from '../../src/lib/shop/env';
 
 const sample = {
   RAZORPAY_KEY_ID: 'rzp_test_OnlyFixture',
@@ -96,4 +96,11 @@ it('does not label a misconfigured production target as a safe preview', () => {
   assert.equal(bad.environment, 'Configuration blocked');
   assert.match(bad.database, /requires the designated/);
   assert.equal(storeReadiness({ CONTEXT: 'deploy-preview' }).environment, 'Preview only');
+});
+
+it('blocks production sandbox purchases and treats malformed pause settings as paused', () => {
+  assert.equal(checkoutPaused({ NETLIFY: 'true', CONTEXT: 'deploy-preview' }), false);
+  for (const flag of ['true', '', 'False', '0']) assert.equal(checkoutPaused({ UNBOX_CHECKOUT_PAUSED: flag }), true);
+  assert.equal(checkoutPaused({ SITE_NAME: 'unbox-love-production', UNBOX_CHECKOUT_PAUSED: 'false' }), true);
+  assert.match(storeReadiness({ ...sample, UNBOX_PRODUCTION_DB: 'true' }).payments, /Checkout is blocked/);
 });

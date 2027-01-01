@@ -1,7 +1,7 @@
 import { FREE_SHIPPING_MIN_PAISE } from './constants';
 import { formatPaise } from '../admin/rupees';
 import { productionSite, productionMongoProblem, usesPreviewDatabase } from '../db-target';
-import { parseCronSecret, parseShippingFee, paymentSettingIssues, resolveRazorpay } from './env';
+import { checkoutPaused, parseCronSecret, parseShippingFee, paymentSettingIssues, resolveRazorpay } from './env';
 
 type Settings = Record<string, string | undefined>;
 
@@ -34,7 +34,7 @@ export function storeReadiness(source: Settings) {
       ? 'Secret configured. Netlify schedules do not run automatically on Deploy Previews. Verify a separate trigger.'
       : 'Secret configured. Verify scheduled runs separately.';
   return {
-    environment, shipping, payments, expiry,
+    environment, shipping, payments: checkoutPaused(source) ? 'Checkout is blocked. ' + payments : payments, expiry,
     orderEmails: source.ORDER_EMAILS_ENABLED === 'true' ? 'Enabled. Verify delivery in a test inbox.' : 'Disabled. Paid orders will not trigger email updates.',
     database: problem || (production ? 'Production settings validated. Database connectivity still needs verification.'
       : preview ? 'Preview database selected. Keep test records separate.' : 'Check database target before launch.'),

@@ -200,6 +200,7 @@ export interface ShopRepo {
 }
 
 export type ShopDeps = {
+  checkoutPaused?: boolean;
   refundEvidenceReader?: import('./refund-evidence').RefundEvidenceReader;
   auth: AuthDeps;
   repo: ShopRepo;
