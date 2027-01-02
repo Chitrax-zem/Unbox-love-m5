@@ -11,7 +11,7 @@ const secret = 'x'.repeat(40);
 
 describe('Netlify preview stock timer', () => {
   beforeEach(() => {
-    process.env = { UNBOX_PREVIEW_RECOVERY_ENABLED: 'true', CRON_SECRET: secret };
+    process.env = { NODE_ENV: 'test', UNBOX_PREVIEW_RECOVERY_ENABLED: 'true', CRON_SECRET: secret };
     globalThis.fetch = async () => assert.fail('unexpected network request');
   });
   afterEach(() => {
