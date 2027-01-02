@@ -10,6 +10,8 @@
  * Customers only ever reach their own orders (the user id comes from the session, never the request).
  * Responses are `Cache-Control: no-store`. Error messages are fixed strings (no stack traces, DB errors, secrets).
  */
+import { couponCommand, couponFields, expires, quoteInput } from './coupons';
+import { matchesCheckoutQuote } from './checkout-quote';
 import { timingSafeEqual } from 'node:crypto';
 import { requireCsrf, requireOwner, requireUser, type AuthSuccess } from '../auth/authz';
 import { readJsonBody, type ApiResult } from '../auth/handlers';
@@ -66,7 +68,7 @@ const uid = (a: AuthSuccess) => a.ctx.user.id;
 const cartCtx = (d: ShopDeps) => ({ repo: d.repo, shippingFeePaise: d.shippingFeePaise });
 const ordersCtx = (d: ShopDeps) => ({ repo: d.repo, now: () => nowOf(d), refundEvidenceReader: d.refundEvidenceReader });
 const checkoutCtx = (d: ShopDeps): CheckoutCtx => ({
-  repo: d.repo, razorpay: d.razorpay, shippingFeePaise: d.shippingFeePaise, now: () => nowOf(d), fetchImpl: d.fetchImpl,
+  repo: d.repo, razorpay: d.checkoutPaused || d.razorpay?.mode !== 'test' ? null : d.razorpay, shippingFeePaise: d.shippingFeePaise, now: () => nowOf(d), fetchImpl: d.fetchImpl,
   newOrderNumber: d.newOrderNumber ?? defaultOrderNumber,
 });
 
@@ -77,17 +79,38 @@ export function defaultOrderNumber(): string {
   return 'UL-' + Array.from(bytes, (b) => ALPHABET[b % ALPHABET.length]).join('');
 }
 
-async function throttled(d: ShopDeps, rule: typeof SHOP_RATE_RULES[keyof typeof SHOP_RATE_RULES], userId: string): Promise<ApiResult | null> {
+async function throttled(d: ShopDeps, rule: { name: string; limit: number; windowMs: number }, userId: string): Promise<ApiResult | null> {
   const dec = await checkLimits(d.auth.limiter, [{ rule, value: userId }], nowOf(d).getTime());
   return dec.allowed ? null : fail(429, 'rate_limited', 'Too many attempts. Please try again later.', undefined, { 'Retry-After': String(dec.retryAfterSec) });
 }
 
 // ------------------------------------------------------------------ cart
 export const handleGetCart = (g: ShopProvider, r: Request) => asUser(g, r, async (d, a) => json(200, await viewCart(cartCtx(d), uid(a))));
-export const handleAddToCart = (g: ShopProvider, r: Request) => asUser(g, r, async (d, a) => {
-  const body = await readJsonBody(r, MAX_SHOP_BODY_BYTES);
-  return body.ok ? fromResult(await addItem(cartCtx(d), uid(a), body.data)) : body.result;
-});
+export async function handleAddToCart(g: ShopProvider, r: Request): Promise<ApiResult> {
+  const start = performance.now();
+  let ready = start;
+  const timedProvider = async () => {
+    const deps = await g();
+    ready = performance.now();
+    return deps;
+  };
+  return asUser(timedProvider, r, async (d, a) => {
+    const checked = performance.now();
+    const body = await readJsonBody(r, MAX_SHOP_BODY_BYTES);
+    if (!body.ok) return body.result;
+    const result = fromResult(await addItem(cartCtx(d), uid(a), body.data));
+    // Only durations, only for successful adds. No request or customer identifiers.
+    if (result.status === 200) {
+      const end = performance.now();
+      result.headers['Server-Timing'] = [
+        'setup;dur=' + Math.round(ready - start),
+        'session;dur=' + Math.round(checked - ready),
+        'cart;dur=' + Math.round(end - checked),
+      ].join(', ');
+    }
+    return result;
+  });
+}
 export const handleSetCartQuantity = (g: ShopProvider, r: Request, productId: string) => asUser(g, r, async (d, a) => {
   const body = await readJsonBody(r, MAX_SHOP_BODY_BYTES);
   return body.ok ? fromResult(await setQuantity(cartCtx(d), uid(a), productId, body.data)) : body.result;
@@ -95,6 +118,40 @@ export const handleSetCartQuantity = (g: ShopProvider, r: Request, productId: st
 export const handleRemoveFromCart = (g: ShopProvider, r: Request, productId: string) => asUser(g, r, async (d, a) => fromResult(await removeItem(cartCtx(d), uid(a), productId)));
 
 // ------------------------------------------------------------------ checkout + payment
+export const handleQuoteCoupon = (g: ShopProvider, r: Request) => asUser(g, r, async (d, a) => {
+  const limit = await throttled(d, { name: 'coupon-user', limit: 30, windowMs: 600000 }, uid(a));
+  if (limit) return limit;
+  const body = await readJsonBody(r, MAX_SHOP_BODY_BYTES);
+  if (!body.ok) return body.result;
+  const parsed = quoteInput.safeParse(body.data);
+  if (!parsed.success) return fail(400, 'invalid_input', 'Enter a valid coupon code.');
+  const cart = await viewCart(cartCtx(d), uid(a));
+  const items = cart.lines.map(({ productId, quantity, unitPricePaise }) => ({ productId, quantity, unitPricePaise }));
+  if (!cart.canCheckout || !matchesCheckoutQuote(parsed.data.reviewedQuote, { items, shippingPaise: cart.shippingPaise, totalPaise: cart.totalPaise })) {
+    return fail(409, 'checkout_quote_changed', 'Your cart changed. Review your cart before applying this offer.');
+  }
+  if (!d.repo.coupons) return fail(503, 'unavailable', 'Coupons are temporarily unavailable.');
+  const offer = await d.repo.coupons.quote(uid(a), parsed.data.code, cart, nowOf(d));
+  if (!offer.ok) return fail(409, 'coupon_changed', offer.message);
+  return json(200, { items, ...couponFields(offer.coupon), shippingPaise: offer.totals.shippingPaise, totalPaise: offer.totals.totalPaise });
+});
+
+export const handleManageCoupon = (g: ShopProvider, r: Request) => asOwner(g, r, async d => {
+  const body = await readJsonBody(r, MAX_SHOP_BODY_BYTES);
+  if (!body.ok) return body.result;
+  const parsed = couponCommand.safeParse(body.data);
+  if (!parsed.success) return fail(400, 'invalid_input', 'Check the code, discount, date and usage limit.');
+  const now = nowOf(d);
+  const input = parsed.data;
+  if (input.action === 'create' && !(expires(input.through) > now.getTime())) {
+    return fail(400, 'invalid_input', 'Choose today or a future date in India.');
+  }
+  if (!d.repo.coupons) return fail(503, 'unavailable', 'Coupons are temporarily unavailable.');
+  if (!(await d.repo.coupons.manage(input, now))) return fail(409, 'coupon_changed',
+    input.action === 'create' ? 'This code already exists.' : 'Code missing or expired. Refresh the page.');
+  return json(input.action === 'create' ? 201 : 200, { code: input.code });
+});
+
 export const handleCheckout = (g: ShopProvider, r: Request) => asUser(g, r, async (d, a) => {
   const limit = await throttled(d, SHOP_RATE_RULES.checkoutUser, uid(a));
   if (limit) return limit;

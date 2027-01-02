@@ -5,6 +5,8 @@ import type { ReactNode } from 'react';
 // storefront page is ported to React. Until then `/` redirects to the unchanged preview.
 export const metadata = {
   title: 'Unbox Love',
+  icons: { icon: '/preview/mark.svg' },
+  robots: { index: false, follow: false },
   description: 'A little box, a lot of love — gift hampers and jewellery with Pan India delivery.',
 };
 

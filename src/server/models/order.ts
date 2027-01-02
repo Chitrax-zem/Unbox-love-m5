@@ -35,9 +35,27 @@ const orderSchema = new Schema(
       }, { _id: false })],
       validate: { validator: (v: unknown[]) => Array.isArray(v) && v.length > 0, message: 'an order needs at least one item' },
     },
+    gift: { type: new Schema({
+      recipient: { type: String, required: true, maxlength: 60 },
+      sender: { type: String, default: '', maxlength: 60 },
+      message: { type: String, default: '', maxlength: 240 },
+      wrap: { type: String, enum: ['standard', 'ribbon', 'kraft'], required: true },
+      surprise: { type: Boolean, required: true },
+      hidePrices: { type: Boolean, required: true },
+    }, { _id: false, strict: 'throw' }), default: undefined, immutable: true },
+    coupon: { type: new Schema({
+      code: { type: String, required: true }, firstOnly: { type: Boolean, required: true },
+      limit: { type: Number, required: true, min: 1, validate: whole },
+      productOffPaise: { type: Number, required: true, min: 0, validate: whole },
+      shippingOffPaise: { type: Number, required: true, min: 0, validate: whole },
+    }, { _id: false }), default: undefined },
     subtotalPaise: { type: Number, required: true, min: 0, validate: whole },
     shippingPaise: { type: Number, required: true, min: 0, validate: whole },
     totalPaise: { type: Number, required: true, min: 0, validate: whole },
+    shipment: {
+      type: new Schema({ carrier: { type: String, required: true }, waybill: { type: String, required: true } }, { _id: false }),
+      default: undefined,
+    },
     customer: {
       name: { type: String, required: true }, phone: { type: String, required: true }, email: { type: String, required: true },
     },

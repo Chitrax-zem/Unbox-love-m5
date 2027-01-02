@@ -1,12 +1,14 @@
 /**
  * Shared by server connections, schema validation and the preview-only CLI tools.
- * Keep Netlify isolated during migration, including its first published deploy.
- * Production cutover is a separate step. Never put live credentials on the test site.
+ * Only the dedicated production project may opt into the live Atlas cluster.
  */
-import { mongoHosts, pointsAtLocalHost, pointsAtProduction, sharesMongoHost } from './mongo-host';
+import { clusterKey, PRODUCTION_MONGO_HOST, mongoHosts, pointsAtLocalHost, pointsAtProduction, sharesMongoHost } from './mongo-host';
 
 export type MongoEnvironment = {
   VERCEL_ENV?: 'development' | 'preview' | 'production';
+  NODE_ENV?: string;
+  NETLIFY_DEV?: string;
+  UNBOX_PRODUCTION_DB?: string;
   NETLIFY?: string;
   CONTEXT?: string;
   SITE_ID?: string;
@@ -23,9 +25,39 @@ export type MongoTarget = {
 
 export const PREVIEW_DB_NAME = 'unbox_love_preview';
 
-export function usesPreviewDatabase(env: MongoEnvironment): boolean {
-  // Netlify Functions can have site metadata without the build-time CONTEXT.
-  // Presence is sufficient, even if a platform flag is empty or conflicts with Vercel.
+// Public project metadata. Scope UNBOX_PRODUCTION_DB and MONGODB_URI to production only.
+const productionSiteId = '04542e10-2a8e-4a3c-8279-413d53e1d66d';
+const productionSiteName = 'unbox-love-production';
+type Markers = Partial<Record<keyof MongoEnvironment, string | undefined>>;
+
+export function productionSite(env: Markers): boolean {
+  return env.SITE_ID === productionSiteId || env.SITE_NAME === productionSiteName ||
+    env.UNBOX_PRODUCTION_DB !== undefined;
+}
+
+export function productionMongoProblem(env: Markers): string | undefined {
+  if (!productionSite(env)) return;
+  // Next inlines this public flag. Never override a conflicting runtime context.
+  const built = process.env.UL_NETLIFY_BUILD_CONTEXT;
+  if ((built && built !== 'production') || env.SITE_ID !== productionSiteId || env.SITE_NAME !== productionSiteName ||
+      env.NODE_ENV !== 'production' || (env.CONTEXT ?? built) !== 'production' ||
+      env.NETLIFY_DEV === 'true' || env.VERCEL_ENV !== undefined ||
+      env.UNBOX_PRODUCTION_DB !== 'true') {
+    return 'Netlify production database requires the designated production site, context and opt-in';
+  }
+  if (env.PREVIEW_MONGODB_URI !== undefined || env.MONGODB_DB_NAME !== 'unbox_love') {
+    return 'Netlify production requires the production database name and no preview credentials';
+  }
+  const uri = env.MONGODB_URI?.trim() ?? '';
+  const hosts = mongoHosts(uri);
+  if (!hosts.length || /[<>]/.test(uri) || hosts.some(host => clusterKey(host) !== clusterKey(PRODUCTION_MONGO_HOST))) {
+    return 'Netlify production requires the designated production Atlas cluster';
+  }
+}
+
+export function usesPreviewDatabase(env: Markers): boolean {
+  // Keep payment and email safeguards on for incomplete production configurations.
+  if (productionSite(env)) return !!productionMongoProblem(env);
   return env.VERCEL_ENV === 'preview' ||
     env.NETLIFY !== undefined || env.SITE_ID !== undefined || env.SITE_NAME !== undefined ||
     env.CONTEXT === 'deploy-preview' || env.CONTEXT === 'branch-deploy';
@@ -45,6 +77,8 @@ export function previewMongoProblem(env: MongoEnvironment): string | undefined {
 }
 
 export function resolveMongoTarget(env: MongoEnvironment): MongoTarget {
+  const error = productionMongoProblem(env);
+  if (error) throw new Error(error);
   if (usesPreviewDatabase(env)) {
     const problem = previewMongoProblem(env);
     if (problem) throw new Error(problem);

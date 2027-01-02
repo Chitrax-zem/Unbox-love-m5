@@ -36,8 +36,26 @@ const netlifyOrigins = process.env.NETLIFY === 'true'
       .join(' ')
   : '';
 
+// Only the designated production build serves the clean storefront at /.
+const productionStorefront = isProd && process.env.NETLIFY === 'true' &&
+  process.env.CONTEXT === 'production' && process.env.SITE_NAME === 'unbox-love-production' &&
+  process.env.SITE_ID === '04542e10-2a8e-4a3c-8279-413d53e1d66d';
+
 const config: NextConfig = {
-  env: { UL_NETLIFY_DEPLOY_ORIGINS: netlifyOrigins },
+  async redirects() {
+    return productionStorefront
+      ? [{ source: '/preview/index.html', destination: '/', permanent: false }]
+      : [];
+  },
+  env: {
+    UL_PRODUCTION_STOREFRONT: String(productionStorefront),
+    UL_NETLIFY_DEPLOY_ORIGINS: netlifyOrigins,
+    // Functions lack CONTEXT at runtime. Only carry a public build classification.
+    UL_NETLIFY_BUILD_CONTEXT: process.env.NETLIFY === 'true'
+      ? (process.env.CONTEXT === 'production' ? 'production' : 'preview')
+      : '',
+  },
+  outputFileTracingIncludes: { '/': ['./preview/index.html'], '/gifts/*': ['./preview/index.html'] },
   reactStrictMode: true,
   poweredByHeader: false, // don't advertise the framework
   // Pin the Turbopack root to this project. Without it Next.js infers the root from the nearest

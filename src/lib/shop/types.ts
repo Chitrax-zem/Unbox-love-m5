@@ -1,4 +1,6 @@
+import type { CouponRepo, AppliedCoupon } from './coupons';
 /** Records, the repository contract and the dependency bundle for cart / checkout / orders / payments. */
+import type { Shipment } from './shipment';
 import type { AuthDeps } from '../auth/types';
 import type { OrderStatus, PaymentStatus, StockState } from './constants';
 import type { RazorpayConfig } from './env';
@@ -15,16 +17,23 @@ export type CartRecord = { userId: string; items: CartLineRecord[]; version: num
 
 /** Immutable snapshot of what was bought, taken at order time. Survives later product edits/archival. */
 export type OrderItem = { productId: string; name: string; sku: string; image: Image | null; quantity: number; unitPricePaise: number; lineTotalPaise: number };
+export type Gift = {
+  recipient: string; sender: string; message: string;
+  wrap: 'standard' | 'ribbon' | 'kraft'; surprise: boolean; hidePrices: boolean;
+};
 export type Address = { line1: string; line2: string; city: string; state: string; pincode: string };
 export type HistoryBy = 'customer' | 'system' | 'payment' | 'owner';
 export type HistoryEntry = { status: OrderStatus; at: Date; by: HistoryBy; note: string };
 
 export type OrderRecord = {
+  shipment?: Shipment | null;
   id: string;
   orderNumber: string;
   userId: string;
   idempotencyKey: string;
   items: OrderItem[];
+  gift?: Gift;
+  coupon?: AppliedCoupon;
   subtotalPaise: number;
   shippingPaise: number;
   totalPaise: number;
@@ -66,6 +75,8 @@ export type OrderDraft = {
   orderNumber: string;
   idempotencyKey: string;
   items: OrderItem[];
+  gift?: Gift;
+  coupon?: AppliedCoupon;
   subtotalPaise: number;
   shippingPaise: number;
   totalPaise: number;
@@ -78,6 +89,7 @@ export type OrderDraft = {
 };
 
 export type ReserveResult =
+  | { kind: 'coupon_changed' }
   | { kind: 'created'; order: OrderRecord }
   | { kind: 'existing'; order: OrderRecord }
   | { kind: 'insufficient'; productId: string }
@@ -118,14 +130,16 @@ export type PaymentIssueRecord = Omit<PaymentIssueInput, 'now' | 'dedupeKey'> & 
 
 export type EventClaim = { kind: 'claimed'; token: string } | { kind: 'processed' } | { kind: 'in_progress' };
 
-export type OrderQuery = { userId?: string; status?: OrderStatus; paymentStatus?: PaymentStatus; refundRequired?: boolean; search?: string; skip: number; limit: number };
+export type OrderQuery = { userId?: string; orderNumber?: string; status?: OrderStatus; paymentStatus?: PaymentStatus; refundRequired?: boolean; restockStatus?: 'pending_approval' | 'restocked'; search?: string; skip: number; limit: number };
 
 export interface ShopRepo {
+  coupons?: CouponRepo;
   // ---- cart
   getCart(userId: string): Promise<CartRecord | null>;
   /** quantity 0 removes the line. Creates the cart if needed and bumps `version`. */
   setCartLine(userId: string, productId: string, quantity: number): Promise<void>;
   /** Replace cart contents only if the expected version still matches.
+   * Success commits version (expectedVersion ?? 0) + 1.
    * null means the cart must not exist. False means retry from a fresh read.
    */
   compareAndSetCart(
@@ -180,12 +194,13 @@ export interface ShopRepo {
    */
   releaseReservation(input: { orderId: string; reason: ReleaseReason; now: Date; allowAmbiguous?: boolean; expectedPaymentInitAt?: Date; expirySnapshot?: Pick<OrderRecord, 'id' | 'razorpayOrderId' | 'paymentInitAt' | 'paymentInitAmbiguous' | 'paymentStatus'> }): Promise<ReleaseResult>;
   // ---- owner
-  transitionOrder(input: { orderId: string; from: OrderStatus[]; to: OrderStatus; note: string; now: Date }): Promise<OrderRecord | null>;
+  transitionOrder(input: { orderId: string; from: OrderStatus[]; to: OrderStatus; shipment?: Shipment; note: string; now: Date }): Promise<OrderRecord | null>;
   approveOrderRestock(input: { orderId: string; ownerId: string; note: string; now: Date }): Promise<OrderRecord | null>;
   recordOrderRefund(input: { orderId: string; ownerId: string; reference: string; note: string; now: Date; expectedPaymentId: string; expectedAmountPaise: number }): Promise<OrderRecord | null>;
 }
 
 export type ShopDeps = {
+  checkoutPaused?: boolean;
   refundEvidenceReader?: import('./refund-evidence').RefundEvidenceReader;
   auth: AuthDeps;
   repo: ShopRepo;

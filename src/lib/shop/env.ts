@@ -4,7 +4,8 @@
  * name the variable and a fixed reason - never the value.
  */
 import { z } from 'zod/v4';
-import { MAX_SHIPPING_PAISE } from './constants';
+import { MAX_SHIPPING_PAISE, STANDARD_SHIPPING_PAISE } from './constants';
+import { productionSite, usesPreviewDatabase } from '../db-target';
 
 const noPlaceholder = (v: string) => !/[<>]/.test(v);
 const PLACEHOLDER = 'still contains a <placeholder> - replace it with the real value';
@@ -16,6 +17,18 @@ export const razorpayEnvSchema = z.object({
 });
 export type RazorpayConfig = { keyId: string; keySecret: string; webhookSecret: string; mode: 'test' | 'live' };
 export type EnvProblem = { name: string; reason: string };
+
+// Expose fixed diagnostic text only. Keep credential lookups inside the parser module.
+export function paymentSettingIssues(source: Record<string, string | undefined>, problems: EnvProblem[]) {
+  const labels = {
+    RAZORPAY_KEY_ID: 'test key ID',
+    RAZORPAY_KEY_SECRET: 'test key secret',
+    RAZORPAY_WEBHOOK_SECRET: 'webhook secret',
+  };
+  const invalid = new Set(problems.map(problem => problem.name));
+  return  Object.entries(labels).filter(([key]) => invalid.has(key)).map(([key, label]) =>
+    label + (source[key]?.trim() ? ' (invalid)' : ' (missing)'));
+}
 
 export function parseRazorpayEnv(source: Record<string, string | undefined>): { ok: true; config: RazorpayConfig } | { ok: false; problems: EnvProblem[] } {
   const r = razorpayEnvSchema.safeParse(source);
@@ -33,10 +46,10 @@ export function parseRazorpayEnv(source: Record<string, string | undefined>): { 
   return { ok: false, problems };
 }
 
-/** Shipping is a flat fee in integer paise (default 0). Anything that is not a whole number in range is a configuration error. */
+/** Shipping is a base fee in integer paise before subtotal eligibility. Anything that is not a whole number in range is a configuration error. */
 export function parseShippingFee(source: Record<string, string | undefined>): { ok: true; paise: number } | { ok: false; problems: EnvProblem[] } {
   const raw = (source.SHIPPING_FEE_PAISE ?? '').trim();
-  if (raw === '') return { ok: true, paise: 0 };
+  if (raw === '') return { ok: true, paise: STANDARD_SHIPPING_PAISE };
   if (!/^\d{1,7}$/.test(raw) || Number(raw) > MAX_SHIPPING_PAISE) {
     return { ok: false, problems: [{ name: 'SHIPPING_FEE_PAISE', reason: `must be a whole number of paise between 0 and ${MAX_SHIPPING_PAISE}` }] };
   }
@@ -60,8 +73,17 @@ export function parseCronSecret(source: Record<string, string | undefined>): { o
 export function resolveRazorpay(source: Record<string, string | undefined>): { config: RazorpayConfig | null; problems: EnvProblem[] } {
   const r = parseRazorpayEnv(source);
   if (!r.ok) return { config: null, problems: r.problems };
+  if (r.config.mode === 'live' && usesPreviewDatabase(source)) {
+    return { config: null, problems: [{ name: 'RAZORPAY_KEY_ID', reason: 'live payments are disabled on preview databases' }] };
+  }
   if (r.config.mode === 'live' && source.RAZORPAY_ALLOW_LIVE_MODE !== 'true') {
     return { config: null, problems: [{ name: 'RAZORPAY_KEY_ID', reason: 'is a LIVE key; this deployment accepts test keys (rzp_test_...) only' }] };
   }
   return { config: r.config, problems: [] };
+}
+
+// Pause new and resumed checkouts without losing existing webhook or recovery credentials.
+// The current browser is sandbox-only. Never reserve real inventory for sandbox orders.
+export function checkoutPaused(source: Record<string, string | undefined>): boolean {
+  return productionSite(source) || (source.UNBOX_CHECKOUT_PAUSED ?? 'false') !== 'false';
 }

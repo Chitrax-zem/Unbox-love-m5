@@ -8,6 +8,18 @@
 (function () {
   const UL = (window.UL = window.UL || {});
 
+  // Start the home artwork while the larger view scripts are still downloading.
+  // Shared gifts use this same HTML shell without a hash.
+  if (typeof document !== 'undefined' && document.currentScript?.src &&
+      !document.documentElement.dataset.gift && ['', '/'].includes(location.hash.slice(1).split('?')[0])) {
+    const link = document.createElement('link');
+    link.rel = 'preload';
+    link.as = 'image';
+    link.fetchPriority = 'high';
+    link.href = new URL('../gift-box.webp', document.currentScript.src).href;
+    document.head.append(link);
+  }
+
   UL.config = {
     brand: {
       name: 'Unbox Love',
@@ -23,7 +35,7 @@
 
     contact: {
   whatsappNumber: '918737968046',
-  email: 'nmahi3460@gmail.com',
+  email: 'unboxloveofficial@gmail.com',
   phone: '8737968046',
 },
 
@@ -32,8 +44,8 @@
       coverage: 'Pan India',
     },
 
-    // Bump whenever the policy text changes. Shown in the checkout acknowledgement only; the backend does not store it yet.
-    policyVersion: 'draft-0',
+    // Bump whenever the policy text changes. Shared by policy pages and checkout.
+    policyVersion: '1.0',
 
     lowStockThreshold: 3,
     maxQtyPerLine: 10,

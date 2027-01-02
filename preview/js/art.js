@@ -212,12 +212,49 @@
     return svg(inner, 'hamper');
   };
 
+  // Match the square, centre-cropped photo slots in styles.css. Share widths
+  // across views so a category and a product can reuse the same download.
+  const grid = '(max-width: 18.5rem) calc(100vw - 2.5rem), (max-width: 640px) calc(50vw - 1.6rem), (max-width: 1020px) calc(33.34vw - 1.6rem), ';
+  const slots = {
+    card:     [grid + 'min(276px, calc(25vw - 1.6rem))', [192, 320, 384, 640, 960]],
+    category: [grid + 'min(222px, calc(20vw - 1.3rem))', [192, 320, 384, 640, 960]],
+    tile:     ['(max-width: 1020px) 30vw, 140px', [128, 192, 320, 384, 640]],
+    thumb:    ['(max-width: 640px) 72px, 92px', [128, 192, 320]],
+    detail:   ['(max-width: 1020px) calc(100vw - 2.5rem), min(594px, calc(52.5vw - 2.85rem))', [320, 384, 640, 768, 960, 1280]],
+  };
+
+  // Only ordinary versioned uploads. Preserve external, signed, transformed
+  // and query-bearing URLs exactly as supplied.
+  const upload = /^(https:\/\/res\.cloudinary\.com\/[\w-]+\/image\/upload\/)(v\d+\/(?:[\w-]+\/)*[\w-]+\.(?:jpe?g|png|webp))$/i;
+  function responsivePhoto(url, slot) {
+    const match = upload.exec(url);
+    if (!match) return '';
+    const [sizes, widths] = slots[slot];
+    const candidates = widths.map(w =>
+      `${match[1]}c_lfill,g_center,h_${w},w_${w}/f_auto/q_auto/${match[2]} ${w}w`);
+    // Explicit slot sizes avoid a resize loop when a lazy derivative fails.
+    return ` sizes="${sizes}" srcset="${UL.esc(candidates.join(', '))}"`;
+  }
+
+  // A failed derivative gets one retry using the untouched src. Capture
+  // errors because image errors don't bubble through the storefront.
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('error', (event) => {
+      const img = event.target;
+      if (!img.matches?.('img.photo[srcset]') || !upload.test(img.getAttribute('src'))) return;
+      img.removeAttribute('srcset');
+      img.removeAttribute('sizes');
+    }, true);
+  }
+
   /* Resolve art/photo HTML for a product-like object { images, art } */
-  UL.artFor = (p, alt) => {
-    const img = p.images && p.images[0] && p.images[0].url;
+  UL.artFor = (p, alt, slot = 'card') => {
+    // Order snapshots can contain an older photo outside the mapped catalogue.
+    const photo = p.images?.find(UL.isStorePhoto);
+    const img = photo?.url;
     if (img) {
-      const a = UL.esc((p.images[0].alt || alt || p.name || '').toString());
-      return `<img class="photo" src="${UL.esc(img)}" alt="${a}" loading="lazy" decoding="async">`;
+      const a = UL.esc((photo.alt?.trim() || alt || p.name || '').toString());
+      return `<img class="photo" width="320" height="320"${responsivePhoto(img, slot)} src="${UL.esc(img)}" alt="${a}" ${slot === 'detail' ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"'} decoding="async">`;
     }
     const fn = UL.art[p.art && p.art.kind] || UL.art.hamper;
     return fn(p.art || {});

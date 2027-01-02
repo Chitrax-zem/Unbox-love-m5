@@ -315,3 +315,46 @@ describe('checkout also frees abandoned stock opportunistically', () => {
     assert.equal(w.mem.calls.restoredUnits, 1);
   });
 });
+
+describe('fresh checkout recovery with ample stock', () => {
+  it('returns an unrelated abandoned unit exactly once even across a later sweep', async () => {
+    const w = await shopWorld();
+    const { p, orders } = await manyOrders(w, 1, 40);
+    w.advance(31 * MIN);
+    await placeOrder(w, uid(2), w.mem.addProduct().id);
+    assert.equal((await w.mem.repo.findOrder(orders[0].id))?.status, 'expired');
+    assert.equal(w.mem.stockOf(p.id), 40);
+    assert.equal((await expireWorld(w)).released, 0);
+    assert.equal(w.mem.calls.restoredUnits, 1);
+  });
+
+  it('confirms a captured payment instead of releasing its stock', async () => {
+    const w = await shopWorld();
+    const { p, orders } = await manyOrders(w, 1, 40);
+    signedCheckout(orders[0], undefined, w); // provider captured, callback never arrived
+    w.advance(31 * MIN);
+    await placeOrder(w, uid(2), w.mem.addProduct().id);
+    assert.equal((await w.mem.repo.findOrder(orders[0].id))?.paymentStatus, 'paid');
+    assert.equal(w.mem.stockOf(p.id), 39);
+    assert.equal(w.mem.calls.restoredUnits, 0);
+  });
+
+  it('does not release on an inconclusive provider read', async () => {
+    const w = await shopWorld();
+    const { p } = await manyOrders(w, 1, 40);
+    w.advance(31 * MIN);
+    w.rzp.state.readFailure = 'network';
+    await placeOrder(w, uid(2), w.mem.addProduct().id);
+    assert.equal(w.mem.stockOf(p.id), 39);
+    assert.equal(w.mem.calls.restoredUnits, 0);
+  });
+
+  it('races the worker without returning a unit twice', async () => {
+    const w = await shopWorld();
+    const { p } = await manyOrders(w, 1, 40);
+    w.advance(31 * MIN);
+    await Promise.all([placeOrder(w, uid(2), p.id), expireWorld(w)]);
+    assert.equal(w.mem.calls.restoredUnits, 1);
+    assert.equal(w.mem.stockOf(p.id), 39);
+  });
+});
