@@ -154,24 +154,29 @@ export async function checkout(ctx: CheckoutCtx, user: { id: string; name: strin
   if (!cart || !cart.items.length) return conflict('cart_empty', 'Your cart is empty.');
   let products = await ctx.repo.findProducts(cart.items.map((i) => i.productId));
   let lines = priceLines(cart.items, products);
-      // Avoid expiry scans when the current cart has sufficient stock.
-    // Reconcile only when stock is the sole blocking issue.
-    if (
-      lines.some(l => l.issue === 'insufficient_stock') &&
-      lines.every(l => l.issue === null || l.issue === 'insufficient_stock')
-    ) {
-      await runExpiry(ctx.repo, ctx.now(), { batch: 20, maxBatches: 1, reconcile: expiryReconciler({ repo: ctx.repo, razorpay: cfg, now: ctx.now, fetchImpl: ctx.fetchImpl }) }).catch(() => undefined);
+  // Run only on a fresh, verified checkout with a nonempty cart. Keep the larger
+  // last-unit retry, but bound normal checkouts and the total provider wait.
+  const short = lines.some(l => l.issue === 'insufficient_stock');
+  if (cfg.mode === 'test' && lines.every(l => l.issue === null || l.issue === 'insufficient_stock')) {
+    const deadline = AbortSignal.timeout(short ? 5000 : 2000);
+    const fetchImpl: FetchLike = (url, init) => (ctx.fetchImpl ?? fetch)(url, {
+      ...init, signal: init?.signal ? AbortSignal.any([deadline, init.signal]) : deadline,
+    });
+    const report = await runExpiry(ctx.repo, ctx.now(), {
+      batch: short ? 20 : 3, maxBatches: 1,
+      reconcile: expiryReconciler({ repo: ctx.repo, razorpay: cfg, now: ctx.now, fetchImpl }),
+    }).catch(() => undefined);
 
+    // Another worker may have won the release. Reprice against current stock.
+    if (short || report?.scanned) {
       cart = await ctx.repo.getCart(user.id);
-      if (!cart || !cart.items.length) {
-        return conflict('cart_empty', 'Your cart is empty.');
-      }
-
+      if (!cart || !cart.items.length) return conflict('cart_empty', 'Your cart is empty.');
       products = await ctx.repo.findProducts(cart.items.map(i => i.productId));
       lines = priceLines(cart.items, products);
     }
+  }
 
-    const bad = lines.filter((l) => l.issue !== null);
+  const bad = lines.filter((l) => l.issue !== null);
   if (bad.length) {
     const problems: Problem[] = bad.map((l) => ({ field: l.productId, reason: l.issue === 'unavailable' ? 'is no longer available' : l.issue === 'quantity_limit' ? 'quantity is above the per-order limit' : `only ${l.stock} in stock` }));
     return conflict('cart_has_issues', 'Some items in your cart are no longer available in the quantity you chose. Please review your cart.', problems);
