@@ -13,12 +13,33 @@ fake = "x" * 44
 clean = dict(scanned=1, released=1, alreadyHandled=0, notDue=0, errors=0, deferred=0, truncated=False)
 
 class Recovery(unittest.TestCase):
-    def test_disabled_and_isolated(self):
-        self.assertEqual(wf["on"], {"workflow_dispatch": {}})
+    def test_recovery_triggers_require_opt_in(self):
+        triggers = wf["on"]
+        self.assertEqual(set(triggers), {"workflow_dispatch", "schedule"})
+        self.assertEqual(triggers["schedule"], [{"cron": "2-59/5 * * * *"}])
+        inputs = triggers["workflow_dispatch"]["inputs"]
+        self.assertEqual(set(inputs), {"confirm_recovery"})
+        confirm = inputs["confirm_recovery"]
+        self.assertEqual(confirm["type"], "boolean")
+        self.assertIs(confirm["required"], True)
+        self.assertIs(confirm["default"], False)
+
+    def test_recovery_gate(self):
+        # Check the full condition so an extra OR cannot bypass a guard.
+        self.assertEqual(job["if"], (
+            "github.repository == 'Chitrax-zem/Unbox-love-m5' && "
+            "github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && "
+            "vars.PRODUCTION_RECOVERY_ENABLED == 'true' && "
+            "((github.event_name == 'workflow_dispatch' && inputs.confirm_recovery == true) ||\n"
+            " (github.event_name == 'schedule' && vars.PRODUCTION_RECOVERY_SCHEDULE_ENABLED == 'true'))"
+        ))
+
+    def test_isolated_and_serialized(self):
         self.assertEqual(wf["permissions"], {})
-        self.assertTrue(job["if"].startswith("${{ false &&"))
-        self.assertIn("default_branch", job["if"])
-        self.assertIn("vars.PRODUCTION_RECOVERY_ENABLED", job["if"])
+        self.assertEqual(set(wf["jobs"]), {"recover"})
+        self.assertNotIn("permissions", job)
+        self.assertEqual(wf["concurrency"]["group"], "unbox-love-production-expiry")
+        self.assertIs(wf["concurrency"]["cancel-in-progress"], False)
         self.assertEqual(step["env"], {"RECOVERY_SECRET":"${{ secrets.PRODUCTION_CRON_SECRET }}",
                                         "TARGET":"${{ vars.PRODUCTION_APP_ORIGIN }}"})
         self.assertEqual(step["shell"],"python")

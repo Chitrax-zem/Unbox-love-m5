@@ -21,6 +21,14 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Check stock recovery safeguards offline
+        shell: bash
+        run: |
+          set -euo pipefail
+          venv="$RUNNER_TEMP/recovery-tests"
+          python3 -m venv "$venv"
+          "$venv/bin/python" -m pip install --disable-pip-version-check --only-binary=:all: PyYAML==6.0.3
+          "$venv/bin/python" tests/ops/production-expiry.py -v
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '22'
